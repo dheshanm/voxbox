@@ -9,6 +9,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use voxbox::app::{App, Startup};
+use voxbox::load::{Loading, Msg};
 use voxbox::render::Plane;
 use voxbox::render::cmap::ColorMode;
 use voxbox::vol::synth::{self, Spec};
@@ -814,4 +815,186 @@ fn start_up_options_apply_when_the_volume_loads() {
     a.set_volume(v);
     assert_eq!(a.cursor, far);
     assert_eq!(a.t, 4);
+}
+
+fn files(n: usize) -> Vec<std::path::PathBuf> {
+    (0..n).map(|i| format!("sub-0{i}.nii").into()).collect()
+}
+
+/// What the main loop does: start the waiting file, if any, and mark it as loading.
+fn begin(a: &mut App) -> Option<(String, u64)> {
+    let (p, id) = a.begin_load()?;
+    a.loading = Some(Loading { read: Arc::new(AtomicU64::new(0)), total: 1, started: std::time::Instant::now() });
+    Some((p.display().to_string(), id))
+}
+
+#[test]
+fn n_and_p_switch_files_one_load_at_a_time() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(files(3));
+    assert_eq!(begin(&mut a), Some(("sub-00.nii".into(), 1)));
+    assert_eq!(begin(&mut a), None, "nothing else waiting");
+    a.on_msg(Msg::Loaded(1, phantom(1)));
+    assert!(a.vol.is_some() && a.loading.is_none());
+
+    press(&mut a, "p");
+    assert_eq!(a.want, None, "no wrap-around before the first file");
+    press(&mut a, "n");
+    assert_eq!(begin(&mut a), Some(("sub-01.nii".into(), 2)));
+    assert!(a.vol.is_none(), "the previous volume is freed while the next one loads");
+    assert_eq!((a.file_idx, a.file.as_str()), (1, "sub-01.nii"));
+
+    // moving on while sub-01 loads: no second load until it finishes, then its result is dropped
+    press(&mut a, "n");
+    assert_eq!(begin(&mut a), None);
+    a.on_msg(Msg::Loaded(2, phantom(1)));
+    assert!(a.vol.is_none() && a.loading.is_none());
+    assert_eq!(begin(&mut a), Some(("sub-02.nii".into(), 3)));
+    a.on_msg(Msg::Loaded(2, phantom(1)));
+    assert!(a.vol.is_none() && a.loading.is_some(), "a stale result is ignored");
+    a.on_msg(Msg::Failed(3, "broken".into()));
+    assert_eq!(a.error.as_deref(), Some("broken"));
+    press(&mut a, "n");
+    assert_eq!(a.want, None, "no wrap-around after the last file");
+
+    // n then p while loading: back to the file that is loading, so its result is kept
+    press(&mut a, "p");
+    assert_eq!(begin(&mut a), Some(("sub-01.nii".into(), 4)));
+    press(&mut a, "p");
+    press(&mut a, "n");
+    assert_eq!(a.want, None);
+    a.on_msg(Msg::Loaded(4, phantom(1)));
+    assert!(a.vol.is_some());
+
+    // a single file: n and p do nothing
+    let mut b = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    b.set_files(files(1));
+    begin(&mut b);
+    b.on_msg(Msg::Loaded(1, phantom(1)));
+    press(&mut b, "n");
+    assert_eq!(b.want, None);
+}
+
+#[test]
+fn switching_files_keeps_the_world_position_and_volume() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.start = Startup { at: None, vol: Some(4), window: None };
+    a.set_files(files(2));
+    begin(&mut a);
+    a.on_msg(Msg::Loaded(1, phantom(5)));
+    assert_eq!(a.t, 4);
+    a.cursor = [5, 20, 9];
+    let mm = a.vol.as_ref().unwrap().canon.world(a.cursor);
+
+    // the second file: RAS storage, different grid and spacing, 2 volumes
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([40, 30, 20, 2], DType::F32, synth::diag([40, 30, 20], [3.0, 4.0, 5.0]));
+    let p = synth::write_phantom(&dir.path().join("ras.nii"), &s).unwrap();
+    let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    press(&mut a, "n");
+    begin(&mut a);
+    a.on_msg(Msg::Loaded(2, Box::new(v)));
+    let v = a.vol.as_ref().unwrap();
+    let got = v.canon.world(a.cursor);
+    for (g, w) in got.iter().zip(mm) {
+        assert!((g - w).abs() <= 2.5, "{got:?} vs {mm:?}: within half a voxel");
+    }
+    assert_eq!(a.t, 1, "volume kept, clamped to the last one");
+}
+
+#[test]
+fn snapshot_two_files() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(files(2));
+    begin(&mut a);
+    a.on_msg(Msg::Loaded(1, phantom(1)));
+    insta::assert_snapshot!(frame(&a, 140, 30));
+}
+
+#[test]
+fn snapshot_error_with_more_files() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(files(3));
+    begin(&mut a);
+    a.on_msg(Msg::Failed(1, "sub-00.nii: not a NIfTI or Analyze file".into()));
+    insta::assert_snapshot!(frame(&a, 100, 16));
+}
+
+fn type_text(a: &mut App, text: &str) {
+    for c in text.chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+}
+
+fn loaded_with_files(n: usize) -> App {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(files(n));
+    begin(&mut a);
+    a.on_msg(Msg::Loaded(1, phantom(1)));
+    a
+}
+
+#[test]
+fn picker_filters_and_opens_a_file() {
+    let mut a = loaded_with_files(12);
+    press(&mut a, "o");
+    assert!(a.picker.is_some());
+    assert_eq!(a.picker_matches().len(), 12);
+    type_text(&mut a, "SUB 1");
+    assert_eq!(a.picker_matches(), [1, 10, 11], "every word, ignoring case");
+    press(&mut a, "Down");
+    press(&mut a, "Enter");
+    assert!(a.picker.is_none());
+    assert_eq!(a.want, Some(10));
+
+    // keys type into the query instead of acting: q doesn't quit
+    let mut a = loaded_with_files(3);
+    press(&mut a, "o");
+    type_text(&mut a, "qn");
+    assert!(!a.quit && a.want.is_none());
+    assert_eq!(a.picker.as_ref().unwrap().query, "qn");
+    press(&mut a, "Esc");
+    assert!(a.picker.is_none() && !a.quit);
+    // choosing the file already shown changes nothing
+    press(&mut a, "o");
+    press(&mut a, "Enter");
+    assert_eq!(a.want, None);
+}
+
+#[test]
+fn picker_expands_globs_and_paths_into_a_new_list() {
+    let mut a = loaded_with_files(3);
+    press(&mut a, "o");
+    type_text(&mut a, "data/*.nii");
+    press(&mut a, "Enter");
+    assert_eq!(a.expand.as_deref(), Some("data/*.nii"), "a glob is expanded");
+    a.expand = None;
+
+    // no file matches the query: it is tried as a path
+    a.picker.as_mut().unwrap().query = "../other".into();
+    press(&mut a, "Enter");
+    assert_eq!(a.expand.as_deref(), Some("../other"));
+    a.on_expanded(Err("../other: no such file".into()));
+    assert_eq!(a.picker.as_ref().unwrap().note, Some(("../other: no such file".into(), true)));
+
+    // the new list keeps the shown file if it is in it…
+    let mut list = vec!["x/a.nii".into(), "sub-00.nii".into(), "x/b.nii".into()];
+    a.on_expanded(Ok(list.clone()));
+    assert_eq!((a.files.len(), a.file_idx, a.want), (3, 1, None));
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!((p.query.as_str(), p.sel, p.note.clone()), ("", 1, Some(("3 files".into(), false))));
+    // …otherwise the first file opens
+    list.remove(1);
+    a.on_expanded(Ok(list));
+    assert_eq!((a.file_idx, a.want), (0, Some(0)));
+    assert_eq!(begin(&mut a).map(|(p, _)| p), Some("x/a.nii".into()));
+}
+
+#[test]
+fn snapshot_picker() {
+    let mut a = loaded_with_files(12);
+    press(&mut a, "o");
+    type_text(&mut a, "sub-01");
+    press(&mut a, "Down");
+    insta::assert_snapshot!(frame(&a, 100, 24));
 }

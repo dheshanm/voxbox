@@ -1,12 +1,12 @@
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
-use crossbeam_channel::{Receiver, after, never, select, tick, unbounded};
+use crossbeam_channel::{after, never, select, tick, unbounded};
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use crossterm::execute;
 use tracing_subscriber::EnvFilter;
@@ -50,32 +50,40 @@ fn run(args: Args) -> Result<()> {
         }
         return Ok(());
     }
-    let file = args.file.clone().expect("clap requires FILE");
-    if file.is_dir() {
-        return Err(eyre!("{}: is a directory", file.display()));
-    }
+    // directories and (quoted) globs are expanded here; plain files are kept as given
+    let args_s: Vec<String> = args.files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+    let (files, bad) = voxbox::files::expand_all(&args_s);
     if args.dump {
-        let v = voxbox::vol::Volume::open(&file, &Arc::new(AtomicU64::new(0))).map_err(|e| eyre!(e))?;
-        print!("{}", voxbox::dump::dump(&v));
-        return Ok(());
+        for e in &bad {
+            eprintln!("voxbox: {e}");
+        }
+        return dump(&files, bad.len());
     }
-    if !file.is_file() {
-        return Err(eyre!("{}: no such file", file.display()));
+    if !bad.is_empty() {
+        return Err(eyre!(bad.join("\nvoxbox: ")));
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err(eyre!("needs a terminal (stdin and stdout); use --dump for text output"));
     }
     let _guard = args.log.as_deref().and_then(init_logging);
-    tracing::info!("voxbox {} opening {}", voxbox::VERSION, file.display());
+    tracing::info!("voxbox {} opening {} file(s)", voxbox::VERSION, files.len());
 
     let mode = match args.color {
         Colors::Auto => ColorMode::detect(),
         Colors::Truecolor => ColorMode::TrueColor,
         Colors::Ansi256 => ColorMode::Ansi256,
     };
-    let mut app = App::new(file.display().to_string(), mode, args.cell_aspect.clamp(0.5, 4.0));
+    let mut app = App::new(String::new(), mode, args.cell_aspect.clamp(0.5, 4.0));
+    app.set_files(files);
+    // one channel for every load: the loader threads send on clones of `tx`, so `rx` never disconnects
     let (tx, rx) = unbounded();
-    app.loading = Some(voxbox::load::start(file.clone(), tx));
+    let start_load = |app: &mut App| {
+        if let Some((path, id)) = app.begin_load() {
+            tracing::info!("opening {}", path.display());
+            app.loading = Some(voxbox::load::start(path, id, tx.clone()));
+        }
+    };
+    start_load(&mut app);
 
     let mut terminal = ratatui::init();
     // the graphics query reads the terminal's answers from stdin, so it must finish before the input thread starts
@@ -112,10 +120,7 @@ fn run(args: Args) -> Result<()> {
     })?;
 
     let res: Result<()> = (|| {
-        // the loader sends one message then hangs up; after that, wait on keys only
-        let mut load_rx: Option<Receiver<_>> = Some(rx);
         let progress = tick(Duration::from_millis(100));
-        let none = never();
         let no_tick = never();
         let mut settle = Settle::default();
         loop {
@@ -127,15 +132,11 @@ fn run(args: Args) -> Result<()> {
                 tracing::debug!("frame (full redraw: {})", app.clear);
                 voxbox::ui::frame(&mut terminal, &mut app)?;
             }
-            let lrx = load_rx.as_ref().unwrap_or(&none);
             let ptick = if app.loading.is_some() { &progress } else { &no_tick };
             let wake = settle.wait(Instant::now()).map_or_else(never, after);
             select! {
                 recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
-                recv(lrx) -> m => match m {
-                    Ok(m) => app.on_msg(m),
-                    Err(_) => load_rx = None,
-                },
+                recv(rx) -> m => if let Ok(m) = m { app.on_msg(m) },
                 recv(ptick) -> _ => {}
                 recv(wake) -> _ => {}
             }
@@ -146,6 +147,13 @@ fn run(args: Args) -> Result<()> {
             if app.quit {
                 return Ok(());
             }
+            // a path / directory / glob typed in the file picker
+            if let Some(q) = app.expand.take() {
+                let r = voxbox::files::expand(&q);
+                app.on_expanded(r);
+            }
+            // `n` / `p` / the picker, or a finished load that had been superseded: start the file that is waiting
+            start_load(&mut app);
         }
     })();
     if !args.no_mouse {
@@ -162,5 +170,29 @@ fn handle(app: &mut App, settle: &mut Settle, ev: Event) {
         Event::Mouse(m) => app.handle_mouse(m),
         Event::Resize(..) => settle.resized(Instant::now()),
         _ => {}
+    }
+}
+
+/// `--dump`: every file in turn, separated by a blank line. Unreadable files are reported and skipped; `missing`
+/// arguments matched nothing at all.
+fn dump(files: &[PathBuf], missing: usize) -> Result<()> {
+    let mut failed = missing;
+    for (i, f) in files.iter().enumerate() {
+        match voxbox::vol::Volume::open(f, &Arc::new(AtomicU64::new(0))) {
+            Ok(v) => {
+                if i > 0 {
+                    println!();
+                }
+                print!("{}", voxbox::dump::dump(&v));
+            }
+            Err(e) => {
+                eprintln!("voxbox: {e}");
+                failed += 1;
+            }
+        }
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(eyre!("{n} of {} could not be read", files.len() + missing)),
     }
 }

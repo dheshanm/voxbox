@@ -152,10 +152,11 @@ patch version instead.
 | Path | What |
 |---|---|
 | `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
 | `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
 | `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
 | `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
-| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), theme |
+| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), file picker (`picker.rs`), theme |
 | `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `src/dump.rs` | `--dump` text output |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |

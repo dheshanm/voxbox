@@ -9,9 +9,10 @@ use crossbeam_channel::Sender;
 
 use crate::vol::{Volume, nifti};
 
+/// The result of one load; `id` says which (`App::begin_load` hands out ids, so a late result can be told apart).
 pub enum Msg {
-    Loaded(Box<Volume>),
-    Failed(String),
+    Loaded(u64, Box<Volume>),
+    Failed(u64, String),
 }
 
 /// Progress of a running load (polled by the UI on each redraw).
@@ -29,7 +30,8 @@ impl Loading {
     }
 }
 
-pub fn start(path: PathBuf, tx: Sender<Msg>) -> Loading {
+/// Read `path` on a background thread; the result arrives on `tx`, tagged with `id`.
+pub fn start(path: PathBuf, id: u64, tx: Sender<Msg>) -> Loading {
     let read = Arc::new(AtomicU64::new(0));
     let total = nifti::disk_size(&path);
     let counter = read.clone();
@@ -40,11 +42,11 @@ pub fn start(path: PathBuf, tx: Sender<Msg>) -> Loading {
             let msg = match Volume::open(&path, &counter) {
                 Ok(v) => {
                     tracing::info!("loaded {} in {:.2?}", path.display(), t0.elapsed());
-                    Msg::Loaded(Box::new(v))
+                    Msg::Loaded(id, Box::new(v))
                 }
                 Err(e) => {
                     tracing::error!("{e}");
-                    Msg::Failed(e)
+                    Msg::Failed(id, e)
                 }
             };
             let _ = tx.send(msg);

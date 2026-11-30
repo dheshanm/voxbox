@@ -2,6 +2,7 @@
 
 pub mod meta;
 pub mod panes;
+pub mod picker;
 pub mod theme;
 pub mod zoom;
 
@@ -52,14 +53,16 @@ pub fn draw(f: &mut Frame, app: &App) {
             }
         }
         (None, Some(e), _) => {
-            let r = centered(body, 80, 6);
-            let p = Paragraph::new(vec![
+            let mut lines = vec![
                 Line::styled(format!("cannot open {}", app.file), theme::bold()),
                 Line::from(""),
                 Line::styled(e.clone(), Style::new().fg(theme::CRIT)),
-            ])
-            .wrap(Wrap { trim: false })
-            .block(panel("error"));
+            ];
+            if app.files.len() > 1 {
+                lines.extend([Line::from(""), Line::styled("n / p: next / previous file · o: pick one", theme::dim())]);
+            }
+            let r = centered(body, 80, lines.len() as u16 + 3);
+            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("error"));
             f.render_widget(p, r);
         }
         (None, None, Some(l)) => {
@@ -75,6 +78,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         (None, None, None) => {}
     }
     footer(f, app, foot);
+    if app.picker.is_some() {
+        picker::draw(f, app, f.area());
+    }
     if app.show_help {
         help(f, app, f.area());
     }
@@ -107,7 +113,7 @@ pub fn panel(title: &str) -> Block<'_> {
     }
 }
 
-fn centered(r: Rect, w: u16, h: u16) -> Rect {
+pub(crate) fn centered(r: Rect, w: u16, h: u16) -> Rect {
     let [r] = Layout::vertical([Constraint::Length(h.min(r.height))]).flex(Flex::Center).areas(r);
     let [r] = Layout::horizontal([Constraint::Length(w.min(r.width))]).flex(Flex::Center).areas(r);
     r
@@ -116,6 +122,10 @@ fn centered(r: Rect, w: u16, h: u16) -> Rect {
 fn header(f: &mut Frame, app: &App, r: Rect) {
     let sep = || Span::styled(" │ ", Style::new().fg(theme::FAINT));
     let mut spans = vec![Span::styled(" voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))];
+    if app.files.len() > 1 {
+        let n = format!("[{}/{}] ", app.file_idx + 1, app.files.len());
+        spans.push(Span::styled(n, Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
+    }
     match &app.vol {
         Some(v) => {
             let h = &v.hdr;
@@ -202,6 +212,9 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
             h.push(("←→", "volume"));
         }
+        if app.files.len() > 1 {
+            h.push(("n p o", "file"));
+        }
         h.extend([
             ("z +", "zoom"),
             ("i", "header"),
@@ -252,6 +265,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Home End", "first / last slice"),
             ("← →  h l", "previous / next volume (4D)"),
             ("[ ]", "±10 volumes"),
+            ("n p", "next / previous file"),
+            ("o", "pick a file, dir or glob"),
             ("click, drag", "put the cursor there"),
             ("wheel", "step slices in that pane"),
         ],

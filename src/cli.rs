@@ -13,9 +13,10 @@ use crate::render::gfx::Choice;
 #[derive(Parser, Debug)]
 #[command(name = "voxbox", version = crate::VERSION, about)]
 pub struct Args {
-    /// Image to open (.nii, .nii.gz, .hdr, .img).
-    #[arg(required_unless_present = "detect")]
-    pub file: Option<PathBuf>,
+    /// Images to open (.nii, .nii.gz, .hdr, .img), directories (searched recursively) or quoted globs
+    /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one.
+    #[arg(value_name = "FILE", required_unless_present = "detect", num_args = 1..)]
+    pub files: Vec<PathBuf>,
 
     /// Start with the cursor at this world position in mm (scanner/template space), e.g. `--at -42,-20,10`.
     /// Positions outside the image are moved to the nearest voxel.
@@ -60,7 +61,7 @@ pub struct Args {
     #[arg(long, value_name = "PATH")]
     pub log: Option<PathBuf>,
 
-    /// Print the header and derived orientation as text and exit (no TUI).
+    /// Print the header and derived orientation of each file as text and exit (no TUI).
     #[arg(long)]
     pub dump: bool,
 

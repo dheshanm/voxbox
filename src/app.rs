@@ -1,6 +1,7 @@
 //! Application state, keys and mouse. Drawing lives in `ui`; loading in `load`.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -108,6 +109,16 @@ enum Drag {
     Overview,
 }
 
+/// The file picker (`o`): filter the files to choose one, or type a path, directory or glob for a new list.
+#[derive(Debug, Clone, Default)]
+pub struct Picker {
+    pub query: String,
+    /// Selected row of `App::picker_matches`.
+    pub sel: usize,
+    /// The outcome of the last path / glob (`true`: an error), shown under the input.
+    pub note: Option<(String, bool)>,
+}
+
 /// Where to start once the volume has loaded (command-line options); unset fields keep the defaults.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Startup {
@@ -165,6 +176,20 @@ pub struct App {
     pub hits: RefCell<Hits>,
     /// Applied by `set_volume`.
     pub start: Startup,
+    /// Files given on the command line (`n` / `p` switch between them) and the one shown.
+    pub files: Vec<PathBuf>,
+    pub file_idx: usize,
+    /// File to load next. The main loop starts it with `begin_load` once no other load is running.
+    pub want: Option<usize>,
+    /// Id of the most recent load; results of older loads are dropped.
+    load_id: u64,
+    /// World position (mm) and volume of the previous file, kept when switching files.
+    carry: Option<([f64; 3], usize)>,
+    /// The file picker, if open.
+    pub picker: Option<Picker>,
+    /// A path, directory or glob typed in the picker, for the main loop to expand (`files::expand`), which then
+    /// calls `on_expanded`.
+    pub expand: Option<String>,
     drag: Option<Drag>,
 }
 
@@ -199,18 +224,29 @@ impl App {
             meta_scroll: [0; 2],
             hits: RefCell::new(Hits::default()),
             start: Startup::default(),
+            files: Vec::new(),
+            file_idx: 0,
+            want: None,
+            load_id: 0,
+            carry: None,
+            picker: None,
+            expand: None,
             drag: None,
         }
     }
 
     /// Show a loaded volume: cursor at the centre, first volume, automatic window, unless `start` says otherwise.
+    /// After a switch from another file, the cursor keeps its world position and the volume index is kept.
     pub fn set_volume(&mut self, v: Box<Volume>) {
         let st = self.start;
-        self.cursor = st
-            .at
+        let (at, vol) = match self.carry {
+            Some((mm, t)) => (Some(mm), Some(t)),
+            None => (st.at, st.vol),
+        };
+        self.cursor = at
             .and_then(|mm| v.canon.from_world(mm))
             .map_or_else(|| v.canon.dims.map(|d| d / 2), |c| v.canon.nearest(c));
-        self.t = st.vol.unwrap_or(0).min(v.nt.saturating_sub(1));
+        self.t = vol.unwrap_or(0).min(v.nt.saturating_sub(1));
         self.window = match st.window {
             Some((lo, hi)) => Window { lo, hi },
             None => Window { lo: v.range.0, hi: v.range.1 },
@@ -220,14 +256,164 @@ impl App {
         self.error = None;
     }
 
+    /// A load finished. Results of superseded loads, or of a load the user has already moved past (another file is
+    /// waiting in `want`), are dropped.
     pub fn on_msg(&mut self, m: Msg) {
+        let id = match &m {
+            Msg::Loaded(id, _) | Msg::Failed(id, _) => *id,
+        };
+        if id != self.load_id {
+            return;
+        }
+        self.loading = None;
+        if self.want.is_some() {
+            return;
+        }
         match m {
-            Msg::Loaded(v) => self.set_volume(v),
-            Msg::Failed(e) => {
-                self.loading = None;
-                self.error = Some(e);
+            Msg::Loaded(_, v) => self.set_volume(v),
+            Msg::Failed(_, e) => self.error = Some(e),
+        }
+    }
+
+    /// Set the files to show and ask for the first one.
+    pub fn set_files(&mut self, files: Vec<PathBuf>) {
+        self.file_idx = 0;
+        self.file = files.first().map(|f| f.display().to_string()).unwrap_or_default();
+        self.want = (!files.is_empty()).then_some(0);
+        self.files = files;
+    }
+
+    /// `n` / `p`: ask for the file `d` places on from the current (or already requested) one; no wrap-around.
+    fn step_file(&mut self, d: isize) {
+        if self.files.len() < 2 {
+            return;
+        }
+        let from = self.want.unwrap_or(self.file_idx);
+        let to = (from as isize + d).clamp(0, self.files.len() as isize - 1) as usize;
+        if to != from {
+            // back to the file being shown (or still loading): nothing to do
+            self.want = (to != self.file_idx).then_some(to);
+        }
+    }
+
+    /// Indices of the files that match the picker's query: every word, ignoring case, appears in the path.
+    pub fn picker_matches(&self) -> Vec<usize> {
+        let q = self.picker.as_ref().map(|p| p.query.to_lowercase()).unwrap_or_default();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        (0..self.files.len())
+            .filter(|&i| {
+                let path = self.files[i].to_string_lossy().to_lowercase();
+                words.iter().all(|w| path.contains(w))
+            })
+            .collect()
+    }
+
+    fn open_picker(&mut self) {
+        self.picker = Some(Picker { sel: self.file_idx, ..Picker::default() });
+    }
+
+    fn close_picker(&mut self) {
+        self.picker = None;
+        // images under the dialog must be sent again
+        self.clear = self.graphics().is_some();
+    }
+
+    fn picker_key(&mut self, k: KeyEvent) {
+        let n = self.picker_matches().len();
+        let Some(p) = self.picker.as_mut() else { return };
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let step = |sel: usize, d: isize| (sel as isize + d).clamp(0, n.saturating_sub(1) as isize) as usize;
+        match k.code {
+            KeyCode::Esc => self.close_picker(),
+            KeyCode::Enter => self.picker_submit(),
+            KeyCode::Up => p.sel = step(p.sel, -1),
+            KeyCode::Down | KeyCode::Tab => p.sel = step(p.sel, 1),
+            KeyCode::BackTab => p.sel = step(p.sel, -1),
+            KeyCode::PageUp => p.sel = step(p.sel, -10),
+            KeyCode::PageDown => p.sel = step(p.sel, 10),
+            KeyCode::Home => p.sel = 0,
+            KeyCode::End => p.sel = n.saturating_sub(1),
+            KeyCode::Char('u') if ctrl => {
+                p.query.clear();
+                p.sel = 0;
+            }
+            KeyCode::Backspace => {
+                p.query.pop();
+                p.sel = 0;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                p.query.push(c);
+                p.sel = 0;
+                p.note = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Enter: open the selected file; or, for a glob or a query no file matches, ask for that path to be expanded.
+    fn picker_submit(&mut self) {
+        let matches = self.picker_matches();
+        let Some(p) = &self.picker else { return };
+        let q = p.query.trim();
+        if !q.is_empty() && (crate::files::is_glob(q) || matches.is_empty()) {
+            self.expand = Some(q.to_string());
+            return;
+        }
+        if let Some(&i) = matches.get(p.sel) {
+            self.want = (i != self.file_idx).then_some(i);
+            self.close_picker();
+        }
+    }
+
+    /// The files a path / directory / glob from the picker expanded to: they replace the list. The file shown stays
+    /// if it is among them; otherwise the first one opens. The picker stays open to choose from the new list.
+    pub fn on_expanded(&mut self, r: Result<Vec<PathBuf>, String>) {
+        let Some(p) = self.picker.as_mut() else { return };
+        match r {
+            Err(e) => p.note = Some((e, true)),
+            Ok(list) => {
+                let n = list.len();
+                let more = if n >= crate::files::MAX_FILES { " (stopped there)" } else { "" };
+                p.note = Some((format!("{n} file{}{more}", if n == 1 { "" } else { "s" }), false));
+                p.query.clear();
+                let current = self.files.get(self.file_idx).and_then(|f| list.iter().position(|g| g == f));
+                self.files = list;
+                match current {
+                    Some(i) => {
+                        self.file_idx = i;
+                        self.want = None;
+                    }
+                    None => {
+                        self.file_idx = 0;
+                        self.want = Some(0);
+                    }
+                }
+                if let Some(p) = self.picker.as_mut() {
+                    p.sel = self.file_idx;
+                }
             }
         }
+    }
+
+    /// Start the requested file, unless a load is still running (it is dropped when it finishes, see `on_msg`).
+    /// Returns the path and load id for `load::start`; the caller then sets `loading`.
+    pub fn begin_load(&mut self) -> Option<(PathBuf, u64)> {
+        if self.loading.is_some() {
+            return None;
+        }
+        let i = self.want.take()?;
+        if let Some(v) = &self.vol {
+            self.carry = Some((v.canon.world(self.cursor), self.t));
+        }
+        self.vol = None;
+        self.error = None;
+        self.file_idx = i;
+        self.file = self.files[i].display().to_string();
+        self.zooms = [Zoom::default(); 3];
+        self.meta_scroll = [0; 2];
+        self.clear = true;
+        self.load_id += 1;
+        Some((self.files[i].clone(), self.load_id))
     }
 
     /// Attach terminal graphics (used by default once attached).
@@ -462,6 +648,10 @@ impl App {
             self.quit = true;
             return;
         }
+        if self.picker.is_some() {
+            self.picker_key(k);
+            return;
+        }
         if self.show_help {
             // any key closes help; q still quits. Images under the overlay must be sent again.
             self.show_help = false;
@@ -509,6 +699,9 @@ impl App {
             KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Char('o') => self.open_picker(),
+            KeyCode::Char('n') => self.step_file(1),
+            KeyCode::Char('p') => self.step_file(-1),
             KeyCode::Tab => self.cycle(false),
             KeyCode::BackTab => self.cycle(true),
             KeyCode::Char('1') => self.focus(Plane::Axial),
@@ -657,6 +850,15 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, m: MouseEvent) {
+        if self.picker.is_some() {
+            let d = match m.kind {
+                MouseEventKind::ScrollUp => KeyCode::Up,
+                MouseEventKind::ScrollDown => KeyCode::Down,
+                _ => return,
+            };
+            self.picker_key(KeyEvent::new(d, KeyModifiers::NONE));
+            return;
+        }
         if self.show_help {
             if matches!(m.kind, MouseEventKind::Down(_)) {
                 self.show_help = false;

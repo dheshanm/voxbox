@@ -16,7 +16,11 @@ fn start_up_options() {
     assert_eq!(a.vol, Some(3));
     assert_eq!(a.window, Some((-5.0, 1200.0)));
     assert_eq!(a.cmap, Colormap::CoolWarm);
-    assert_eq!(a.file.as_deref(), Some(std::path::Path::new("f.nii")));
+    assert_eq!(a.files, [std::path::PathBuf::from("f.nii")]);
+    let a = parse(&["a.nii", "b.nii.gz", "--vol", "1", "c.hdr"]).unwrap();
+    assert_eq!(a.files.len(), 3);
+    assert!(parse(&[]).is_err(), "a file is required");
+    assert!(parse(&["--detect"]).is_ok());
 
     let a = parse(&["--at=-1,2,3", "f.nii"]).unwrap();
     assert_eq!(a.at, Some([-1.0, 2.0, 3.0]));

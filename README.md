@@ -8,9 +8,30 @@ thumbnail to inspect detail at full resolution.
 ```sh
 voxbox sub-01_T1w.nii.gz
 voxbox sub-01_task-rest_bold.nii.gz      # ← → step through volumes
+voxbox sub-*/anat/*T1w.nii.gz            # several files: n / p step through them, o picks one
+voxbox ~/data/bids                       # every NIfTI under a directory
 voxbox --dump img.nii                    # header + derived orientation as text, no TUI
 voxbox --detect                          # what your terminal supports (image protocol, cell size)
 ```
+
+## Several files
+
+Give voxbox several files, a directory or a quoted glob, and step through them for QC:
+
+```sh
+voxbox sub-*/anat/*T1w.nii.gz            # the shell expands the glob
+voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
+voxbox ~/data/bids                       # a directory: every .nii, .nii.gz and .hdr below it
+```
+
+- `n` / `p` open the next / previous file. The cursor stays at the same world position (mm) and the same volume
+  index, so you compare the same spot in every file. The header shows which file this is (`[3/12]`).
+- `o` opens the file picker: type to filter the list (every word must appear in the path, case ignored), `↑↓` to
+  choose, `Enter` to open. Type a path, directory or glob instead (`../sub-02`, `**/*bold.nii.gz`) and `Enter`
+  replaces the list with what it matches; `o` works with a single file too.
+- Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
+  when named directly (their `.hdr` is what gets listed).
+- Only one file is in memory at a time, so stepping through large 4D series is fine; each one loads as you get to it.
 
 ## Start-up options
 
@@ -80,6 +101,8 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | `↑` `↓` / `k` `j` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes |
+| `n` / `p` | next / previous file (see [Several files](#several-files)) |
+| `o` | file picker: filter and open a file, or enter a path, directory or glob |
 | `x` / `X` | hide the active pane / show all panes |
 | `z` / `Enter` | zoom view on / off for the active pane (see [Zoom](#zoom)) |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
