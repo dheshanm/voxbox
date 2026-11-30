@@ -1,6 +1,10 @@
 //! Build number: every release build of changed sources gets the next number (BUILD file, committed), so test
 //! binaries copied to servers can be told apart: `voxbox 0.1.0+b12`. Debug builds of sources newer than the last
 //! release build show `+b12-dev`. Builds of identical sources (e.g. x86_64 and aarch64) share a number.
+//!
+//! Only development checkouts (a `.git` directory) are numbered. Anything else — a crates.io download, a
+//! `cargo install --git` checkout (cargo marks both with `.cargo-ok`), a source tarball — and builds with
+//! `VOXBOX_RELEASE=1` get the plain crate version, and the source tree is never written to.
 
 use std::path::Path;
 
@@ -39,9 +43,10 @@ fn main() {
     let n: u64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let last = it.next().unwrap_or("").to_string();
 
-    // Published releases (CI, tag builds) are just the crate version: VOXBOX_RELEASE=1 cargo build --release
+    // Published releases (CI, tag builds) and non-checkout builds are just the crate version
     println!("cargo:rerun-if-env-changed=VOXBOX_RELEASE");
-    if std::env::var("VOXBOX_RELEASE").is_ok_and(|v| v == "1") {
+    let dev_checkout = Path::new(".git").exists() && !Path::new(".cargo-ok").exists();
+    if !dev_checkout || std::env::var("VOXBOX_RELEASE").is_ok_and(|v| v == "1") {
         println!("cargo:rustc-env=VOXBOX_VERSION={}", std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
         return;
     }

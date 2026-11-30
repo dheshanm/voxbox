@@ -1,0 +1,156 @@
+# Contributing
+
+Issues and pull requests are welcome. voxbox is pure Rust and needs no image data to develop against: the
+`synth` example writes phantom volumes, and the tests generate their own. Everything below works on any OS
+(macOS included).
+
+Files that load wrongly are especially useful: odd orientations, obliques, unusual datatypes, other scanners'
+sidecars. A `--dump` of the file (header and derived orientation as text, no voxel data) is usually enough to
+reproduce a bug, so a report doesn't need to include the image itself.
+
+## Build and test
+
+```sh
+cargo test                                               # reader/orientation tests + insta frame snapshots
+cargo clippy --all-targets
+cargo run --release --example synth -- scratch           # phantom_t1, phantom_bold (4D) + phantom_bold.json
+cargo run -- scratch/phantom_t1.nii.gz                   # the TUI on the phantom
+cargo run -- --dump scratch/phantom_t1.nii.gz            # what voxbox read, as text
+```
+
+`scratch/` is gitignored.
+
+`tests/vol.rs` writes the same synthetic anatomy in seven storage variants and checks that every one canonicalises
+to the identical RAS volume, with the left marker on the correct side of the screen:
+
+- RAS, LAS, LPS, permuted axes, and flipped axes
+- NIfTI-1 and NIfTI-2
+- little and big endian
+- single files and `.hdr`/`.img` pairs, gzipped and plain
+
+`tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin layout, titles,
+labels and status lines; image content is covered by `tests/vol.rs`). UI changes show up as insta snapshot diffs:
+review them with `cargo insta review` (or accept the `.snap.new` files once you have checked them).
+`tests/sidecar.rs` covers sidecar discovery and BIDS inheritance.
+
+## Testing against real data
+
+To check every NIfTI under a directory tree (a BIDS dataset, say) loads and renders every plane:
+
+```sh
+VOXBOX_DATA=/path/to/bids cargo test --release --test real -- --nocapture
+```
+
+Nothing is copied, and the test passes (skips) when `VOXBOX_DATA` is unset. Real data never goes into the repo.
+
+## Looking at a frame without a terminal
+
+```sh
+FILE=scratch/phantom_bold.nii.gz KEYS="3 z Right" cargo run --example peek   # one frame as text
+FILE=scratch/phantom_t1.nii.gz scripts/shot.sh /tmp/frame.png                # one frame as PNG (headless Chrome)
+FILE=scratch/phantom_t1.nii.gz GRAPHICS=1 scripts/shot.sh /tmp/frame.png     # …with the image renderer
+FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # ms per redraw, per protocol
+```
+
+`peek` also takes `COLS`, `ROWS` (default 160×48) and `FORMAT=html`. `KEYS` is a space-separated list: single
+characters, or `Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End`. `GRAPHICS=1` emulates an
+iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox would send. `shot.sh` needs
+Chrome or Chromium (set `CHROME=` if it is not found).
+
+## Deploying a test build
+
+A cluster or server needs no Rust toolchain. `.cargo/config.toml` links the musl targets with Rust's bundled
+`rust-lld`, so cross-compiling needs no extra linker or Docker:
+
+```sh
+rustup target add x86_64-unknown-linux-musl   # or aarch64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl
+scp target/x86_64-unknown-linux-musl/release/voxbox cluster:/tmp/voxbox-test
+```
+
+Local builds carry a build number so test binaries can be told apart: `voxbox 0.1.0+b24`. Every release build of
+changed sources bumps the number in `BUILD` (commit it with your change). Debug builds of sources newer than the last
+release build show `+bN-dev`. Only git checkouts are numbered: builds with `VOXBOX_RELEASE=1` (as in CI), crates.io
+installs and `cargo install --git` show just the version and never write `BUILD`.
+
+## Releasing
+
+`.github/workflows/release.yml` runs when a `v*` tag is pushed. It:
+
+1. checks that the tag matches the `version` in `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"`)
+2. runs `cargo test --locked`
+3. builds static `x86_64` and `aarch64` musl binaries with `VOXBOX_RELEASE=1`
+4. smoke-tests the x86_64 binary: `--version`, then `--dump` on phantoms written by the `synth` example
+5. writes `SHA256SUMS` and publishes a GitHub release with notes generated from the commits since the last tag
+
+The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl` and `SHA256SUMS`.
+
+### Steps
+
+```sh
+# 1. bump the version in Cargo.toml (here to 0.1.0), then refresh Cargo.lock: CI builds with --locked
+cargo build
+cargo test && cargo clippy --all-targets
+
+# 2. commit everything that belongs to the release, including Cargo.lock (and BUILD if it changed)
+git commit -am "release v0.1.0"
+
+# 3. tag that commit and push both; the tag push starts the release workflow
+git tag v0.1.0
+git push origin master v0.1.0
+
+# 4. follow the run; the release appears under Releases when it finishes
+gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh release view v0.1.0
+```
+
+Release notes can be edited afterwards with `gh release edit v0.1.0 --notes-file NOTES.md` (or on GitHub).
+
+### Dry run
+
+To check a release build without publishing anything, run the workflow by hand: "Run workflow" on the release
+action in GitHub, or
+
+```sh
+gh workflow run release.yml --ref master
+```
+
+That runs the same tests, builds and smoke test, skips the version check and the publish step, and attaches the
+binaries and `SHA256SUMS` to the run as the `voxbox-binaries` artifact (`gh run download <run-id>`).
+
+### If the release run fails
+
+Publishing is the last step, so a failed run publishes nothing. Fix the problem, then move the tag to the fixed
+commit and push it again:
+
+```sh
+git tag -d v0.1.0 && git push origin :refs/tags/v0.1.0    # delete the tag locally and on GitHub
+# fix, commit, push master
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Common causes:
+
+- **`tag vX != Cargo.toml vY`**: the version wasn't bumped, or was bumped in a commit other than the tagged one.
+- **`cargo test --locked` fails on the lock file**: `Cargo.lock` wasn't refreshed or committed after the version
+  bump. Run `cargo build` and commit `Cargo.lock`.
+- **Smoke test fails**: it expects `--dump` to report `orientation LAS -> RAS` for `phantom_t1` and `volumes 40`
+  for `phantom_bold`. If you change the phantoms in `examples/synth.rs` or the `--dump` format, update those lines
+  in the workflow.
+
+Don't move a tag whose release was already published: people may have downloaded it. Release the fix as the next
+patch version instead.
+
+## Code layout
+
+| Path | What |
+|---|---|
+| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
+| `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
+| `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
+| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), theme |
+| `src/dump.rs` | `--dump` text output |
+| `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |
+| `scripts/shot.sh` | one frame as a PNG via headless Chrome |
+| `build.rs`, `BUILD` | build numbers for local builds |

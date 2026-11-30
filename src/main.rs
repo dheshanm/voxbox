@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -121,6 +122,9 @@ fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let file = args.file.clone().expect("clap requires FILE");
+    if file.is_dir() {
+        return Err(eyre!("{}: is a directory", file.display()));
+    }
     if args.dump {
         let v = voxbox::vol::Volume::open(&file, &Arc::new(AtomicU64::new(0))).map_err(|e| eyre!(e))?;
         print!("{}", voxbox::dump::dump(&v));
@@ -128,6 +132,9 @@ fn run(args: Args) -> Result<()> {
     }
     if !file.is_file() {
         return Err(eyre!("{}: no such file", file.display()));
+    }
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(eyre!("needs a terminal (stdin and stdout); use --dump for text output"));
     }
     let _guard = args.log.as_deref().and_then(init_logging);
     tracing::info!("voxbox {} opening {}", voxbox::VERSION, file.display());

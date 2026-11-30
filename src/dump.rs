@@ -56,8 +56,12 @@ pub fn dump(v: &Volume) -> String {
     let _ = writeln!(s, "data        {} bytes", v.bytes());
     let _ = writeln!(
         s,
-        "vol 0       min {} max {}, display range (p2–p98) {} … {}",
-        v.minmax.0, v.minmax.1, v.range.0, v.range.1
+        "vol 0       min {} max {}, display range ({}) {} … {}",
+        v.minmax.0,
+        v.minmax.1,
+        crate::vol::display_pct_label(),
+        v.range.0,
+        v.range.1
     );
     let ps = [0.01, 0.02, 0.05, 0.5, 0.95, 0.98, 0.99, 0.995, 0.999];
     let q = v.percentiles(0, &ps, true);

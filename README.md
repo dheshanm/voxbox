@@ -189,33 +189,18 @@ scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/bin/
 - **4D extras.** Cine playback and a time-series sparkline at the cursor.
 - **More.** Overlays and label maps, `--snapshot` (print a static ortho view and exit), and published release binaries.
 
-## Development
+## Contributing
+
+Issues and pull requests are welcome. Files that load wrongly are especially useful; a `--dump` of one is usually
+enough to reproduce the bug.
 
 ```sh
-cargo test                                               # reader/orientation tests + insta frame snapshots
-cargo clippy --all-targets
-cargo run --release --example synth -- scratch           # phantom_t1, phantom_bold (4D) + phantom_bold.json
+cargo test                                               # reader/orientation tests + frame snapshots
+cargo run --release --example synth -- scratch           # phantom volumes to try voxbox without data
 cargo run -- scratch/phantom_t1.nii.gz
-FILE=scratch/phantom_bold.nii.gz KEYS="3 z Right" cargo run --example peek   # one frame as text
-FILE=scratch/phantom_t1.nii.gz scripts/shot.sh /tmp/frame.png                # one frame as PNG (headless Chrome)
-FILE=scratch/phantom_t1.nii.gz GRAPHICS=1 scripts/shot.sh /tmp/frame.png     # …with the image renderer
-FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # ms per step / zoom-pan, per protocol
 ```
 
-`GRAPHICS=1` emulates an iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox
-would send.
-
-To check against your own data (any directory tree of NIfTI files; nothing is copied):
-
-```sh
-VOXBOX_DATA=/path/to/bids cargo test --release --test real -- --nocapture
-```
-
-`tests/vol.rs` writes the same synthetic anatomy in seven storage variants and checks that every one canonicalises
-to the identical RAS volume, with the left marker on the correct side of the screen:
-- RAS, LAS, LPS, permuted axes, and flipped axes
-- NIfTI-1 and NIfTI-2
-- little and big endian
-- single files and `.hdr`/`.img` pairs, gzipped and plain
+See [CONTRIBUTING.md](CONTRIBUTING.md) for testing against your own data, rendering frames without a terminal, the
+code layout, and how releases are made.
 
 Released into the public domain ([Unlicense](LICENSE)).

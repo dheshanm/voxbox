@@ -19,6 +19,11 @@ pub use orient::Canon;
 /// the upper percentile into the tissue and saturate it).
 pub const DISPLAY_PCT: [f64; 2] = [0.02, 0.995];
 
+/// `DISPLAY_PCT` as text, e.g. `p2–p99.5`.
+pub fn display_pct_label() -> String {
+    format!("p{}–p{}", DISPLAY_PCT[0] * 100.0, DISPLAY_PCT[1] * 100.0)
+}
+
 pub struct Volume {
     pub path: PathBuf,
     pub hdr: Header,
@@ -30,7 +35,7 @@ pub struct Volume {
     size: usize,
     slope: f64,
     inter: f64,
-    /// Robust display range (2nd–98th percentile of volume 0, falling back to min–max).
+    /// Robust display range: `DISPLAY_PCT` of volume 0's non-zero voxels, falling back to min–max.
     pub range: (f32, f32),
     /// Min and max of volume 0.
     pub minmax: (f32, f32),
