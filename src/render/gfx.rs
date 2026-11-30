@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use image::{DynamicImage, Rgb, RgbImage};
 use ratatui::Frame;
 use ratatui::layout::{Rect, Size};
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::Protocol;
 use ratatui_image::protocol::iterm2::Iterm2;
@@ -37,6 +38,8 @@ pub struct Detection {
     pub protocol: Option<ProtocolType>,
     pub font: (u16, u16),
     pub tmux: bool,
+    /// The terminal accepts zlib-compressed kitty images (`o=z`), so kitty slices go out compressed.
+    pub kitty_compression: bool,
     pub note: Option<String>,
 }
 
@@ -49,13 +52,22 @@ pub fn protocol_name(p: ProtocolType) -> &'static str {
     }
 }
 
+/// What to ask the terminal. Kitty compression matters a lot: a slice is sent as RGBA, and with three panes that is
+/// several MB per step uncompressed (much worse through tmux, which relays every byte). Grayscale slices with a
+/// constant alpha deflate many-fold. Terminals that don't confirm support keep getting uncompressed images.
+fn query_options() -> QueryStdioOptions {
+    QueryStdioOptions { kitty_compression: true, ..Default::default() }
+}
+
 /// Query the terminal (must run before the input thread starts reading stdin) and decide on a protocol.
 pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
-    let none = |note: Option<String>| (None, Detection { protocol: None, font: (0, 0), tmux: false, note });
+    let none = |note: Option<String>| {
+        (None, Detection { protocol: None, font: (0, 0), tmux: false, kitty_compression: false, note })
+    };
     if choice == Choice::Off {
         return none(None);
     }
-    let mut picker = match Picker::from_query_stdio() {
+    let mut picker = match Picker::from_query_stdio_with_options(query_options()) {
         Ok(p) => p,
         Err(e) => return none(Some(format!("terminal query failed: {e}"))),
     };
@@ -89,7 +101,13 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     if fs.width == 0 || fs.height == 0 {
         return none(Some("terminal did not report its cell size in pixels".into()));
     }
-    let det = Detection { protocol: proto, font: (fs.width, fs.height), tmux: picker.tmux_detected(), note };
+    let det = Detection {
+        protocol: proto,
+        font: (fs.width, fs.height),
+        tmux: picker.tmux_detected(),
+        kitty_compression: caps.contains(&Capability::KittyCompression),
+        note,
+    };
     match proto {
         Some(p) => {
             picker.set_protocol_type(p);
@@ -375,5 +393,16 @@ pub fn without_erase(proto: Protocol) -> Protocol {
             Protocol::Sixel(p)
         }
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detection_asks_for_kitty_compression() {
+        // without it, every kitty slice goes out as raw RGBA: several MB per step, slow through tmux
+        assert!(query_options().kitty_compression);
     }
 }

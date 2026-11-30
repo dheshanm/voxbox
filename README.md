@@ -26,6 +26,8 @@ it runs.
   - When a slice is larger than its pane, each pixel has to average the voxels it covers. Zoom in until a voxel is
     at least 1 px to see them unaveraged; the zoom card says when that is the case.
   - The crosshair is drawn at screen resolution.
+  - kitty images are sent zlib-compressed when the terminal supports it (kitty, Ghostty), which keeps stepping
+    through slices fast, also inside tmux. `voxbox --detect` shows it as `kitty zlib`.
   - Choose a protocol with `--graphics kitty|sixel|iterm2`, or turn images off with `--graphics off`.
 - **Half blocks (fallback).** Truecolor `▀` characters, two pixels per character cell. This works in any terminal,
   over plain ssh and inside tmux, but resolution is limited to the terminal grid.
