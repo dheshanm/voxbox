@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use voxbox::app::App;
+use voxbox::app::{App, Startup};
 use voxbox::render::Plane;
 use voxbox::render::cmap::ColorMode;
 use voxbox::vol::synth::{self, Spec};
@@ -791,4 +791,27 @@ fn iterm2_images_are_sized_in_cells_not_pixels() {
         }
         assert_eq!(n, if keys.is_empty() { 3 } else { 2 }, "keys {keys:?}");
     }
+}
+
+#[test]
+fn start_up_options_apply_when_the_volume_loads() {
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    let v = phantom(5);
+    let target = [3, 20, 7];
+    a.start = Startup { at: Some(v.canon.world(target)), vol: Some(2), window: Some((-10.0, 50.0)) };
+    a.set_volume(v);
+    assert_eq!(a.cursor, target);
+    assert_eq!(a.t, 2);
+    assert_eq!((a.window.lo, a.window.hi), (-10.0, 50.0));
+    press(&mut a, "r");
+    assert_ne!((a.window.lo, a.window.hi), (-10.0, 50.0), "r resets to the automatic range");
+
+    // out of range: nearest voxel, last volume
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    a.start = Startup { at: Some([1e5, 1e5, 1e5]), vol: Some(99), window: None };
+    let v = phantom(5);
+    let far = v.canon.dims.map(|d| d - 1);
+    a.set_volume(v);
+    assert_eq!(a.cursor, far);
+    assert_eq!(a.t, 4);
 }

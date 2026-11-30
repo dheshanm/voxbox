@@ -108,6 +108,17 @@ enum Drag {
     Overview,
 }
 
+/// Where to start once the volume has loaded (command-line options); unset fields keep the defaults.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Startup {
+    /// Cursor at this world position (mm), moved to the nearest voxel inside the volume.
+    pub at: Option<[f64; 3]>,
+    /// Volume index (0-based), clamped to the last volume.
+    pub vol: Option<usize>,
+    /// Display window instead of the automatic range.
+    pub window: Option<(f32, f32)>,
+}
+
 pub struct App {
     /// File name as given on the command line (shown while loading).
     pub file: String,
@@ -152,6 +163,8 @@ pub struct App {
     pub meta_scroll: [usize; 2],
     /// Screen regions from the last frame (set while drawing).
     pub hits: RefCell<Hits>,
+    /// Applied by `set_volume`.
+    pub start: Startup,
     drag: Option<Drag>,
 }
 
@@ -185,15 +198,23 @@ impl App {
             meta_focus: false,
             meta_scroll: [0; 2],
             hits: RefCell::new(Hits::default()),
+            start: Startup::default(),
             drag: None,
         }
     }
 
-    /// Show a loaded volume: cursor at the centre, first volume, automatic window.
+    /// Show a loaded volume: cursor at the centre, first volume, automatic window, unless `start` says otherwise.
     pub fn set_volume(&mut self, v: Box<Volume>) {
-        self.cursor = v.canon.dims.map(|d| d / 2);
-        self.t = 0;
-        self.window = Window { lo: v.range.0, hi: v.range.1 };
+        let st = self.start;
+        self.cursor = st
+            .at
+            .and_then(|mm| v.canon.from_world(mm))
+            .map_or_else(|| v.canon.dims.map(|d| d / 2), |c| v.canon.nearest(c));
+        self.t = st.vol.unwrap_or(0).min(v.nt.saturating_sub(1));
+        self.window = match st.window {
+            Some((lo, hi)) => Window { lo, hi },
+            None => Window { lo: v.range.0, hi: v.range.1 },
+        };
         self.vol = Some(v);
         self.loading = None;
         self.error = None;

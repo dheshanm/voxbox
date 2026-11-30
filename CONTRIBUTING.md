@@ -52,7 +52,8 @@ FILE=scratch/phantom_t1.nii.gz GRAPHICS=1 scripts/shot.sh /tmp/frame.png     # �
 FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # ms per redraw, per protocol
 ```
 
-`peek` also takes `COLS`, `ROWS` (default 160×48) and `FORMAT=html`. `KEYS` is a space-separated list: single
+`peek` also takes `COLS`, `ROWS` (default 160×48), `FORMAT=html` and `ARGS` (voxbox start-up options, e.g.
+`ARGS="--at -10,20,5 --vol 3"`). `KEYS` is a space-separated list: single
 characters, or `Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End`. `GRAPHICS=1` emulates an
 iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox would send. `shot.sh` needs
 Chrome or Chromium (set `CHROME=` if it is not found).
@@ -155,6 +156,7 @@ patch version instead.
 | `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
 | `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
 | `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), theme |
+| `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `src/dump.rs` | `--dump` text output |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |

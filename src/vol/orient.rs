@@ -211,6 +211,34 @@ impl Canon {
         })
     }
 
+    /// Continuous canonical position of a world (mm) point: the inverse of `world_f`. `None` if the affine is
+    /// singular. The result may lie outside the volume; see `nearest`.
+    pub fn from_world(&self, w: [f64; 3]) -> Option<[f64; 3]> {
+        let m = &self.affine;
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if !det.is_finite() || det.abs() < 1e-12 {
+            return None;
+        }
+        // inverse of the 3×3 part by cofactors: inv[i][j] = cofactor[j][i] / det
+        let cof = |r: usize, c: usize| {
+            let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
+            let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
+            m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+        };
+        let d = [w[0] - m[0][3], w[1] - m[1][3], w[2] - m[2][3]];
+        let v: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| cof(j, i) * d[j]).sum::<f64>() / det);
+        Some(std::array::from_fn(|a| {
+            let x = v[self.src[a]];
+            if self.flip[a] { (self.dims[a] - 1) as f64 - x } else { x }
+        }))
+    }
+
+    /// The canonical voxel nearest to a continuous canonical position (rounded, clamped into the volume).
+    pub fn nearest(&self, c: [f64; 3]) -> [usize; 3] {
+        std::array::from_fn(|a| c[a].round().clamp(0.0, (self.dims[a] - 1) as f64) as usize)
+    }
+
     /// e.g. "LPS".
     pub fn code(&self) -> String {
         self.axcodes.iter().collect()

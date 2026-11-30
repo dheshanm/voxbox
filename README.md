@@ -12,6 +12,25 @@ voxbox --dump img.nii                    # header + derived orientation as text,
 voxbox --detect                          # what your terminal supports (image protocol, cell size)
 ```
 
+## Start-up options
+
+Open the viewer where you want to look, instead of stepping there:
+
+```sh
+voxbox --at -42,-20,10 sub-01_T1w.nii.gz            # cursor at this world position (mm)
+voxbox --vol 12 sub-01_task-rest_bold.nii.gz        # volume 12, counting from 0
+voxbox --window 0,1200 --cmap hot stat.nii.gz       # fixed display window and colour map
+```
+
+| Option | Effect |
+|---|---|
+| `--at X,Y,Z` | cursor at this world position in mm (the sform/qform space). Outside the image, the nearest voxel. |
+| `--vol N` | start at volume `N` of a 4D series, counting from 0 like the header (`vol 12 of 40`); clamped to the last |
+| `--window LO,HI` | display window in scaled values instead of the automatic range (`r` still resets to automatic) |
+| `--cmap MAP` | `gray` (default), `hot`, `inferno`, `viridis` or `cool-warm` |
+
+`voxbox --help` lists every option.
+
 ## Image quality
 
 voxbox uses one of two renderers and picks the better one your terminal supports. `g` switches between them while

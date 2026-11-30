@@ -275,7 +275,7 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
         let tr = h.pixdim[4];
         let tu = h.time_unit();
         let when = if tr > 0.0 { format!("  ({} {tu})", num(tr * app.t as f64)) } else { String::new() };
-        lines.push(Line::from(vec![k("volume"), Span::raw(format!("{}/{}{when}", app.t + 1, vol.nt))]));
+        lines.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}{when}", app.t, vol.nt))]));
     }
     lines.push(Line::from(vec![
         k("window"),

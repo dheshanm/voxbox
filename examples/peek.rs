@@ -3,6 +3,7 @@
 //!   FILE=phantom.nii.gz KEYS="2 Up Up z" COLS=160 ROWS=48 cargo run --example peek
 //!   FORMAT=html ... > frame.html          (scripts/shot.sh turns that into a PNG)
 //!
+//! ARGS takes voxbox's own start-up options, e.g. ARGS="--at -10,20,5 --vol 3 --window 0,800 --cmap hot".
 //! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End.
 //! GRAPHICS=1 renders the panes as images (encoded as iTerm2 inline PNGs at 10×20 px cells, which the HTML output
 //! lays over their cells), i.e. exactly the pixels voxbox would send to a graphics-capable terminal.
@@ -10,6 +11,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use clap::Parser;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -51,6 +53,13 @@ fn main() {
     let rows: u16 = env("ROWS", "48").parse().unwrap();
     let mode = if env("COLORS", "truecolor") == "256" { ColorMode::Ansi256 } else { ColorMode::TrueColor };
     let mut app = App::new(file.clone(), mode, env("CELL_ASPECT", "2.0").parse().unwrap());
+    let args_env = env("ARGS", "");
+    let args = voxbox::cli::Args::try_parse_from(
+        ["voxbox"].into_iter().chain(args_env.split_whitespace()).chain([file.as_str()]),
+    )
+    .unwrap_or_else(|e| e.exit());
+    app.start = args.startup();
+    app.cmap = args.cmap;
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {
         Ok(v) => app.set_volume(Box::new(v)),
         Err(e) => app.error = Some(e),

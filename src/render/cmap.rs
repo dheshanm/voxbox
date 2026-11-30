@@ -67,12 +67,13 @@ impl Window {
 
 /// Colour maps for intensities. Gray is the default; the others help with low-contrast structure, parametric maps
 /// and (cool-warm) signed values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Colormap {
     Gray,
     Hot,
     Inferno,
     Viridis,
+    #[value(name = "cool-warm")]
     CoolWarm,
 }
 

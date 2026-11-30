@@ -124,7 +124,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             if v.nt > 1 {
                 spans.push(sep());
                 spans.push(Span::styled(
-                    format!("vol {}/{}", app.t + 1, v.nt),
+                    format!("vol {} of {}", app.t, v.nt),
                     Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
                 ));
             }

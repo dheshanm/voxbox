@@ -454,3 +454,35 @@ fn enlarged_voxels_are_crisp_by_default() {
     // bilinear (s / --smooth) blends neighbours
     assert!(colours(true).len() > 2);
 }
+
+#[test]
+fn world_positions_round_trip_to_the_same_voxel() {
+    let dir = tempfile::tempdir().unwrap();
+    for v in VARIANTS {
+        let vol = open(&write_variant(dir.path(), v));
+        let c = &vol.canon;
+        for p in [[0, 0, 0], [3, 17, 9], [19, 23, 21], [10, 12, 11]] {
+            let back = c.from_world(c.world(p)).unwrap();
+            assert_eq!(c.nearest(back), p, "{} at {p:?}", v.name);
+            assert!(back.iter().zip(p).all(|(b, p)| (b - p as f64).abs() < 1e-9), "{} {back:?}", v.name);
+        }
+        // outside the field of view: nearest voxel inside
+        assert_eq!(
+            c.nearest(c.from_world([1e4, -1e4, 0.0]).unwrap()),
+            [CDIMS[0] - 1, 0, c.nearest(c.from_world([0.0; 3]).unwrap())[2]]
+        );
+    }
+    // oblique (10° about z): still exact through the full affine
+    let c = Canon::new(&header_with_quatern((5f64).to_radians().sin(), [1.0, 1.0, 1.0, 1.0]));
+    for p in [[0.0, 0.0, 0.0], [2.5, 7.0, 3.25]] {
+        let back = c.from_world(c.world_f(p)).unwrap();
+        assert!(back.iter().zip(p).all(|(b, p)| (b - p).abs() < 1e-9), "{back:?} vs {p:?}");
+    }
+    // a singular sform is never used (pixdim fallback), so positions still map
+    let mut h = header_with_quatern(0.0, [1.0, 1.0, 1.0, 1.0]);
+    h.qform_code = 0;
+    h.sform_code = 1;
+    h.srow = [[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+    let c = Canon::new(&h);
+    assert_eq!(c.nearest(c.from_world([2.0, 3.0, 4.0]).unwrap()), [2, 3, 4]);
+}

@@ -1,10 +1,10 @@
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 use crossbeam_channel::{Receiver, after, never, select, tick, unbounded};
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
@@ -12,80 +12,9 @@ use crossterm::execute;
 use tracing_subscriber::EnvFilter;
 
 use voxbox::app::{App, Settle};
+use voxbox::cli::{Args, Colors};
 use voxbox::render::cmap::ColorMode;
-use voxbox::render::gfx::{self, Choice};
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum Colors {
-    Auto,
-    Truecolor,
-    #[value(name = "256")]
-    Ansi256,
-}
-
-/// View a NIfTI volume in the terminal: axial, coronal and sagittal panes through one cursor; step slices and
-/// volumes, show/hide/maximise panes. Reads .nii, .nii.gz and .hdr/.img (NIfTI-1, NIfTI-2, Analyze).
-#[derive(Parser, Debug)]
-#[command(version = voxbox::VERSION, about)]
-struct Args {
-    /// Image to open (.nii, .nii.gz, .hdr, .img).
-    #[arg(required_unless_present = "detect")]
-    file: Option<PathBuf>,
-
-    /// Terminal image protocol for full-resolution slices. `auto` uses one when the terminal confirms support
-    /// and falls back to half blocks otherwise (`g` switches while running).
-    #[arg(long, value_enum, default_value_t = Graphics::Auto)]
-    graphics: Graphics,
-
-    /// Colour depth. `auto` uses truecolor when the terminal advertises it (COLORTERM), else 256 colours.
-    #[arg(long, value_enum, default_value_t = Colors::Auto)]
-    color: Colors,
-
-    /// Font cell height / width. 2.0 suits most fonts; adjust if images look squashed or stretched.
-    #[arg(long, default_value_t = 2.0)]
-    cell_aspect: f64,
-
-    /// Interpolate (bilinear) when enlarging instead of showing crisp voxels (`s` switches while running).
-    #[arg(long)]
-    smooth: bool,
-
-    /// Don't capture the mouse (keeps the terminal's own text selection; no click/scroll/drag in voxbox).
-    #[arg(long)]
-    no_mouse: bool,
-
-    /// Append a debug log to this file (stdout belongs to the TUI). Filter with RUST_LOG.
-    #[arg(long, value_name = "PATH")]
-    log: Option<PathBuf>,
-
-    /// Print the header and derived orientation as text and exit (no TUI).
-    #[arg(long)]
-    dump: bool,
-
-    /// Print what the terminal reports (image protocol, cell size in pixels) and exit.
-    #[arg(long)]
-    detect: bool,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum Graphics {
-    Auto,
-    Kitty,
-    Sixel,
-    Iterm2,
-    Off,
-}
-
-impl From<Graphics> for Choice {
-    fn from(g: Graphics) -> Choice {
-        match g {
-            Graphics::Auto => Choice::Auto,
-            Graphics::Kitty => Choice::Kitty,
-            Graphics::Sixel => Choice::Sixel,
-            Graphics::Iterm2 => Choice::Iterm2,
-            Graphics::Off => Choice::Off,
-        }
-    }
-}
+use voxbox::render::gfx;
 
 fn init_logging(path: &Path) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let f = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
@@ -162,6 +91,8 @@ fn run(args: Args) -> Result<()> {
     );
     app.set_gfx(g, d.note);
     app.smooth = args.smooth;
+    app.cmap = args.cmap;
+    app.start = args.startup();
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();
