@@ -148,7 +148,7 @@ fn snapshot_hidden_coronal() {
 }
 
 #[test]
-fn snapshot_maximised_sagittal_4d() {
+fn snapshot_zoom_view_sagittal_4d() {
     let mut a = app(8);
     press(&mut a, "3 z Up Right Right Right");
     insta::assert_snapshot!(frame(&a, 100, 30));
@@ -220,9 +220,9 @@ fn graphics_mode_sends_one_image_per_pane_and_toggles() {
     assert!(a.smooth);
     press(&mut a, "s");
     assert!(!a.smooth);
-    // maximised: one image, larger
+    // zoom view: the big view and the overview thumbnail
     press(&mut a, "z");
-    assert_eq!(images(&a, 120, 40).len(), 1);
+    assert_eq!(images(&a, 120, 40).len(), 2);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn stepping_redraws_images_in_place_without_erasing_first() {
         // layout change: the image moves and grows over cells that held borders/text, so erase again
         press(&mut a, "z");
         let cells = draw(&a);
-        assert_eq!((cells.len(), erases(&cells)), (1, 1), "{proto:?} after zoom");
+        assert_eq!((cells.len(), erases(&cells)), (2, 2), "{proto:?} after zoom");
         press(&mut a, "Up");
         let cells = draw(&a);
         assert_eq!(erases(&cells), 0, "{proto:?} step while zoomed");
@@ -433,4 +433,214 @@ fn snapshot_header_panel() {
     let mut a = app(1);
     press(&mut a, "i");
     insta::assert_snapshot!(frame(&a, 140, 40));
+}
+
+// ---- zoom view ----
+
+/// Draw once at 140×40 so the zoom view's geometry (used for clamping and the mouse) is known.
+fn drawn(a: &App) {
+    draw_once(a, 140, 40);
+}
+
+fn main_view(a: &App) -> voxbox::app::ViewHit {
+    a.hits.borrow().zoom_main.expect("zoom view drawn")
+}
+
+#[test]
+fn zoom_keys_limits_and_per_plane_memory() {
+    let mut a = app(1);
+    press(&mut a, "z");
+    assert_eq!(a.zoom, Some(Plane::Axial));
+    drawn(&a);
+    assert_eq!(a.zooms[0].factor, 1.0);
+    press(&mut a, "+ +");
+    assert!((a.zooms[0].factor - 1.5625).abs() < 1e-9);
+    drawn(&a);
+    let r = main_view(&a).region;
+    // ×1.5625 shows 1/1.5625 of the ×1 extent
+    press(&mut a, "0");
+    drawn(&a);
+    let r1 = main_view(&a).region;
+    assert!((r1.width() / r.width() - 1.5625).abs() < 1e-6);
+    // zoom limits: never below ×1, never past max_zoom (≥ 4 voxels across)
+    press(&mut a, "- - -");
+    assert_eq!(a.zooms[0].factor, 1.0);
+    for _ in 0..60 {
+        press(&mut a, "+");
+        drawn(&a);
+    }
+    let v = main_view(&a);
+    assert!((a.zooms[0].factor - v.frame.max_zoom()).abs() < 1e-9);
+    assert!(v.region.width().min(v.region.height()) >= 4.0 - 1e-9);
+    // another plane keeps its own zoom; coming back restores the axial one
+    let z_ax = a.zooms[0];
+    press(&mut a, "2");
+    assert_eq!(a.zoom, Some(Plane::Coronal));
+    assert_eq!(a.zooms[1].factor, 1.0);
+    press(&mut a, "1");
+    assert_eq!(a.zooms[0], z_ax);
+    // slices step without moving the view; Esc leaves zoom view (the panel closes first)
+    let before = main_view(&a).region;
+    press(&mut a, "Up Up");
+    drawn(&a);
+    assert_eq!(main_view(&a).region, before);
+    press(&mut a, "i Esc");
+    assert!(a.meta.is_none() && a.zoom.is_some());
+    press(&mut a, "Esc");
+    assert!(a.zoom.is_none() && !a.quit);
+    // + from the normal view opens zoom view, zoomed in on the cursor
+    press(&mut a, "0");
+    press(&mut a, "3 +");
+    assert_eq!(a.zoom, Some(Plane::Sagittal));
+    assert!(a.zooms[2].factor > 1.0);
+    // # toggles the crosshair now
+    press(&mut a, "#");
+    assert!(!a.crosshair);
+}
+
+#[test]
+fn keyboard_zoom_keeps_the_crosshair_in_place_and_pans_clamp() {
+    let mut a = app(1);
+    a.cursor = [8, 18, 13]; // off-centre in the axial plane
+    // zoom in until the view is smaller than the slice on both axes (else an axis stays centred by design)
+    press(&mut a, "z");
+    drawn(&a);
+    for _ in 0..6 {
+        press(&mut a, "+");
+        drawn(&a);
+    }
+    let v = main_view(&a);
+    assert!(v.region.x0 >= 0.0 && v.region.x1 <= v.frame.w as f64, "{:?}", v.region);
+    let cur = |a: &App| {
+        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological);
+        (x as f64 + 0.5, y as f64 + 0.5)
+    };
+    let on_screen = |v: voxbox::app::ViewHit, p: (f64, f64)| v.region.pixel_of(v.frame.cw, v.frame.ch, p.0, p.1);
+    let before = on_screen(v, cur(&a));
+    press(&mut a, "+");
+    drawn(&a);
+    let after = on_screen(main_view(&a), cur(&a));
+    assert!((before.0 - after.0).abs() < 1.0 && (before.1 - after.1).abs() < 1.0, "{before:?} {after:?}");
+
+    // f centres on the cursor (as far as clamping allows); Shift+arrows pan by 10% and stop at the slice edge
+    press(&mut a, "+ + + f");
+    drawn(&a);
+    let r = main_view(&a).region;
+    assert!(r.x0 <= cur(&a).0 && cur(&a).0 <= r.x1);
+    for _ in 0..40 {
+        a.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        a.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    }
+    drawn(&a);
+    let r = main_view(&a).region;
+    assert!(r.x0.abs() < 1e-9 && r.y0.abs() < 1e-9, "clamped at the top-left: {r:?}");
+    let k = a.cursor;
+    a.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    assert_eq!(a.cursor, k, "panning never moves the cursor");
+    drawn(&a);
+    assert!(main_view(&a).region.x0 > 0.0);
+}
+
+#[test]
+fn zoom_mouse_wheel_drag_click_and_overview() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    for graphics in [false, true] {
+        let mut a = app(1);
+        if graphics {
+            with_iterm2(&mut a);
+        }
+        // zoom in first so the view fills on both axes (else an axis stays centred by design)
+        press(&mut a, "z");
+        drawn(&a);
+        for _ in 0..6 {
+            press(&mut a, "+");
+            drawn(&a);
+        }
+        let v = main_view(&a);
+        // wheel zooms around the pointer: the slice point under it stays put
+        let (c, r) = (v.pane.x + v.pane.width / 3, v.pane.y + v.pane.height / 3);
+        let under = v.geom.point(c, r);
+        mouse(&mut a, K::ScrollUp, c, r);
+        mouse(&mut a, K::ScrollUp, c, r);
+        drawn(&a);
+        let v2 = main_view(&a);
+        assert!(a.zooms[0].factor > 5.0, "graphics={graphics}");
+        let now = v2.geom.point(c, r);
+        let tol = v2.geom.voxels_per_cell();
+        assert!(
+            (now.0 - under.0).abs() <= tol.0 && (now.1 - under.1).abs() <= tol.1,
+            "graphics={graphics} {under:?} {now:?}"
+        );
+
+        // drag pans: content follows the pointer by the dragged distance; the cursor does not move
+        let k = a.cursor;
+        let mid = (v2.pane.x + v2.pane.width / 2, v2.pane.y + v2.pane.height / 2);
+        let before = v2.region;
+        mouse(&mut a, K::Down(MouseButton::Left), mid.0, mid.1);
+        mouse(&mut a, K::Drag(MouseButton::Left), mid.0 + 4, mid.1 + 2);
+        mouse(&mut a, K::Up(MouseButton::Left), mid.0 + 4, mid.1 + 2);
+        drawn(&a);
+        let after = main_view(&a).region;
+        let (kx, ky) = v2.geom.voxels_per_cell();
+        assert!((before.x0 - after.x0 - 4.0 * kx).abs() < 1e-6, "graphics={graphics} {before:?} {after:?}");
+        assert!((before.y0 - after.y0 - 2.0 * ky).abs() < 1e-6, "graphics={graphics}");
+        assert_eq!(a.cursor, k, "a drag is not a click");
+
+        // a click without movement moves the cursor to the voxel under it
+        let v3 = main_view(&a);
+        let target = (v3.pane.x + 6, v3.pane.y + 5);
+        let (vx, vy) = v3.geom.voxel(target.0, target.1);
+        mouse(&mut a, K::Down(MouseButton::Left), target.0, target.1);
+        mouse(&mut a, K::Up(MouseButton::Left), target.0, target.1);
+        let dims = a.vol.as_ref().unwrap().canon.dims;
+        assert_eq!(Plane::Axial.cursor_xy(dims, a.cursor, false), (vx, vy), "graphics={graphics}");
+
+        // overview: click centres the box there; the wheel steps slices
+        let t = a.hits.borrow().zoom_thumb.expect("thumbnail");
+        let spot = (t.pane.x + t.pane.width / 2 + 2, t.pane.y + t.pane.height / 2 + 1);
+        mouse(&mut a, K::Down(MouseButton::Left), spot.0, spot.1);
+        mouse(&mut a, K::Up(MouseButton::Left), spot.0, spot.1);
+        drawn(&a);
+        let want = t.geom.point(spot.0, spot.1);
+        let v4 = main_view(&a);
+        let want = v4.frame.clamp_center(a.zooms[0].factor, want);
+        let got = v4.region.center();
+        assert!((got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6, "graphics={graphics} {got:?} {want:?}");
+        let k = a.cursor[2];
+        mouse(&mut a, K::ScrollUp, spot.0, spot.1);
+        assert_eq!(a.cursor[2], k + 1, "wheel over the overview steps slices");
+    }
+}
+
+#[test]
+fn zoom_view_graphics_pans_in_place() {
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    press(&mut a, "z + +");
+    let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    let mut draw = |a: &App| image_cells(term.draw(|f| voxbox::ui::draw(f, a)).unwrap().buffer);
+    let erases = |cells: &[String]| cells.iter().filter(|s| s.starts_with("\x1b[")).count();
+    let first = draw(&a);
+    assert_eq!((first.len(), erases(&first)), (2, 2));
+    // panning and stepping re-encode in place: no erase, no flash
+    for k in ["Up", "-", "f"] {
+        press(&mut a, k);
+        let cells = draw(&a);
+        assert_eq!((cells.len(), erases(&cells)), (2, 0), "after {k}");
+    }
+    a.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    let cells = draw(&a);
+    assert_eq!(erases(&cells), 0);
+}
+
+#[test]
+fn snapshot_zoom_view_x4() {
+    let mut a = app(1);
+    press(&mut a, "2 z");
+    drawn(&a);
+    for _ in 0..6 {
+        press(&mut a, "+");
+        drawn(&a);
+    }
+    insta::assert_snapshot!(frame(&a, 120, 36));
 }

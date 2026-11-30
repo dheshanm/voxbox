@@ -200,6 +200,17 @@ impl Canon {
         })
     }
 
+    /// World coordinates of a continuous canonical position (`0.0` = centre of voxel 0 along each axis).
+    pub fn world_f(&self, c: [f64; 3]) -> [f64; 3] {
+        let mut v = [0.0; 3];
+        for a in 0..3 {
+            v[self.src[a]] = if self.flip[a] { (self.dims[a] - 1) as f64 - c[a] } else { c[a] };
+        }
+        std::array::from_fn(|r| {
+            self.affine[r][0] * v[0] + self.affine[r][1] * v[1] + self.affine[r][2] * v[2] + self.affine[r][3]
+        })
+    }
+
     /// e.g. "LPS".
     pub fn code(&self) -> String {
         self.axcodes.iter().collect()

@@ -15,8 +15,9 @@ use ratatui_image::{Image, Resize};
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
-use super::resample::resample;
+use super::raster::Raster;
 use super::slice::{self, Slice};
+use super::view::Region;
 use crate::vol::Volume;
 
 /// Which protocol to use (`--graphics`).
@@ -97,10 +98,14 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     }
 }
 
-/// Everything that determines a pane's pixels; the cache key.
+/// Everything that determines a slot's pixels; the cache key.
 #[derive(Debug, Clone, PartialEq)]
 struct Key {
+    plane: Plane,
     rect: Rect,
+    canvas: (usize, usize),
+    region: [u64; 4],
+    overview: Option<[u64; 4]>,
     cursor: [usize; 3],
     t: usize,
     window: (u32, u32),
@@ -115,9 +120,16 @@ struct Cached {
     proto: Option<Protocol>,
 }
 
+/// Cache slots: each plane's main view and its overview thumbnail.
+pub const SLOTS: usize = 6;
+
+pub fn slot(plane: Plane, thumbnail: bool) -> usize {
+    plane.index() * 2 + thumbnail as usize
+}
+
 pub struct Gfx {
     picker: Picker,
-    cache: RefCell<[Option<Cached>; 3]>,
+    cache: RefCell<Vec<Option<Cached>>>,
 }
 
 /// Where a slice goes inside a pane: the cell rectangle of the image, and the image content within it (pixels).
@@ -153,62 +165,47 @@ pub fn place(area: Rect, font: (u16, u16), w: usize, h: usize, sx: f64, sy: f64)
     Some(Placement { rect, cw, ch, dw, dh, ox: (cw - dw) / 2, oy: (ch - dh) / 2 })
 }
 
-/// Draw a slice into an RGB canvas: resampled, windowed to gray, crosshair at `cursor` (slice voxel coordinates).
+/// Draw `region` of a slice into a `cw`×`ch` RGB canvas: resampled and coloured, then the overview box and the
+/// crosshair at `cursor` (slice voxel coordinates). Outside the slice is black.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     s: &Slice,
-    p: &Placement,
+    canvas: (usize, usize),
+    region: Region,
     window: Window,
     cmap: Colormap,
     smooth: bool,
     cursor: Option<(usize, usize)>,
+    overview: Option<Region>,
     font_w: u16,
 ) -> RgbImage {
-    let mut img = RgbImage::new(p.cw, p.ch);
-    let v = resample(&s.px, s.w, s.h, p.dw as usize, p.dh as usize, smooth);
-    for y in 0..p.dh {
-        for x in 0..p.dw {
-            let c = window.norm(v[(y * p.dw + x) as usize]).map_or([0, 0, 0], |n| cmap.rgb(n));
-            img.put_pixel(p.ox + x, p.oy + y, Rgb(c));
-        }
+    let (cw, ch) = canvas;
+    let mut r = Raster::new(s, region, cw, ch, window, cmap, smooth);
+    let th = (font_w as i64 / 8).max(1); // ~1 px at 1×, 2 px on HiDPI
+    if let Some(b) = overview {
+        r.overview_box(b, cmap.box_color(), (th * 2).max(2));
     }
-    if let Some((cx, cy)) = cursor {
-        let (kx, ky) = (p.dw as f64 / s.w as f64, p.dh as f64 / s.h as f64);
-        let px = ((cx as f64 + 0.5) * kx) as i64;
-        let py = ((cy as f64 + 0.5) * ky) as i64;
-        let th = (font_w as i64 / 8).max(1); // ~1 px at 1×, 2 px on HiDPI
-        // keep the cursor voxel itself visible
-        let gap_x = (kx / 2.0).ceil() as i64 + 2 * th;
-        let gap_y = (ky / 2.0).ceil() as i64 + 2 * th;
-        let half = th / 2;
-        let col = Rgb(cmap.crosshair());
-        for y in 0..p.dh as i64 {
-            if (y - py).abs() > gap_y {
-                for d in 0..th {
-                    let x = px - half + d;
-                    if (0..p.dw as i64).contains(&x) {
-                        img.put_pixel(p.ox + x as u32, p.oy + y as u32, col);
-                    }
-                }
-            }
-        }
-        for x in 0..p.dw as i64 {
-            if (x - px).abs() > gap_x {
-                for d in 0..th {
-                    let y = py - half + d;
-                    if (0..p.dh as i64).contains(&y) {
-                        img.put_pixel(p.ox + x as u32, p.oy + y as u32, col);
-                    }
-                }
-            }
+    if let Some(c) = cursor {
+        r.crosshair(c, cmap.crosshair(), th);
+    }
+    let mut img = RgbImage::new(cw as u32, ch as u32);
+    for (i, p) in r.px.iter().enumerate() {
+        if let Some(c) = p {
+            img.put_pixel((i % cw) as u32, (i / cw) as u32, Rgb(*c));
         }
     }
     img
 }
 
-/// One pane to draw: plane, image area (cells) and display state.
+/// One image to draw: where (cells), its canvas (pixels, exactly `rect` × font size), which slice region it shows,
+/// and the display state.
 pub struct Job<'a> {
+    pub slot: usize,
     pub plane: Plane,
-    pub area: Rect,
+    pub rect: Rect,
+    pub canvas: (usize, usize),
+    pub region: Region,
+    pub overview: Option<Region>,
     pub vol: &'a Volume,
     pub cursor: [usize; 3],
     pub t: usize,
@@ -221,7 +218,7 @@ pub struct Job<'a> {
 
 impl Gfx {
     pub fn new(picker: Picker) -> Self {
-        Gfx { picker, cache: RefCell::new([None, None, None]) }
+        Gfx { picker, cache: RefCell::new((0..SLOTS).map(|_| None).collect()) }
     }
 
     pub fn name(&self) -> &'static str {
@@ -235,12 +232,16 @@ impl Gfx {
 
     /// Forget all encoded images (after a full terminal clear they must be sent again anyway).
     pub fn invalidate(&self) {
-        *self.cache.borrow_mut() = [None, None, None];
+        self.cache.borrow_mut().iter_mut().for_each(|c| *c = None);
     }
 
     fn key(j: &Job) -> Key {
         Key {
-            rect: j.area,
+            plane: j.plane,
+            rect: j.rect,
+            canvas: j.canvas,
+            region: j.region.bits(),
+            overview: j.overview.map(|o| o.bits()),
             cursor: j.cursor,
             t: j.t,
             window: (j.window.lo.to_bits(), j.window.hi.to_bits()),
@@ -251,15 +252,14 @@ impl Gfx {
         }
     }
 
-    /// `in_place`: the pane already shows an image of the same size at the same place, so the new one can be drawn
+    /// `in_place`: the slot already shows an image of the same size at the same place, so the new one can be drawn
     /// straight over it (see `without_erase`).
     fn encode(picker: &Picker, j: &Job, in_place: bool) -> Option<Protocol> {
         let fs = picker.font_size();
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
-        let p = place(j.area, (fs.width, fs.height), s.w, s.h, s.sx, s.sy)?;
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
-        let img = paint(&s, &p, j.window, j.cmap, j.smooth, cur, fs.width);
-        let size = Size::new(p.rect.width, p.rect.height);
+        let img = paint(&s, j.canvas, j.region, j.window, j.cmap, j.smooth, cur, j.overview, fs.width);
+        let size = Size::new(j.rect.width, j.rect.height);
         match picker.new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None)) {
             Ok(proto) if in_place => Some(without_erase(proto)),
             Ok(proto) => Some(proto),
@@ -270,15 +270,15 @@ impl Gfx {
         }
     }
 
-    /// Encode the panes whose content changed (in parallel), then draw every pane's image.
+    /// Encode the images whose content changed (in parallel), then draw every job's image.
     pub fn draw(&self, f: &mut Frame, jobs: &[Job]) {
-        // (job, in place): panes whose content changed, and whether their image keeps its size and position
+        // (job, in place): slots whose content changed, and whether their image keeps its size and position
         let stale: Vec<(&Job, bool)> = {
             let cache = self.cache.borrow();
             jobs.iter()
-                .filter_map(|j| match &cache[j.plane.index()] {
+                .filter_map(|j| match &cache[j.slot] {
                     Some(c) if c.key == Self::key(j) => None,
-                    Some(c) => Some((j, c.proto.is_some() && c.key.rect == j.area)),
+                    Some(c) => Some((j, c.proto.is_some() && c.key.rect == j.rect)),
                     None => Some((j, false)),
                 })
                 .collect()
@@ -288,9 +288,7 @@ impl Gfx {
             let encoded: Vec<(usize, Key, Option<Protocol>)> = std::thread::scope(|sc| {
                 let hs: Vec<_> = stale
                     .iter()
-                    .map(|&(j, in_place)| {
-                        sc.spawn(move || (j.plane.index(), Self::key(j), Self::encode(picker, j, in_place)))
-                    })
+                    .map(|&(j, in_place)| sc.spawn(move || (j.slot, Self::key(j), Self::encode(picker, j, in_place))))
                     .collect();
                 hs.into_iter().filter_map(|h| h.join().ok()).collect()
             });
@@ -301,10 +299,11 @@ impl Gfx {
         }
         let cache = self.cache.borrow();
         for j in jobs {
-            let Some(Cached { proto: Some(proto), .. }) = &cache[j.plane.index()] else { continue };
-            let s = proto.size();
-            let Some(p) = place_rect(j, s) else { continue };
-            f.render_widget(Image::new(proto), p);
+            if let Some(Cached { proto: Some(proto), .. }) = &cache[j.slot]
+                && proto.size() == Size::new(j.rect.width, j.rect.height)
+            {
+                f.render_widget(Image::new(proto), j.rect);
+            }
         }
     }
 }
@@ -343,13 +342,4 @@ pub fn without_erase(proto: Protocol) -> Protocol {
         }
         other => other,
     }
-}
-
-/// The cell rectangle a cached image of `size` cells occupies inside the job's area (centred).
-fn place_rect(j: &Job, size: Size) -> Option<Rect> {
-    let a = j.area;
-    if size.width > a.width || size.height > a.height {
-        return None;
-    }
-    Some(Rect::new(a.x + (a.width - size.width) / 2, a.y + (a.height - size.height) / 2, size.width, size.height))
 }

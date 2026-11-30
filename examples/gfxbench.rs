@@ -23,13 +23,26 @@ fn main() {
             let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
             term.draw(|f| voxbox::ui::draw(f, &app)).unwrap();
             let n = 10;
-            let t0 = Instant::now();
-            for _ in 0..n {
-                app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-                term.draw(|f| voxbox::ui::draw(f, &app)).unwrap();
+            let mut time = |app: &mut App, key: KeyEvent| {
+                let t0 = Instant::now();
+                for _ in 0..n {
+                    app.handle_key(key);
+                    term.draw(|f| voxbox::ui::draw(f, app)).unwrap();
+                }
+                t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+            };
+            let step = time(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+            // zoom view ×4: panning re-encodes the full-pane big view and the overview
+            for k in ['z', '+', '+', '+', '+', '+', '+'] {
+                app.handle_key(KeyEvent::new(KeyCode::Char(k), KeyModifiers::NONE));
             }
-            let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
-            println!("{cols}x{rows} cells @ {}x{} px  {:<7} {ms:6.1} ms/frame", font.0, font.1, format!("{p:?}"));
+            let pan = time(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+            println!(
+                "{cols}x{rows} cells @ {}x{} px  {:<7} step {step:6.1} ms   zoom-pan {pan:6.1} ms",
+                font.0,
+                font.1,
+                format!("{p:?}")
+            );
         }
     }
 }

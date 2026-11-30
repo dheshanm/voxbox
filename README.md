@@ -2,7 +2,8 @@
 
 A quick look at a NIfTI volume without leaving the terminal: over ssh, on an HPC login node, inside a container.
 Three orthogonal panes (axial, coronal, sagittal) show the slices through one shared cursor. Step through slices in
-the active pane and through volumes of a 4D series. Show, hide or maximise panes.
+the active pane and through volumes of a 4D series. Show or hide panes, or zoom into one with an overview
+thumbnail to inspect detail at full resolution.
 
 ```sh
 voxbox sub-01_T1w.nii.gz
@@ -52,8 +53,9 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes |
 | `x` / `X` | hide the active pane / show all panes |
-| `z` / `Enter` | maximise / restore the active pane |
-| `+` | toggle the crosshair |
+| `z` / `Enter` | zoom view on / off for the active pane (see [Zoom](#zoom)) |
+| `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
+| `#` | toggle the crosshair |
 | `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm |
 | `w` / `W` | more / less contrast (narrower / wider window) |
 | `b` / `B` | brighter / darker |
@@ -69,11 +71,37 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | Mouse | Action |
 |---|---|
 | click / drag in a pane | put the cursor there (the other panes follow) |
-| wheel over a pane | step that pane's slices |
+| wheel over a pane | step that pane's slices (in zoom view: zoom at the pointer) |
 | right-drag | window: left/right for contrast, up/down for brightness |
 | click / wheel in the panel | focus / scroll it |
 
 Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` to keep it.
+
+## Zoom
+
+`z` opens the zoom view for the active pane.
+- **Big view:** shows the zoomed region, resampled to the full resolution of the pane.
+- **Sidebar:** an **overview** of the whole slice with the shown region boxed (everything outside the box is
+  dimmed), and a card with the zoom factor, the field of view in mm, the size of one voxel on screen, and the
+  view centre in world mm.
+
+![zoom view](docs/zoom.png)
+
+| Key / mouse | Action |
+|---|---|
+| `+` `-`, wheel | zoom in / out ×1.25. Keys zoom around the crosshair; the wheel zooms around the pointer. |
+| drag, `Shift` + arrows | pan (drag moves the image with the pointer; arrows move 10% of the view) |
+| click | put the cursor there (a click without dragging) |
+| click / drag on the overview | jump: centre the view there |
+| wheel on the overview | step slices |
+| `0` / `f` | back to the whole slice / centre the view on the cursor |
+| `↑↓` `←→` | step slices and volumes while staying zoomed |
+| `Tab` `1` `2` `3` | zoom another plane (each plane keeps its own zoom and position) |
+| `z` / `Esc` | back to all panes |
+
+Zoom runs from ×1 (the whole slice) up to ×64, or until 4 voxels span the view, whichever comes first. Panning
+stops at the slice edges. Enlarged voxels are smooth (bilinear) by default; `s` shows them as sharp squares. The
+sidebar hides in terminals narrower than 70 columns.
 
 ## Metadata
 
@@ -160,7 +188,7 @@ cargo run -- scratch/phantom_t1.nii.gz
 FILE=scratch/phantom_bold.nii.gz KEYS="3 z Right" cargo run --example peek   # one frame as text
 FILE=scratch/phantom_t1.nii.gz scripts/shot.sh /tmp/frame.png                # one frame as PNG (headless Chrome)
 FILE=scratch/phantom_t1.nii.gz GRAPHICS=1 scripts/shot.sh /tmp/frame.png     # …with the image renderer
-FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # ms per redraw, per protocol
+FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # ms per step / zoom-pan, per protocol
 ```
 
 `GRAPHICS=1` emulates an iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox

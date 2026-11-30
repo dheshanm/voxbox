@@ -59,7 +59,7 @@ impl Plane {
     }
 
     /// Is screen x mirrored relative to the canonical axis?
-    fn mirror_x(self, radiological: bool) -> bool {
+    pub fn mirror_x(self, radiological: bool) -> bool {
         radiological && self != Plane::Sagittal
     }
 

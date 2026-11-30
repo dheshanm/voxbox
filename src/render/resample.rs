@@ -8,31 +8,41 @@
 //! NaN voxels are left out of the weighted mean (per axis, so at NaN edges a pixel is the mean of row means rather
 //! than of all finite voxels); a pixel with no finite input is NaN (drawn as background).
 
-/// Per output sample: the (source index, weight) pairs it mixes.
-fn weights(n: usize, m: usize, smooth: bool) -> Vec<Vec<(usize, f32)>> {
-    let k = n as f64 / m as f64;
+/// Per output sample: the (source index, weight) pairs it mixes, for `m` outputs spanning the continuous source
+/// interval `[a, b)` (voxel `i` covers `[i, i + 1)`). Samples that fall outside `[0, n)` get no weights (NaN).
+fn weights(n: usize, a: f64, b: f64, m: usize, smooth: bool) -> Vec<Vec<(usize, f32)>> {
+    let k = (b - a) / m as f64;
+    let nf = n as f64;
     (0..m)
         .map(|o| {
             if k > 1.0 {
-                let (a, b) = (o as f64 * k, (o + 1) as f64 * k);
+                let (lo, hi) = ((a + o as f64 * k).max(0.0), (a + (o + 1) as f64 * k).min(nf));
                 let mut w = Vec::with_capacity(k.ceil() as usize + 1);
-                let mut i = a.floor() as usize;
-                while (i as f64) < b && i < n {
-                    let overlap = (b.min(i as f64 + 1.0) - a.max(i as f64)) as f32;
-                    if overlap > 0.0 {
-                        w.push((i, overlap));
+                if hi > lo {
+                    let mut i = lo.floor() as usize;
+                    while (i as f64) < hi && i < n {
+                        let overlap = (hi.min(i as f64 + 1.0) - lo.max(i as f64)) as f32;
+                        if overlap > 0.0 {
+                            w.push((i, overlap));
+                        }
+                        i += 1;
                     }
-                    i += 1;
                 }
                 w
-            } else if smooth {
-                let x = ((o as f64 + 0.5) * k - 0.5).clamp(0.0, (n - 1) as f64);
-                let i0 = x.floor() as usize;
-                let i1 = (i0 + 1).min(n - 1);
-                let f = (x - i0 as f64) as f32;
-                if i1 == i0 || f == 0.0 { vec![(i0, 1.0)] } else { vec![(i0, 1.0 - f), (i1, f)] }
             } else {
-                vec![((((o as f64 + 0.5) * k) as usize).min(n - 1), 1.0)]
+                let x = a + (o as f64 + 0.5) * k; // pixel centre in source coordinates
+                if !(0.0..nf).contains(&x) {
+                    return vec![];
+                }
+                if smooth {
+                    let u = (x - 0.5).clamp(0.0, nf - 1.0);
+                    let i0 = u.floor() as usize;
+                    let i1 = (i0 + 1).min(n - 1);
+                    let f = (u - i0 as f64) as f32;
+                    if i1 == i0 || f == 0.0 { vec![(i0, 1.0)] } else { vec![(i0, 1.0 - f), (i1, f)] }
+                } else {
+                    vec![((x as usize).min(n - 1), 1.0)]
+                }
             }
         })
         .collect()
@@ -53,14 +63,34 @@ fn mix(w: &[(usize, f32)], get: impl Fn(usize) -> f32) -> f32 {
 
 /// Resample a `w`×`h` row-major image to `ow`×`oh`.
 pub fn resample(px: &[f32], w: usize, h: usize, ow: usize, oh: usize, smooth: bool) -> Vec<f32> {
-    if w == 0 || h == 0 || ow == 0 || oh == 0 {
+    resample_region(px, w, h, (0.0, w as f64, 0.0, h as f64), ow, oh, smooth)
+}
+
+/// Resample the continuous source rectangle `x0..x1 × y0..y1` (voxel units; it may extend past the image, which
+/// comes out as NaN) of a `w`×`h` row-major image to `ow`×`oh`.
+pub fn resample_region(
+    px: &[f32],
+    w: usize,
+    h: usize,
+    (x0, x1, y0, y1): (f64, f64, f64, f64),
+    ow: usize,
+    oh: usize,
+    smooth: bool,
+) -> Vec<f32> {
+    if w == 0 || h == 0 || ow == 0 || oh == 0 || x1 <= x0 || y1 <= y0 {
         return vec![f32::NAN; ow * oh];
     }
-    let wx = weights(w, ow, smooth);
-    let wy = weights(h, oh, smooth);
-    // rows first (w -> ow), then columns (h -> oh)
-    let mut tmp = vec![0.0f32; ow * h];
-    for y in 0..h {
+    let wx = weights(w, x0, x1, ow, smooth);
+    let wy = weights(h, y0, y1, oh, smooth);
+    // rows first (w -> ow), only for the rows the columns pass will read; then columns (h -> oh)
+    let mut needed = vec![false; h];
+    for wt in &wy {
+        for &(i, _) in wt {
+            needed[i] = true;
+        }
+    }
+    let mut tmp = vec![f32::NAN; ow * h];
+    for y in (0..h).filter(|&y| needed[y]) {
         let row = &px[y * w..(y + 1) * w];
         for (x, wt) in wx.iter().enumerate() {
             tmp[y * ow + x] = mix(wt, |i| row[i]);
@@ -96,6 +126,23 @@ mod tests {
         assert_eq!(lin, vec![0.0, 2.5, 7.5, 10.0]);
         let near = resample(&src, 2, 1, 4, 1, false);
         assert_eq!(near, vec![0.0, 0.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn regions_crop_and_pad() {
+        // 4×1 ramp: the middle two voxels, enlarged 2×
+        let src = [0.0, 10.0, 20.0, 30.0];
+        let mid = resample_region(&src, 4, 1, (1.0, 3.0, 0.0, 1.0), 4, 1, false);
+        assert_eq!(mid, vec![10.0, 10.0, 20.0, 20.0]);
+        let lin = resample_region(&src, 4, 1, (1.0, 3.0, 0.0, 1.0), 4, 1, true);
+        assert_eq!(lin, vec![7.5, 12.5, 17.5, 22.5]);
+        // a region hanging off both ends: outside is NaN
+        let pad = resample_region(&src, 4, 1, (-2.0, 6.0, 0.0, 1.0), 8, 1, false);
+        assert!(pad[0].is_nan() && pad[1].is_nan() && pad[6].is_nan() && pad[7].is_nan());
+        assert_eq!(&pad[2..6], &[0.0, 10.0, 20.0, 30.0]);
+        // shrinking a partly-outside region averages only the inside part
+        let half = resample_region(&src, 4, 1, (-2.0, 2.0, 0.0, 1.0), 1, 1, true);
+        assert_eq!(half, vec![5.0]);
     }
 
     #[test]

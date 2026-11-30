@@ -3,6 +3,7 @@
 pub mod meta;
 pub mod panes;
 pub mod theme;
+pub mod zoom;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -22,13 +23,13 @@ pub fn draw(f: &mut Frame, app: &App) {
             if app.meta.is_some() && body.width >= 60 {
                 let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
                 let [left, right] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(body);
-                panes::draw(f, app, v, left);
+                body_draw(f, app, v, left);
                 meta::draw(f, app, v, right);
             } else if app.meta.is_some() {
                 app.hits.borrow_mut().panes.clear();
                 meta::draw(f, app, v, body);
             } else {
-                panes::draw(f, app, v, body);
+                body_draw(f, app, v, body);
             }
         }
         (None, Some(e), _) => {
@@ -57,6 +58,14 @@ pub fn draw(f: &mut Frame, app: &App) {
     footer(f, app, foot);
     if app.show_help {
         help(f, app, f.area());
+    }
+}
+
+/// The image area: the zoom view, or the pane grid.
+fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
+    match app.zoom {
+        Some(p) => zoom::draw(f, app, v, r, p),
+        None => panes::draw(f, app, v, r),
     }
 }
 
@@ -156,12 +165,30 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     // in priority order: hints are dropped from the end until the line fits ("? help" always stays)
     let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
+    } else if app.zoom.is_some() {
+        vec![
+            ("+ -", "zoom"),
+            ("drag ⇧←→", "pan"),
+            ("↑↓", "slice"),
+            ("0", "fit"),
+            ("f", "centre"),
+            ("Tab", "plane"),
+            ("z", "all panes"),
+            ("c w b", "display"),
+        ]
     } else {
         let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
         if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
             h.push(("←→", "volume"));
         }
-        h.extend([("i", "header"), ("J", "sidecar"), ("c", "colors"), ("w b", "window"), ("z", "zoom"), ("x", "hide")]);
+        h.extend([
+            ("z +", "zoom"),
+            ("i", "header"),
+            ("J", "sidecar"),
+            ("c", "colors"),
+            ("w b", "window"),
+            ("x", "hide"),
+        ]);
         if app.gfx.is_some() {
             h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
         }
@@ -208,9 +235,16 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("wheel", "step slices in that pane"),
         ],
     ),
+    ("Panes", &[("x  X", "hide this pane / show all"), ("#", "crosshair on / off")]),
     (
-        "Panes",
-        &[("x  X", "hide this pane / show all"), ("z  Enter", "maximise / restore"), ("+", "crosshair on / off")],
+        "Zoom",
+        &[
+            ("z  Enter", "zoom view on / off"),
+            ("+ -  wheel", "zoom in / out"),
+            ("drag ⇧arrows", "pan"),
+            ("overview", "click / drag: jump"),
+            ("0  f", "fit · centre on cursor"),
+        ],
     ),
     (
         "Display",
@@ -252,7 +286,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     let mut left: Vec<Line> = Vec::new();
     let mut right: Vec<Line> = Vec::new();
     for (i, (t, items)) in HELP.iter().enumerate() {
-        let col = if i < 2 { &mut left } else { &mut right };
+        let col = if i < 3 { &mut left } else { &mut right };
         col.extend(section(t, items));
     }
     // status lines span both columns at the bottom

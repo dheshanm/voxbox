@@ -354,22 +354,22 @@ fn display_range_is_robust() {
 fn shrinking_averages_instead_of_aliasing() {
     use ratatui::style::Color;
     use voxbox::render::cmap::{ColorMode, Window};
-    use voxbox::render::fit::Fit;
     use voxbox::render::halfblock::SliceView;
+    use voxbox::render::view::Region;
     // 8×8 checkerboard of 0/1 shown in 4×4 pixels: every pixel covers 2×2 voxels -> mid gray, not black/white
     let px = (0..64).map(|i| ((i % 8 + i / 8) % 2) as f32).collect();
     let s = slice::Slice { w: 8, h: 8, sx: 1.0, sy: 1.0, px };
-    let fit = Fit::new(8, 8, 1.0, 1.0, 4, 2, 2.0);
-    assert_eq!((fit.dw, fit.dh), (4, 4));
     let view = SliceView {
         slice: &s,
-        fit,
+        region: Region { x0: 0.0, x1: 8.0, y0: 0.0, y1: 8.0 },
         window: Window { lo: 0.0, hi: 1.0 },
         cmap: voxbox::render::cmap::Colormap::Gray,
         mode: ColorMode::TrueColor,
+        smooth: true,
         crosshair: None,
+        overview: None,
     };
-    for c in view.canvas() {
+    for c in view.canvas(4, 2) {
         assert_eq!(c, Some(Color::Rgb(128, 128, 128)));
     }
 }
@@ -394,17 +394,35 @@ fn image_placement_keeps_mm_proportions_and_whole_cells() {
 
 #[test]
 fn painted_crosshair_crosses_at_the_cursor_voxel() {
-    use ratatui::layout::Rect;
     use voxbox::render::cmap::{Colormap, Window};
-    use voxbox::render::gfx::{paint, place};
+    use voxbox::render::gfx::paint;
+    use voxbox::render::view::Region;
     let crosshair = Colormap::Gray.crosshair();
     let s = slice::Slice { w: 10, h: 10, sx: 1.0, sy: 1.0, px: vec![0.5; 100] };
-    let p = place(Rect::new(0, 0, 10, 5), (10, 20), 10, 10, 1.0, 1.0).unwrap();
-    assert_eq!((p.dw, p.dh), (100, 100));
-    let img = paint(&s, &p, Window { lo: 0.0, hi: 1.0 }, Colormap::Gray, true, Some((2, 7)), 10);
-    let (cx, cy) = (p.ox + 25, p.oy + 75); // centre of voxel (2, 7) at 10 px per voxel
-    assert_eq!(img.get_pixel(cx, p.oy + 5).0, crosshair, "vertical line");
-    assert_eq!(img.get_pixel(p.ox + 95, cy).0, crosshair, "horizontal line");
+    let whole = Region { x0: 0.0, x1: 10.0, y0: 0.0, y1: 10.0 };
+    let win = Window { lo: 0.0, hi: 1.0 };
+    let img = paint(&s, (100, 100), whole, win, Colormap::Gray, true, Some((2, 7)), None, 10);
+    let (cx, cy) = (25, 75); // centre of voxel (2, 7) at 10 px per voxel
+    assert_eq!(img.get_pixel(cx, 5).0, crosshair, "vertical line");
+    assert_eq!(img.get_pixel(95, cy).0, crosshair, "horizontal line");
     assert_eq!(img.get_pixel(cx, cy).0, [128, 128, 128], "gap keeps the cursor voxel visible");
-    assert_eq!(img.get_pixel(p.ox + 60, p.oy + 30).0, [128, 128, 128]);
+    assert_eq!(img.get_pixel(60, 30).0, [128, 128, 128]);
+
+    // zoomed ×2 on voxels 0..5: voxel (2, 7) is off-canvas vertically, so only the vertical line shows
+    let zoomed = Region { x0: 0.0, x1: 5.0, y0: 0.0, y1: 5.0 };
+    let img = paint(&s, (100, 100), zoomed, win, Colormap::Gray, true, Some((2, 7)), None, 10);
+    assert_eq!(img.get_pixel(50, 10).0, crosshair);
+    assert_eq!(img.get_pixel(10, 50).0, [128, 128, 128]);
+
+    // overview box: the outline is drawn, outside it is dimmed, inside untouched
+    let bx = Region { x0: 2.0, x1: 6.0, y0: 2.0, y1: 6.0 };
+    let img = paint(&s, (100, 100), whole, win, Colormap::Gray, true, None, Some(bx), 10);
+    assert_eq!(img.get_pixel(20, 40).0, Colormap::Gray.box_color(), "left edge");
+    assert_eq!(img.get_pixel(40, 40).0, [128, 128, 128], "inside");
+    assert_eq!(img.get_pixel(90, 90).0, [57, 57, 57], "outside, dimmed");
+    // outside the slice is black
+    let pad = Region { x0: -5.0, x1: 15.0, y0: 0.0, y1: 10.0 };
+    let img = paint(&s, (100, 50), pad, win, Colormap::Gray, true, None, None, 10);
+    assert_eq!(img.get_pixel(5, 25).0, [0, 0, 0]);
+    assert_eq!(img.get_pixel(50, 25).0, [128, 128, 128]);
 }

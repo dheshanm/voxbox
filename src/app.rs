@@ -9,6 +9,7 @@ use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Colormap, Window};
 use crate::render::gfx::Gfx;
+use crate::render::view::{Frame, Region};
 use crate::vol::Volume;
 
 /// What the metadata panel shows.
@@ -37,6 +38,16 @@ pub struct ImageGeom {
 }
 
 impl ImageGeom {
+    /// Continuous slice coordinates (display orientation) at the centre of cell (col, row); not clamped.
+    pub fn point(&self, col: u16, row: u16) -> (f64, f64) {
+        ((col as f64 + 0.5 - self.x0) / self.w * self.sw as f64, (row as f64 + 0.5 - self.y0) / self.h * self.sh as f64)
+    }
+
+    /// Slice voxels per cell (x, y).
+    pub fn voxels_per_cell(&self) -> (f64, f64) {
+        (self.sw as f64 / self.w, self.sh as f64 / self.h)
+    }
+
     /// Slice voxel under cell (col, row), clamped to the slice (so clicks just outside the image hit its edge).
     pub fn voxel(&self, col: u16, row: u16) -> (usize, usize) {
         let fx = ((col as f64 + 0.5 - self.x0) / self.w).clamp(0.0, 0.999_999);
@@ -45,9 +56,38 @@ impl ImageGeom {
     }
 }
 
+/// One view of the zoom screen as last drawn: its pane, where the slice is, and how it maps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewHit {
+    pub plane: Plane,
+    pub pane: Rect,
+    pub geom: ImageGeom,
+    pub frame: Frame,
+    pub region: Region,
+}
+
+/// Zoom state of one plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Zoom {
+    /// 1 = the whole slice fits the view.
+    pub factor: f64,
+    /// View centre in canonical voxel coordinates along the plane's (x, y) axes (continuous; 0.5 = centre of voxel
+    /// 0), so it stays on the same anatomy when the display is mirrored. None = slice centre.
+    pub center: Option<(f64, f64)>,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Zoom { factor: 1.0, center: None }
+    }
+}
+
 /// Screen regions from the last frame, for the mouse.
 #[derive(Debug, Clone, Default)]
 pub struct Hits {
+    /// Zoom view: the big view and the overview thumbnail.
+    pub zoom_main: Option<ViewHit>,
+    pub zoom_thumb: Option<ViewHit>,
     /// Each pane's whole rectangle (border included) and its image geometry.
     pub panes: Vec<(Plane, Rect, Option<ImageGeom>)>,
     pub panel: Option<Rect>,
@@ -62,6 +102,10 @@ enum Drag {
     Cursor(Plane),
     /// Right button: window/level, from where the drag started.
     Window { col: u16, row: u16, start: Window },
+    /// Left button in the zoomed view: pans once it moves; a release without movement is a click (cursor).
+    Pan { col: u16, row: u16, start: (f64, f64), moved: bool },
+    /// Left button on the overview: the box follows the pointer.
+    Overview,
 }
 
 pub struct App {
@@ -77,7 +121,10 @@ pub struct App {
     pub active: Plane,
     /// Visibility per plane (indexed by `Plane::index`).
     pub visible: [bool; 3],
-    pub maximized: Option<Plane>,
+    /// Zoom view (big view + overview) on this plane, if open.
+    pub zoom: Option<Plane>,
+    /// Zoom and pan per plane (remembered while switching planes).
+    pub zooms: [Zoom; 3],
     pub crosshair: bool,
     pub radiological: bool,
     pub window: Window,
@@ -118,7 +165,8 @@ impl App {
             t: 0,
             active: Plane::Axial,
             visible: [true; 3],
-            maximized: None,
+            zoom: None,
+            zooms: [Zoom::default(); 3],
             crosshair: true,
             radiological: false,
             window: Window { lo: 0.0, hi: 1.0 },
@@ -174,7 +222,7 @@ impl App {
 
     /// Planes drawn right now, in display order.
     pub fn shown(&self) -> Vec<Plane> {
-        match self.maximized {
+        match self.zoom {
             Some(p) => vec![p],
             None => Plane::ALL.into_iter().filter(|p| self.visible[p.index()]).collect(),
         }
@@ -184,14 +232,14 @@ impl App {
         self.visible[p.index()] = true;
         self.active = p;
         self.meta_focus = false;
-        if self.maximized.is_some() {
-            self.maximized = Some(p);
+        if self.zoom.is_some() {
+            self.zoom = Some(p);
         }
     }
 
     /// Next (or previous) focus: the shown planes, then the metadata panel if it is open.
     fn cycle(&mut self, back: bool) {
-        let planes: Vec<Plane> = if self.maximized.is_some() {
+        let planes: Vec<Plane> = if self.zoom.is_some() {
             Plane::ALL.to_vec()
         } else {
             Plane::ALL.into_iter().filter(|p| self.visible[p.index()]).collect()
@@ -220,7 +268,6 @@ impl App {
             return;
         }
         self.visible[self.active.index()] = false;
-        self.maximized = None;
         let i = self.active.index();
         self.active = (1..3).map(|d| Plane::ALL[(i + d) % 3]).find(|q| self.visible[q.index()]).unwrap_or(self.active);
     }
@@ -289,6 +336,100 @@ impl App {
         }
     }
 
+    /// The zoom view's last drawn geometry, if it shows plane `p`.
+    fn main_view(&self, p: Plane) -> Option<ViewHit> {
+        self.hits.borrow().zoom_main.filter(|v| v.plane == p)
+    }
+
+    /// Canonical (x, y) of a plane's axes ↔ display slice coordinates (continuous).
+    fn to_display(&self, p: Plane, (cx, cy): (f64, f64)) -> (f64, f64) {
+        let Some(v) = &self.vol else { return (cx, cy) };
+        let (ax, ay) = p.axes();
+        let (w, h) = (v.canon.dims[ax] as f64, v.canon.dims[ay] as f64);
+        (if p.mirror_x(self.radiological) { w - cx } else { cx }, h - cy)
+    }
+
+    fn display_to_canonical(&self, p: Plane, d: (f64, f64)) -> (f64, f64) {
+        // the mapping is its own inverse
+        self.to_display(p, d)
+    }
+
+    /// Current view centre of plane `p` in display coordinates (slice centre if never set).
+    pub fn zoom_center(&self, p: Plane) -> (f64, f64) {
+        let Some(v) = &self.vol else { return (0.0, 0.0) };
+        let (ax, ay) = p.axes();
+        let c = self.zooms[p.index()].center.unwrap_or((v.canon.dims[ax] as f64 / 2.0, v.canon.dims[ay] as f64 / 2.0));
+        self.to_display(p, c)
+    }
+
+    /// Set plane `p`'s zoom and centre (display coordinates), clamped against the last drawn view when known.
+    fn set_zoom(&mut self, p: Plane, factor: f64, center: (f64, f64)) {
+        let (factor, center) = match self.main_view(p) {
+            Some(v) => {
+                let f = factor.clamp(1.0, v.frame.max_zoom());
+                (f, v.frame.clamp_center(f, center))
+            }
+            None => (factor.clamp(1.0, crate::render::view::MAX_ZOOM), center),
+        };
+        let c = self.display_to_canonical(p, center);
+        self.zooms[p.index()] = Zoom { factor, center: Some(c) };
+    }
+
+    /// The crosshair's display position in plane `p` (centre of the cursor voxel).
+    fn cursor_display(&self, p: Plane) -> Option<(f64, f64)> {
+        let v = self.vol.as_ref()?;
+        let (x, y) = p.cursor_xy(v.canon.dims, self.cursor, self.radiological);
+        Some((x as f64 + 0.5, y as f64 + 0.5))
+    }
+
+    /// Zoom plane `p` by `f`, keeping `anchor` (display coordinates) fixed on screen. Without an anchor: the
+    /// crosshair if it is in view, else the view centre.
+    pub fn zoom_by(&mut self, p: Plane, f: f64, anchor: Option<(f64, f64)>) {
+        let z0 = self.zooms[p.index()].factor;
+        let c0 = match self.main_view(p) {
+            Some(v) => v.frame.clamp_center(z0, self.zoom_center(p)),
+            None => self.zoom_center(p),
+        };
+        let z1 = match self.main_view(p) {
+            Some(v) => (z0 * f).clamp(1.0, v.frame.max_zoom()),
+            None => (z0 * f).clamp(1.0, crate::render::view::MAX_ZOOM),
+        };
+        let a = anchor.unwrap_or_else(|| {
+            let cur = self.cursor_display(p);
+            let visible = |(x, y): (f64, f64)| {
+                self.main_view(p)
+                    .is_some_and(|v| x >= v.region.x0 && x <= v.region.x1 && y >= v.region.y0 && y <= v.region.y1)
+            };
+            match cur {
+                Some(c) if self.crosshair && (visible(c) || self.main_view(p).is_none()) => c,
+                _ => c0,
+            }
+        });
+        let k = z0 / z1;
+        self.set_zoom(p, z1, (a.0 + (c0.0 - a.0) * k, a.1 + (c0.1 - a.1) * k));
+    }
+
+    /// Pan plane `p` by fractions of the visible extent.
+    fn pan(&mut self, p: Plane, fx: f64, fy: f64) {
+        let z = self.zooms[p.index()].factor;
+        let Some(v) = self.main_view(p) else { return };
+        let (ex, ey) = v.frame.extent(z);
+        let c = v.frame.clamp_center(z, self.zoom_center(p));
+        self.set_zoom(p, z, (c.0 + fx * ex, c.1 + fy * ey));
+    }
+
+    fn center_on_cursor(&mut self, p: Plane) {
+        if let Some(c) = self.cursor_display(p) {
+            let z = self.zooms[p.index()].factor;
+            self.set_zoom(p, z, c);
+        }
+    }
+
+    /// Open (or close) the zoom view on the active plane.
+    fn toggle_zoom(&mut self) {
+        self.zoom = if self.zoom.is_some() { None } else { Some(self.active) };
+    }
+
     pub fn handle_key(&mut self, k: KeyEvent) {
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('c')) {
             self.quit = true;
@@ -318,11 +459,27 @@ impl App {
                 return;
             }
         }
+        if let Some(p) = self.zoom
+            && k.modifiers.contains(KeyModifiers::SHIFT)
+        {
+            let pan = match k.code {
+                KeyCode::Left => Some((-0.1, 0.0)),
+                KeyCode::Right => Some((0.1, 0.0)),
+                KeyCode::Up => Some((0.0, -0.1)),
+                KeyCode::Down => Some((0.0, 0.1)),
+                _ => None,
+            };
+            if let Some((fx, fy)) = pan {
+                self.pan(p, fx, fy);
+                return;
+            }
+        }
         match k.code {
             KeyCode::Esc if self.meta.is_some() => {
                 self.meta = None;
                 self.meta_focus = false;
             }
+            KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = true,
             KeyCode::Tab => self.cycle(false),
@@ -340,15 +497,28 @@ impl App {
             KeyCode::Left | KeyCode::Char('h') => self.step_volume(-1),
             KeyCode::Char(']') => self.step_volume(10),
             KeyCode::Char('[') => self.step_volume(-10),
-            KeyCode::Char('x') => self.hide_active(),
+            KeyCode::Char('x') if self.zoom.is_none() => self.hide_active(),
             KeyCode::Char('X') => {
                 self.visible = [true; 3];
-                self.maximized = None;
+                self.zoom = None;
             }
-            KeyCode::Char('z') | KeyCode::Enter => {
-                self.maximized = if self.maximized.is_some() { None } else { Some(self.active) };
+            KeyCode::Char('z') | KeyCode::Enter => self.toggle_zoom(),
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                if self.zoom.is_none() {
+                    // from the normal view: open zoom view on the active plane, zooming in on the cursor
+                    self.zoom = Some(self.active);
+                    if self.zooms[self.active.index()].factor <= 1.0
+                        && let Some(c) = self.cursor_display(self.active)
+                    {
+                        self.set_zoom(self.active, 1.0, c);
+                    }
+                }
+                self.zoom_by(self.active, 1.25, None);
             }
-            KeyCode::Char('+') => self.crosshair = !self.crosshair,
+            KeyCode::Char('-') if self.zoom.is_some() => self.zoom_by(self.active, 0.8, None),
+            KeyCode::Char('0') if self.zoom.is_some() => self.zooms[self.active.index()] = Zoom::default(),
+            KeyCode::Char('f') if self.zoom.is_some() => self.center_on_cursor(self.active),
+            KeyCode::Char('#') => self.crosshair = !self.crosshair,
             KeyCode::Char('g') if self.gfx.is_some() => {
                 self.use_gfx = !self.use_gfx;
                 self.clear = true;
@@ -385,6 +555,80 @@ impl App {
         self.cursor = p.from_xy(v.canon.dims, self.cursor, x, y, self.radiological);
     }
 
+    /// Mouse in the zoom view: wheel zooms at the pointer, drag pans, click moves the cursor; on the overview,
+    /// click/drag moves the box and the wheel steps slices. Returns false for events it doesn't take (right-drag
+    /// window/level, the panel) so the normal handling applies.
+    fn zoom_mouse(&mut self, m: MouseEvent) -> bool {
+        let (col, row) = (m.column, m.row);
+        let (main, thumb) = {
+            let h = self.hits.borrow();
+            (h.zoom_main, h.zoom_thumb)
+        };
+        let at = |v: Option<ViewHit>| v.filter(|v| v.pane.contains((col, row).into()));
+        match m.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = m.kind == MouseEventKind::ScrollUp;
+                if let Some(v) = at(main) {
+                    self.zoom_by(v.plane, if up { 1.25 } else { 0.8 }, Some(v.geom.point(col, row)));
+                } else if let Some(v) = at(thumb) {
+                    self.step_plane(v.plane, if up { 1 } else { -1 });
+                } else {
+                    return false;
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(v) = at(main) {
+                    let z = self.zooms[v.plane.index()].factor;
+                    let start = v.frame.clamp_center(z, self.zoom_center(v.plane));
+                    self.drag = Some(Drag::Pan { col, row, start, moved: false });
+                } else if let Some(v) = at(thumb) {
+                    self.drag = Some(Drag::Overview);
+                    self.overview_to(v, col, row);
+                } else {
+                    return false;
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => match self.drag {
+                Some(Drag::Pan { col: c0, row: r0, start, moved }) => {
+                    let Some(v) = main else { return true };
+                    let (dc, dr) = (col as f64 - c0 as f64, row as f64 - r0 as f64);
+                    if moved || dc != 0.0 || dr != 0.0 {
+                        let (kx, ky) = v.geom.voxels_per_cell();
+                        let z = self.zooms[v.plane.index()].factor;
+                        self.set_zoom(v.plane, z, (start.0 - dc * kx, start.1 - dr * ky));
+                        self.drag = Some(Drag::Pan { col: c0, row: r0, start, moved: true });
+                    }
+                }
+                Some(Drag::Overview) => {
+                    if let Some(v) = thumb {
+                        self.overview_to(v, col, row);
+                    }
+                }
+                _ => return false,
+            },
+            MouseEventKind::Up(MouseButton::Left) => match self.drag.take() {
+                Some(Drag::Pan { col: c0, row: r0, moved: false, .. }) => {
+                    // a click: move the cursor to the voxel under the pointer
+                    if let Some(v) = main {
+                        self.point(v.plane, v.geom, c0, r0);
+                    }
+                }
+                Some(_) => {}
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Centre the zoomed view on the overview position under (col, row).
+    fn overview_to(&mut self, thumb: ViewHit, col: u16, row: u16) {
+        let (x, y) = thumb.geom.point(col, row);
+        let (x, y) = (x.clamp(0.0, thumb.frame.w as f64), y.clamp(0.0, thumb.frame.h as f64));
+        let z = self.zooms[thumb.plane.index()].factor;
+        self.set_zoom(thumb.plane, z, (x, y));
+    }
+
     pub fn handle_mouse(&mut self, m: MouseEvent) {
         if self.show_help {
             if matches!(m.kind, MouseEventKind::Down(_)) {
@@ -395,6 +639,9 @@ impl App {
         }
         let (col, row) = (m.column, m.row);
         let in_panel = self.hits.borrow().panel.is_some_and(|r| r.contains((col, row).into()));
+        if !in_panel && self.zoom.is_some() && self.zoom_mouse(m) {
+            return;
+        }
         match m.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;

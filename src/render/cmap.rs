@@ -122,6 +122,14 @@ impl Colormap {
         }
     }
 
+    /// Outline colour for the overview box (distinct from the crosshair and the map).
+    pub fn box_color(self) -> [u8; 3] {
+        match self {
+            Colormap::Hot | Colormap::Inferno => [235, 235, 235],
+            _ => [255, 190, 40],
+        }
+    }
+
     /// A crosshair colour that stands out against this map.
     pub fn crosshair(self) -> [u8; 3] {
         match self {

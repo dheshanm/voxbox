@@ -54,14 +54,36 @@ fn every_real_image_loads_and_renders() {
                 app.t = nt - 1;
                 let mut term = Terminal::new(TestBackend::new(160, 48)).unwrap();
                 for zoom in [false, true] {
-                    app.maximized = zoom.then_some(app.active);
+                    app.zoom = zoom.then_some(app.active);
                     term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
                 }
+                // zoom view: zoom in ×4, pan, step, and check the view stays on the slice
+                use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+                for _ in 0..6 {
+                    app.handle_key(KeyEvent::from(KeyCode::Char('+')));
+                    term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
+                }
+                app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+                app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+                app.handle_key(KeyEvent::from(KeyCode::Up));
+                term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
+                if let Some(v) = app.hits.borrow().zoom_main {
+                    let r = v.region;
+                    let (w, h) = (v.frame.w as f64, v.frame.h as f64);
+                    let off_x = r.width() < w && (r.x0 < -1e-6 || r.x1 > w + 1e-6);
+                    let off_y = r.height() < h && (r.y0 < -1e-6 || r.y1 > h + 1e-6);
+                    if off_x || off_y {
+                        failures.push(format!("{}: zoomed view left the slice {r:?}", f.display()));
+                    }
+                } else {
+                    failures.push(format!("{}: no zoom view drawn", f.display()));
+                }
+                app.zoom = None;
                 // and through the image renderer (resample + encode every pane)
                 let mut picker = ratatui_image::picker::Picker::halfblocks();
                 picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
                 app.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
-                app.maximized = None;
+                app.zoom = None;
                 term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
                 let images = (0..48u16)
                     .flat_map(|y| (0..160u16).map(move |x| (x, y)))

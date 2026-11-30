@@ -1,0 +1,115 @@
+//! The zoom view: the active plane's zoomed region in a big pane, and a sidebar with an overview thumbnail (the
+//! whole slice, the shown region boxed) and a zoom-info card.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::panes::{Show, draw_view, num, pane_title};
+use super::{panel, theme};
+use crate::app::{App, ViewHit};
+use crate::render::Plane;
+use crate::render::gfx::slot;
+use crate::vol::Volume;
+
+/// Sidebar only when the body is at least this wide.
+const MIN_WIDTH_FOR_SIDEBAR: u16 = 70;
+
+pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
+    let z = app.zooms[p.index()].factor;
+    let (main_r, side) = if body.width >= MIN_WIDTH_FOR_SIDEBAR {
+        let sw = (body.width * 28 / 100).clamp(26, 48);
+        let [m, s] = Layout::horizontal([Constraint::Min(30), Constraint::Length(sw)]).areas(body);
+        (m, Some(s))
+    } else {
+        (body, None)
+    };
+    let mut jobs = Vec::new();
+    let title = pane_title(app, vol, p, &format!(" · ×{}", zoom_label(z)));
+    let active = !app.meta_focus;
+    let center = app.zoom_center(p);
+    let main =
+        draw_view(f, app, vol, p, main_r, &title, active, Show::Zoom(z, center), None, slot(p, false), &mut jobs);
+    let mut hits = app.hits.borrow_mut();
+    hits.panes = vec![(p, main_r, main.map(|d| d.geom))];
+    hits.zoom_main = main.map(|d| ViewHit { plane: p, pane: main_r, geom: d.geom, frame: d.frame, region: d.region });
+    hits.zoom_thumb = None;
+    if let (Some(side), Some(main)) = (side, main) {
+        // thumbnail tall enough for the slice's shape at the sidebar's width (cells are ~2:1), within limits
+        let (ax, ay) = p.axes();
+        let (wmm, hmm) =
+            (vol.canon.dims[ax] as f64 * vol.canon.spacing[ax], vol.canon.dims[ay] as f64 * vol.canon.spacing[ay]);
+        let inner_w = side.width.saturating_sub(2) as f64;
+        let want =
+            (inner_w * hmm / wmm / app.cell_aspect.max(0.5)).round() as u16 + 2 + 2 * app.graphics().is_some() as u16;
+        let th = want.clamp(8, (body.height * 3 / 5).max(8)).min(side.height.saturating_sub(7).max(5));
+        let [thumb_r, info_r] = Layout::vertical([Constraint::Length(th), Constraint::Min(0)]).areas(side);
+        let overview = (z > 1.0 + 1e-9).then_some(main.region);
+        let thumb =
+            draw_view(f, app, vol, p, thumb_r, "overview", false, Show::Fit, overview, slot(p, true), &mut jobs);
+        hits.zoom_thumb =
+            thumb.map(|d| ViewHit { plane: p, pane: thumb_r, geom: d.geom, frame: d.frame, region: d.region });
+        if info_r.height >= 3 {
+            let b = panel("zoom");
+            let i = b.inner(info_r);
+            f.render_widget(b, info_r);
+            f.render_widget(Paragraph::new(info_lines(app, vol, p, main)), i);
+        }
+    }
+    drop(hits);
+    if let Some(g) = app.graphics() {
+        g.draw(f, &jobs);
+    }
+}
+
+/// "3.2", "1", "12" — zoom factors without noise.
+pub fn zoom_label(z: f64) -> String {
+    if (z - z.round()).abs() < 0.05 { format!("{}", z.round()) } else { format!("{z:.1}") }
+}
+
+fn info_lines(app: &App, vol: &Volume, p: Plane, main: super::panes::Drawn) -> Vec<Line<'static>> {
+    let z = app.zooms[p.index()].factor;
+    let k = |s: &str| Span::styled(format!("{s:<8}"), theme::dim());
+    let r = main.region;
+    let (ax, ay) = p.axes();
+    let sp = vol.canon.spacing;
+    // the part of the slice actually in view, in mm
+    let vis_w = (r.x1.min(main.frame.w as f64) - r.x0.max(0.0)).max(0.0) * sp[ax];
+    let vis_h = (r.y1.min(main.frame.h as f64) - r.y0.max(0.0)).max(0.0) * sp[ay];
+    let ppv = main.frame.pixels_per_voxel(z);
+    let unit = if app.graphics().is_some() { "px" } else { "half-cells" };
+    // view centre in world mm: display -> canonical (continuous, voxel-centre origin)
+    let (cx, cy) = r.center();
+    let (w, h) = (main.frame.w as f64, main.frame.h as f64);
+    let canon_x = if p.mirror_x(app.radiological) { w - cx } else { cx } - 0.5;
+    let canon_y = (h - cy) - 0.5;
+    let mut c = [0.0; 3];
+    c[ax] = canon_x;
+    c[ay] = canon_y;
+    c[p.normal()] = app.cursor[p.normal()] as f64;
+    let wc = vol.canon.world_f(c);
+    let key = |k: &str, d: &str| {
+        vec![Span::styled(format!("{k:>9} "), theme::key()), Span::styled(d.to_string(), theme::dim())]
+    };
+    vec![
+        Line::from(vec![
+            k("zoom"),
+            Span::styled(format!("×{}", zoom_label(z)), theme::bold()),
+            Span::styled(if z <= 1.0 + 1e-9 { "  whole slice" } else { "" }, theme::dim()),
+        ]),
+        Line::from(vec![k("view"), Span::raw(format!("{} × {} mm", num(vis_w.round()), num(vis_h.round())))]),
+        Line::from(vec![k("voxel"), Span::raw(format!("{} {unit}", num((ppv * 10.0).round() / 10.0)))]),
+        Line::from(vec![k("centre"), Span::raw(format!("{:.1} {:.1} {:.1} mm", wc[0], wc[1], wc[2]))]),
+        Line::from(""),
+        Line::from(key("+ - wheel", "zoom")),
+        Line::from(key("drag ⇧←→", "pan")),
+        Line::from(key("overview", "click: jump")),
+        Line::from(key("0  f", "fit · centre")),
+        Line::from(key("z  Esc", "all panes")),
+    ]
+    .into_iter()
+    .map(|l| l.style(Style::new()))
+    .collect()
+}

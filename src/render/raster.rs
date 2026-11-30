@@ -1,0 +1,133 @@
+//! A slice region as RGB pixels, with crosshair and overview-box overlays. Both renderers start here: the image
+//! renderer encodes it, the half-block renderer packs it two pixels per cell.
+
+use super::cmap::{Colormap, Window};
+use super::resample::resample_region;
+use super::slice::Slice;
+use super::view::Region;
+
+/// `cw`×`ch` pixels; None where the canvas lies outside the slice (background).
+pub struct Raster {
+    pub cw: usize,
+    pub ch: usize,
+    pub px: Vec<Option<[u8; 3]>>,
+    region: Region,
+    w: usize,
+    h: usize,
+}
+
+impl Raster {
+    /// Resample `region` of the slice onto the canvas and colour it. NaN voxels inside the slice are black.
+    pub fn new(
+        s: &Slice,
+        region: Region,
+        cw: usize,
+        ch: usize,
+        window: Window,
+        cmap: Colormap,
+        smooth: bool,
+    ) -> Raster {
+        let r = (region.x0, region.x1, region.y0, region.y1);
+        let v = resample_region(&s.px, s.w, s.h, r, cw, ch, smooth);
+        let mut px = vec![None; cw * ch];
+        let (wf, hf) = (s.w as f64, s.h as f64);
+        for y in 0..ch {
+            let (_, sy) = region.voxel_at(cw, ch, 0.0, y as f64 + 0.5);
+            if !(0.0..hf).contains(&sy) {
+                continue;
+            }
+            for x in 0..cw {
+                let (sx, _) = region.voxel_at(cw, ch, x as f64 + 0.5, 0.0);
+                if (0.0..wf).contains(&sx) {
+                    px[y * cw + x] = Some(window.norm(v[y * cw + x]).map_or([0, 0, 0], |n| cmap.rgb(n)));
+                }
+            }
+        }
+        Raster { cw, ch, px, region, w: s.w, h: s.h }
+    }
+
+    /// Canvas pixels whose centres lie on the slice (the same rule `new` colours by), clamped to the canvas:
+    /// `x0..x1 × y0..y1`.
+    fn slice_span(&self) -> (i64, i64, i64, i64) {
+        let (ax, ay) = self.region.pixel_of(self.cw, self.ch, 0.0, 0.0);
+        let (bx, by) = self.region.pixel_of(self.cw, self.ch, self.w as f64, self.h as f64);
+        let first = |a: f64| (a - 0.5).ceil().max(0.0) as i64;
+        (
+            first(ax),
+            ((bx - 0.5).ceil() as i64).min(self.cw as i64),
+            first(ay),
+            ((by - 0.5).ceil() as i64).min(self.ch as i64),
+        )
+    }
+
+    fn set(&mut self, x: i64, y: i64, c: [u8; 3]) {
+        if (0..self.cw as i64).contains(&x) && (0..self.ch as i64).contains(&y) {
+            self.px[y as usize * self.cw + x as usize] = Some(c);
+        }
+    }
+
+    /// Crosshair through the centre of voxel `cursor`, `th` pixels thick, over the slice only, with a gap that
+    /// keeps the cursor voxel itself visible. Off-canvas parts are simply not drawn.
+    pub fn crosshair(&mut self, (cx, cy): (usize, usize), color: [u8; 3], th: i64) {
+        let (fx, fy) = self.region.pixel_of(self.cw, self.ch, cx as f64 + 0.5, cy as f64 + 0.5);
+        let (px, py) = (fx.floor() as i64, fy.floor() as i64);
+        let ppx = self.cw as f64 / self.region.width();
+        let ppy = self.ch as f64 / self.region.height();
+        let gap_x = (ppx / 2.0).ceil() as i64 + th;
+        let gap_y = (ppy / 2.0).ceil() as i64 + th;
+        let (x0, x1, y0, y1) = self.slice_span();
+        let half = th / 2;
+        for y in y0..y1 {
+            if (y - py).abs() > gap_y {
+                for d in 0..th {
+                    let x = px - half + d;
+                    if (x0..x1).contains(&x) {
+                        self.set(x, y, color);
+                    }
+                }
+            }
+        }
+        for x in x0..x1 {
+            if (x - px).abs() > gap_x {
+                for d in 0..th {
+                    let y = py - half + d;
+                    if (y0..y1).contains(&y) {
+                        self.set(x, y, color);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mark `bx` (a region, in the same slice coordinates) on an overview: dim the slice outside it and outline it.
+    pub fn overview_box(&mut self, bx: Region, color: [u8; 3], th: i64) {
+        let (ax, ay) = self.region.pixel_of(self.cw, self.ch, bx.x0, bx.y0);
+        let (bxp, byp) = self.region.pixel_of(self.cw, self.ch, bx.x1, bx.y1);
+        let (l, t) = (ax.round() as i64, ay.round() as i64);
+        let (r, b) = ((bxp.round() as i64 - 1).max(l), (byp.round() as i64 - 1).max(t));
+        // the box covers the whole slice: nothing to mark
+        let (x0, x1, y0, y1) = self.slice_span();
+        if l <= x0 && t <= y0 && r >= x1 - 1 && b >= y1 - 1 {
+            return;
+        }
+        for y in 0..self.ch as i64 {
+            for x in 0..self.cw as i64 {
+                if (x < l || x > r || y < t || y > b)
+                    && let Some(c) = &mut self.px[y as usize * self.cw + x as usize]
+                {
+                    *c = c.map(|v| (v as f32 * 0.45) as u8);
+                }
+            }
+        }
+        for d in 0..th {
+            for x in l..=r {
+                self.set(x, t + d, color);
+                self.set(x, b - d, color);
+            }
+            for y in t..=b {
+                self.set(l + d, y, color);
+                self.set(r - d, y, color);
+            }
+        }
+    }
+}

@@ -7,72 +7,51 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
 use super::cmap::{self, ColorMode, Colormap, Window};
-use super::fit::Fit;
+use super::raster::Raster;
 use super::slice::Slice;
+use super::view::Region;
 
+/// A slice region drawn into the widget's area (`area.width` × `2 * area.height` pixels).
 pub struct SliceView<'a> {
     pub slice: &'a Slice,
-    pub fit: Fit,
+    /// The slice coordinates the area shows (see `render::view`).
+    pub region: Region,
     pub window: Window,
     pub cmap: Colormap,
     pub mode: ColorMode,
+    pub smooth: bool,
     /// Cursor in slice voxel coordinates, drawn as a crosshair (with a small gap around the cursor itself).
     pub crosshair: Option<(usize, usize)>,
+    /// On an overview: the region the zoomed view shows, outlined (the rest dimmed).
+    pub overview: Option<Region>,
 }
 
 impl SliceView<'_> {
-    /// The pixel canvas (`fit.cw` × `fit.ch`); None = background.
-    pub fn canvas(&self) -> Vec<Option<Color>> {
-        let f = &self.fit;
-        let mut c = vec![None; f.cw * f.ch];
-        let s = self.slice;
-        for y in 0..f.dh {
-            for x in 0..f.dw {
-                let ((x0, x1), (y0, y1)) = f.footprint(x, y, s.w, s.h);
-                let (mut sum, mut n) = (0.0f64, 0u32);
-                for yy in y0..y1 {
-                    for &v in &s.px[yy * s.w + x0..yy * s.w + x1] {
-                        if v.is_finite() {
-                            sum += v as f64;
-                            n += 1;
-                        }
-                    }
-                }
-                let v = if n == 0 { f32::NAN } else { (sum / n as f64) as f32 };
-                c[(f.oy + y) * f.cw + f.ox + x] =
-                    Some(self.window.norm(v).map_or(Color::Black, |n| cmap::color(n, self.cmap, self.mode)));
-            }
+    /// The pixels for an area of `cols`×`rows` cells; None = background.
+    pub fn canvas(&self, cols: usize, rows: usize) -> Vec<Option<Color>> {
+        let (cw, ch) = (cols, rows * 2);
+        let mut r = Raster::new(self.slice, self.region, cw, ch, self.window, self.cmap, self.smooth);
+        if let Some(b) = self.overview {
+            r.overview_box(b, self.cmap.box_color(), 1);
         }
-        if let Some((cx, cy)) = self.crosshair {
-            let (px, py) = f.dst(cx, cy);
-            let col = Some(cmap::term_color(self.cmap.crosshair(), self.mode));
-            let gap = 1;
-            for y in 0..f.dh {
-                if y.abs_diff(py) > gap {
-                    c[(f.oy + y) * f.cw + f.ox + px] = col;
-                }
-            }
-            for x in 0..f.dw {
-                if x.abs_diff(px) > gap {
-                    c[(f.oy + py) * f.cw + f.ox + x] = col;
-                }
-            }
+        if let Some(c) = self.crosshair {
+            r.crosshair(c, self.cmap.crosshair(), 1);
         }
-        c
+        r.px.into_iter().map(|p| p.map(|c| cmap::term_color(c, self.mode))).collect()
     }
 }
 
 impl Widget for SliceView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let f = self.fit;
-        if f.dw == 0 || f.dh == 0 {
+        let (cols, rows) = (area.width as usize, area.height as usize);
+        if cols == 0 || rows == 0 {
             return;
         }
-        let canvas = self.canvas();
-        for row in 0..(f.ch / 2).min(area.height as usize) {
-            for col in 0..f.cw.min(area.width as usize) {
-                let top = canvas[2 * row * f.cw + col];
-                let bot = canvas[(2 * row + 1) * f.cw + col];
+        let canvas = self.canvas(cols, rows);
+        for row in 0..rows {
+            for col in 0..cols {
+                let top = canvas[2 * row * cols + col];
+                let bot = canvas[(2 * row + 1) * cols + col];
                 let Some(cell) = buf.cell_mut((area.x + col as u16, area.y + row as u16)) else { continue };
                 match (top, bot) {
                     (None, None) => {}

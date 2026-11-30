@@ -10,9 +10,10 @@ use super::{panel, panel_focus, theme};
 use crate::app::{App, ImageGeom};
 use crate::render::Plane;
 use crate::render::fit::Fit;
-use crate::render::gfx::{Job, place};
+use crate::render::gfx::{Job, place, slot};
 use crate::render::halfblock::SliceView;
 use crate::render::slice;
+use crate::render::view::{Frame as ViewFrame, Region};
 use crate::vol::Volume;
 
 /// Where each shown plane goes, plus an info cell when the arrangement has a spare one.
@@ -66,24 +67,17 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
     for (p, r) in &arr.panes {
-        let (area, geom) = draw_pane(f, app, vol, *p, *r);
-        hits.push((*p, *r, geom));
-        if let Some(area) = area {
-            jobs.push(Job {
-                plane: *p,
-                area,
-                vol,
-                cursor: app.cursor,
-                t: app.t,
-                window: app.window,
-                cmap: app.cmap,
-                radiological: app.radiological,
-                crosshair: app.crosshair,
-                smooth: app.smooth,
-            });
-        }
+        let title = pane_title(app, vol, *p, "");
+        let active = *p == app.active && !app.meta_focus;
+        let drawn = draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), &mut jobs);
+        hits.push((*p, *r, drawn.map(|d| d.geom)));
     }
-    app.hits.borrow_mut().panes = hits;
+    {
+        let mut h = app.hits.borrow_mut();
+        h.panes = hits;
+        h.zoom_main = None;
+        h.zoom_thumb = None;
+    }
     if let Some(g) = app.graphics() {
         g.draw(f, &jobs);
     }
@@ -95,50 +89,115 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     }
 }
 
-/// Draw a pane's frame and labels, and its half-block image. Returns the area for a protocol image (graphics mode)
-/// and where the slice content sits on screen (for the mouse).
-fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> (Option<Rect>, Option<ImageGeom>) {
+/// "1 Axial · Superior · 81/160" plus an optional suffix.
+pub fn pane_title(app: &App, vol: &Volume, p: Plane, suffix: &str) -> String {
     let a = p.normal();
-    let n = vol.canon.dims[a];
-    let title = format!("{} {} · {} · {}/{}", p.index() + 1, p.title(), p.view(), app.cursor[a] + 1, n);
-    let active = p == app.active && !app.meta_focus;
-    let block = panel_focus(&title, active);
+    format!("{} {} · {} · {}/{}{suffix}", p.index() + 1, p.title(), p.view(), app.cursor[a] + 1, vol.canon.dims[a])
+}
+
+/// What a view shows: the whole slice, or a zoomed region (factor, centre in display slice coordinates).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Show {
+    Fit,
+    Zoom(f64, (f64, f64)),
+}
+
+/// Where a drawn view's slice sits and how it maps (for the mouse and the zoom maths).
+#[derive(Debug, Clone, Copy)]
+pub struct Drawn {
+    pub geom: ImageGeom,
+    pub frame: ViewFrame,
+    pub region: Region,
+}
+
+/// Draw one view: border and title, its slice (half blocks right away, or a protocol-image job), and orientation
+/// letters. `overview` outlines that region (thumbnail).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_view<'a>(
+    f: &mut Frame,
+    app: &App,
+    vol: &'a Volume,
+    p: Plane,
+    r: Rect,
+    title: &str,
+    active: bool,
+    show: Show,
+    overview: Option<Region>,
+    slot: usize,
+    jobs: &mut Vec<Job<'a>>,
+) -> Option<Drawn> {
+    let block = panel_focus(title, active);
     let i = block.inner(r);
     f.render_widget(block, r);
     if i.width == 0 || i.height == 0 {
-        return (None, None);
+        return None;
     }
     let (ax, ay) = p.axes();
     let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
-    let (image_area, geom) = if let Some(g) = app.graphics() {
-        // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
-        let area = i.inner(Margin { horizontal: 1, vertical: 1 });
-        let (fw, fh) = g.font();
-        let geom = place(area, (fw, fh), w, h, sx, sy).map(|pl| ImageGeom {
-            x0: pl.rect.x as f64 + pl.ox as f64 / fw as f64,
-            y0: pl.rect.y as f64 + pl.oy as f64 / fh as f64,
-            w: pl.dw as f64 / fw as f64,
-            h: pl.dh as f64 / fh as f64,
-            sw: w,
-            sh: h,
+    // image rect (cells), canvas (pixels) and pixel aspect
+    let (rect, canvas, pa) = match app.graphics() {
+        Some(g) => {
+            // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
+            let area = i.inner(Margin { horizontal: 1, vertical: 1 });
+            let (fw, fh) = g.font();
+            match show {
+                Show::Fit => {
+                    let pl = place(area, (fw, fh), w, h, sx, sy)?;
+                    (pl.rect, (pl.cw as usize, pl.ch as usize), 1.0)
+                }
+                Show::Zoom(..) => (area, (area.width as usize * fw as usize, area.height as usize * fh as usize), 1.0),
+            }
+        }
+        None => (i, (i.width as usize, i.height as usize * 2), app.cell_aspect / 2.0),
+    };
+    if rect.width == 0 || rect.height == 0 {
+        return None;
+    }
+    let frame = ViewFrame { w, h, sx, sy, cw: canvas.0, ch: canvas.1, pa };
+    let region = match show {
+        Show::Fit => frame.fit(),
+        Show::Zoom(z, c) => frame.region(z, c),
+    };
+    let geom = ImageGeom {
+        x0: rect.x as f64 + (-region.x0) / region.width() * rect.width as f64,
+        y0: rect.y as f64 + (-region.y0) / region.height() * rect.height as f64,
+        w: w as f64 / region.width() * rect.width as f64,
+        h: h as f64 / region.height() * rect.height as f64,
+        sw: w,
+        sh: h,
+    };
+    if app.graphics().is_some() {
+        jobs.push(Job {
+            slot,
+            plane: p,
+            rect,
+            canvas,
+            region,
+            overview,
+            vol,
+            cursor: app.cursor,
+            t: app.t,
+            window: app.window,
+            cmap: app.cmap,
+            radiological: app.radiological,
+            crosshair: app.crosshair,
+            smooth: app.smooth,
         });
-        (Some(area), geom)
     } else {
         let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
-        let fit = Fit::new(s.w, s.h, s.sx, s.sy, i.width, i.height, app.cell_aspect);
         let crosshair = app.crosshair.then(|| p.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
-        let view = SliceView { slice: &s, fit, window: app.window, cmap: app.cmap, mode: app.mode, crosshair };
-        f.render_widget(view, i);
-        let geom = (fit.dw > 0).then(|| ImageGeom {
-            x0: (i.x as usize + fit.ox) as f64,
-            y0: i.y as f64 + fit.oy as f64 / 2.0,
-            w: fit.dw as f64,
-            h: fit.dh as f64 / 2.0,
-            sw: w,
-            sh: h,
-        });
-        (None, geom)
-    };
+        let view = SliceView {
+            slice: &s,
+            region,
+            window: app.window,
+            cmap: app.cmap,
+            mode: app.mode,
+            smooth: app.smooth,
+            crosshair,
+            overview,
+        };
+        f.render_widget(view, rect);
+    }
     // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
     let (l, rr, t, b) = p.labels(app.radiological);
     let st = Style::new().fg(theme::LABEL).bg(Color::Reset).add_modifier(Modifier::BOLD);
@@ -149,7 +208,7 @@ fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> (Opti
             c.set_char(ch).set_style(st);
         }
     }
-    (image_area, geom)
+    Some(Drawn { geom, frame, region })
 }
 
 pub fn num(v: f64) -> String {

@@ -4,31 +4,31 @@ expression: "frame(&a, 100, 30)"
 ---
  voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 │ half-blocks
 ┏ 1 Axial · Superior · 14/26 ━━━┓╭ 2 Coronal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
-┃               A               ┃│                S               ││               S               │
-┃                               ┃│                                ││                               │
-┃▄▄▄▄╭ keys ───────────────────────────────────────────────────────────────────────────────────╮   │
-┃▀▀▀▀│ Move                                         Display                                    │   │
-┃▀▀▀▀│ Tab Shift-Tab  next / previous pane, panel            c  C  next / previous colormap    │   │
+┃    ╭ keys ───────────────────────────────────────────────────────────────────────────────────╮   │
+┃    │ Move                                         Display                                    │   │
+┃▄▄▄▄│ Tab Shift-Tab  next / previous pane, panel            c  C  next / previous colormap    │   │
 ┃▀▀▀▀│         1 2 3  Axial / Coronal / Sagittal             w  W  more / less contrast        │   │
-┃▀▀▀▀│      ↑ ↓  k j  next / previous slice                  b  B  brighter / darker           │▀▀▀│
-┃▀▀▀▀│     PgUp PgDn  ±10 slices                       right-drag  ↔ contrast, ↕ brightness    │▀▀▀│
-┃▀▀▀▀│      Home End  first / last slice                        r  reset the window            │▀▀▀│
+┃▀▀▀▀│      ↑ ↓  k j  next / previous slice                  b  B  brighter / darker           │   │
+┃▀▀▀▀│     PgUp PgDn  ±10 slices                       right-drag  ↔ contrast, ↕ brightness    │   │
+┃▀▀▀▀│      Home End  first / last slice                        r  reset the window            │▄▄▄│
 ┃▀▀▀▀│      ← →  h l  previous / next volume (4D)               R  radiological / neurological │▀▀▀│
 ┃▀▀▀▀│           [ ]  ±10 volumes                               g  images ↔ half blocks        │▀▀▀│
 ┃▀▀▀▀│   click, drag  put the cursor there                      s  smooth / nearest enlarging  │▀▀▀│
 ┃▀▀▀▀│         wheel  step slices in that pane                                                 │▀▀▀│
-┃L▀▀▀│                                              Metadata                                   │▀▀A│
+┃▀▀▀▀│                                              Metadata                                   │▀▀▀│
 ┃▀▀▀▀│ Panes                                                    i  NIfTI header panel          │▀▀▀│
-┃▀▀▀▀│          x  X  hide this pane / show all                 J  JSON sidecar panel          │▀▀▀│
-┃▀▀▀▀│      z  Enter  maximise / restore             ↑↓ PgUp PgDn  scroll the focused panel    │▀▀▀│
-┃▀▀▀▀│             +  crosshair on / off                      Esc  close the panel             │▀▀▀│
-┃▀▀▀▀│                                                                                         │▀▀▀│
-┃▀▀▀▀│                                                          ?  this help                   │▀▀▀│
-┃▀▀▀▀│                                                  q  Ctrl-C  quit                        │   │
+┃L▀▀▀│          x  X  hide this pane / show all                 J  JSON sidecar panel          │▀▀A│
+┃▀▀▀▀│             #  crosshair on / off             ↑↓ PgUp PgDn  scroll the focused panel    │▀▀▀│
+┃▀▀▀▀│                                                        Esc  close the panel             │▀▀▀│
+┃▀▀▀▀│ Zoom                                                                                    │▀▀▀│
+┃▀▀▀▀│      z  Enter  zoom view on / off                        ?  this help                   │▀▀▀│
+┃▀▀▀▀│    + -  wheel  zoom in / out                     q  Ctrl-C  quit                        │▀▀▀│
+┃▀▀▀▀│  drag ⇧arrows  pan                                                                      │▀▀▀│
+┃▀▀▀▀│      overview  click / drag: jump                                                       │   │
+┃▀▀▀▀│          0  f  fit · centre on cursor                                                   │   │
 ┃▀▀▀▀│                                                                                         │   │
 ┃▀▀▀▀│ drawing with half blocks (no terminal image support detected)                           │   │
-┃▀▀▀▀│ any key closes                                                                          │   │
+┃    │ any key closes                                                                          │   │
 ┃    ╰─────────────────────────────────────────────────────────────────────────────────────────╯   │
-┃               P               ┃│                I               ││               I               │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰────────────────────────────────╯╰───────────────────────────────╯
- vox 11 14 13  mm 3.0 3.5 3.2  value 911         Tab pane ↑↓ slice i header J sidecar ? help q quit
+ vox 11 14 13  mm 3.0 3.5 3.2  value 911          Tab pane ↑↓ slice z + zoom i header ? help q quit
