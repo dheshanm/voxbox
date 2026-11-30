@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Window};
+use crate::render::gfx::Gfx;
 use crate::vol::Volume;
 
 pub struct App {
@@ -28,6 +29,16 @@ pub struct App {
     pub cell_aspect: f64,
     pub show_help: bool,
     pub quit: bool,
+    /// Terminal graphics, when the terminal supports a protocol (see `render::gfx::detect`).
+    pub gfx: Option<Gfx>,
+    /// Draw with `gfx` (true) or half blocks (false); `g` toggles.
+    pub use_gfx: bool,
+    /// Why graphics are unavailable, if detection had something to say.
+    pub gfx_note: Option<String>,
+    /// Interpolate when enlarging (graphics mode); `s` toggles.
+    pub smooth: bool,
+    /// Ask the main loop for a full terminal redraw (images must be re-sent after overlays or mode switches).
+    pub clear: bool,
 }
 
 impl App {
@@ -49,6 +60,11 @@ impl App {
             cell_aspect,
             show_help: false,
             quit: false,
+            gfx: None,
+            use_gfx: false,
+            gfx_note: None,
+            smooth: true,
+            clear: false,
         }
     }
 
@@ -70,6 +86,18 @@ impl App {
                 self.error = Some(e);
             }
         }
+    }
+
+    /// Attach terminal graphics (used by default once attached).
+    pub fn set_gfx(&mut self, g: Option<Gfx>, note: Option<String>) {
+        self.use_gfx = g.is_some();
+        self.gfx = g;
+        self.gfx_note = note;
+    }
+
+    /// The graphics renderer, if it is in use right now.
+    pub fn graphics(&self) -> Option<&Gfx> {
+        self.gfx.as_ref().filter(|_| self.use_gfx)
     }
 
     /// Planes drawn right now, in display order.
@@ -135,8 +163,9 @@ impl App {
             return;
         }
         if self.show_help {
-            // any key closes help; q still quits
+            // any key closes help; q still quits. Images under the overlay must be sent again.
             self.show_help = false;
+            self.clear = self.graphics().is_some();
             if matches!(k.code, KeyCode::Char('q')) {
                 self.quit = true;
             }
@@ -169,6 +198,11 @@ impl App {
                 self.maximized = if self.maximized.is_some() { None } else { Some(self.active) };
             }
             KeyCode::Char('+') => self.crosshair = !self.crosshair,
+            KeyCode::Char('g') if self.gfx.is_some() => {
+                self.use_gfx = !self.use_gfx;
+                self.clear = true;
+            }
+            KeyCode::Char('s') => self.smooth = !self.smooth,
             _ => {}
         }
     }

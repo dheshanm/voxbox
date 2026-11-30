@@ -2,33 +2,33 @@
 source: tests/render.rs
 expression: "frame(&a, 100, 30)"
 ---
- voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS
+ voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ half-blocks
 ┏ 1 Axial · Superior · 14/26 ━━━┓╭ 2 Coronal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
 ┃               A               ┃│                S               ││               S               │
 ┃                               ┃│                                ││                               │
-┃▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄┃│                                ││                               │
-┃▀▀▀▀▀▀▀▀▀▀╭ keys ──────────────────────────────────────────────────────────────────────╮          │
-┃▀▀▀▀▀▀▀▀▀▀│All panes show the slice through one shared cursor.                         │          │
-┃▀▀▀▀▀▀▀▀▀▀│Stepping the active pane moves the cursor; the others follow.               │          │
-┃▀▀▀▀▀▀▀▀▀▀│                                                                            │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│ Tab / Shift-Tab  next / previous pane                                      │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│           1 2 3  focus Axial / Coronal / Sagittal (shows it if hidden)     │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│        ↑ ↓  k j  next / previous slice in the active pane                  │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│       PgUp PgDn  ±10 slices                                                │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│        Home End  first / last slice                                        │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│        ← →  h l  previous / next volume (4D)                               │▀▀▀▀▀▀▀▀▀▀│
-┃L▀▀▀▀▀▀▀▀▀│             [ ]  ±10 volumes                                               │▀▀▀▀▀▀▀▀▀A│
-┃▀▀▀▀▀▀▀▀▀▀│               x  hide the active pane                                      │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│               X  show all panes                                            │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│        z  Enter  maximise / restore the active pane                        │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│               +  toggle the crosshair                                      │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│               ?  this help                                                 │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│  q  Esc  Ctrl-C  quit                                                      │▀▀▀▀▀▀▀▀▀▀│
-┃▀▀▀▀▀▀▀▀▀▀│                                                                            │          │
-┃▀▀▀▀▀▀▀▀▀▀│any key closes                                                              │          │
-┃▀▀▀▀▀▀▀▀▀▀╰────────────────────────────────────────────────────────────────────────────╯          │
-┃▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┃│                                ││                               │
-┃                               ┃│                                ││                               │
+┃▄▄▄▄▄▄▄▄▄▄▄▄╭ keys ───────────────────────────────────────────────────────────────────╮           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│All panes show the slice through one shared cursor.                      │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│Stepping the active pane moves the cursor; the others follow.            │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│                                                                         │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│ Tab / Shift-Tab  next / previous pane                                   │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│           1 2 3  focus Axial / Coronal / Sagittal (shows it if hidden)  │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│        ↑ ↓  k j  next / previous slice in the active pane               │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│       PgUp PgDn  ±10 slices                                             │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│        Home End  first / last slice                                     │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│        ← →  h l  previous / next volume (4D)                            │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│             [ ]  ±10 volumes                                            │▀▀▀▀▀▀▀▀▀▀▀│
+┃L▀▀▀▀▀▀▀▀▀▀▀│               x  hide the active pane                                   │▀▀▀▀▀▀▀▀▀▀A│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│               X  show all panes                                         │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│        z  Enter  maximise / restore the active pane                     │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│               +  toggle the crosshair                                   │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│               g  images (kitty/sixel/iTerm2) ↔ half blocks              │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│               s  smooth / nearest-voxel enlarging (images)              │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│               ?  this help                                              │▀▀▀▀▀▀▀▀▀▀▀│
+┃▀▀▀▀▀▀▀▀▀▀▀▀│  q  Esc  Ctrl-C  quit                                                   │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│                                                                         │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│drawing with half blocks (no terminal image support detected)            │           │
+┃▀▀▀▀▀▀▀▀▀▀▀▀│any key closes                                                           │           │
+┃            ╰─────────────────────────────────────────────────────────────────────────╯           │
 ┃               P               ┃│                I               ││               I               │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰────────────────────────────────╯╰───────────────────────────────╯
  vox 11 14 13  mm 3.0 3.5 3.2  value 911              Tab pane ↑↓ slice x hide z zoom ? help q quit

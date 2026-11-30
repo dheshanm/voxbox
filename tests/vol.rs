@@ -367,3 +367,37 @@ fn shrinking_averages_instead_of_aliasing() {
         assert_eq!(c, Some(Color::Rgb(128, 128, 128)));
     }
 }
+
+#[test]
+fn image_placement_keeps_mm_proportions_and_whole_cells() {
+    use ratatui::layout::Rect;
+    use voxbox::render::gfx::place;
+    // 100×50 mm slice into 40×20 cells of 10×20 px (400×400 px): width-limited, 400×200 px content
+    let p = place(Rect::new(5, 3, 40, 20), (10, 20), 100, 50, 1.0, 1.0).unwrap();
+    assert_eq!((p.dw, p.dh), (400, 200));
+    assert_eq!(p.rect, Rect::new(5, 8, 40, 10));
+    assert_eq!((p.cw, p.ch), (400, 200));
+    // anisotropic voxels: 50×50 voxels of 2×1 mm are 100×50 mm, same shape as above
+    let q = place(Rect::new(5, 3, 40, 20), (10, 20), 50, 50, 2.0, 1.0).unwrap();
+    assert_eq!((q.dw, q.dh), (400, 200));
+    // canvas is whole cells, content centred in it
+    let r = place(Rect::new(0, 0, 33, 17), (9, 19), 7, 5, 1.0, 1.0).unwrap();
+    assert_eq!((r.cw, r.ch), (r.rect.width as u32 * 9, r.rect.height as u32 * 19));
+    assert!(r.ox + r.dw <= r.cw && r.oy + r.dh <= r.ch);
+}
+
+#[test]
+fn painted_crosshair_crosses_at_the_cursor_voxel() {
+    use ratatui::layout::Rect;
+    use voxbox::render::cmap::Window;
+    use voxbox::render::gfx::{CROSSHAIR, paint, place};
+    let s = slice::Slice { w: 10, h: 10, sx: 1.0, sy: 1.0, px: vec![0.5; 100] };
+    let p = place(Rect::new(0, 0, 10, 5), (10, 20), 10, 10, 1.0, 1.0).unwrap();
+    assert_eq!((p.dw, p.dh), (100, 100));
+    let img = paint(&s, &p, Window { lo: 0.0, hi: 1.0 }, true, Some((2, 7)), 10);
+    let (cx, cy) = (p.ox + 25, p.oy + 75); // centre of voxel (2, 7) at 10 px per voxel
+    assert_eq!(img.get_pixel(cx, p.oy + 5).0, CROSSHAIR, "vertical line");
+    assert_eq!(img.get_pixel(p.ox + 95, cy).0, CROSSHAIR, "horizontal line");
+    assert_eq!(img.get_pixel(cx, cy).0, [128, 128, 128], "gap keeps the cursor voxel visible");
+    assert_eq!(img.get_pixel(p.ox + 60, p.oy + 30).0, [128, 128, 128]);
+}

@@ -1,7 +1,7 @@
 //! The pane grid: picks the arrangement that shows the most image, then draws each plane.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
@@ -10,6 +10,7 @@ use super::{panel, panel_focus, theme};
 use crate::app::App;
 use crate::render::Plane;
 use crate::render::fit::Fit;
+use crate::render::gfx::Job;
 use crate::render::halfblock::SliceView;
 use crate::render::slice;
 use crate::vol::Volume;
@@ -62,8 +63,24 @@ pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
 
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     let arr = arrange(app, vol, body);
+    let mut jobs = Vec::new();
     for (p, r) in &arr.panes {
-        draw_pane(f, app, vol, *p, *r);
+        if let Some(area) = draw_pane(f, app, vol, *p, *r) {
+            jobs.push(Job {
+                plane: *p,
+                area,
+                vol,
+                cursor: app.cursor,
+                t: app.t,
+                window: app.window,
+                radiological: app.radiological,
+                crosshair: app.crosshair,
+                smooth: app.smooth,
+            });
+        }
+    }
+    if let Some(g) = app.graphics() {
+        g.draw(f, &jobs);
     }
     if let Some(r) = arr.info {
         let b = panel("info");
@@ -73,7 +90,8 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     }
 }
 
-fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) {
+/// Draw a pane's frame and labels, and its half-block image; in graphics mode return the area for the image instead.
+fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> Option<Rect> {
     let a = p.normal();
     let n = vol.canon.dims[a];
     let title = format!("{} {} · {} · {}/{}", p.index() + 1, p.title(), p.view(), app.cursor[a] + 1, n);
@@ -82,12 +100,18 @@ fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) {
     let i = block.inner(r);
     f.render_widget(block, r);
     if i.width == 0 || i.height == 0 {
-        return;
+        return None;
     }
-    let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
-    let fit = Fit::new(s.w, s.h, s.sx, s.sy, i.width, i.height, app.cell_aspect);
-    let crosshair = app.crosshair.then(|| p.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
-    f.render_widget(SliceView { slice: &s, fit, window: app.window, mode: app.mode, crosshair }, i);
+    let image_area = if app.graphics().is_some() {
+        // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
+        Some(i.inner(Margin { horizontal: 1, vertical: 1 }))
+    } else {
+        let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
+        let fit = Fit::new(s.w, s.h, s.sx, s.sy, i.width, i.height, app.cell_aspect);
+        let crosshair = app.crosshair.then(|| p.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
+        f.render_widget(SliceView { slice: &s, fit, window: app.window, mode: app.mode, crosshair }, i);
+        None
+    };
     // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
     let (l, rr, t, b) = p.labels(app.radiological);
     let st = Style::new().fg(theme::LABEL).bg(Color::Reset).add_modifier(Modifier::BOLD);
@@ -98,6 +122,7 @@ fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) {
             c.set_char(ch).set_style(st);
         }
     }
+    image_area
 }
 
 pub fn num(v: f64) -> String {

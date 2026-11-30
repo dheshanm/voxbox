@@ -1,0 +1,35 @@
+//! Time a full redraw with images (3 panes re-encoded, as when the crosshair moves) per protocol and cell size.
+//!   FILE=img.nii.gz cargo run --release --example gfxbench
+#![allow(deprecated)]
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+use ratatui_image::FontSize;
+use ratatui_image::picker::{Picker, ProtocolType};
+use voxbox::{app::App, render::cmap::ColorMode, render::gfx::Gfx, vol::Volume};
+
+fn main() {
+    let file = std::env::var("FILE").expect("FILE=");
+    for (cols, rows, font) in [(160u16, 48u16, (8u16, 16u16)), (240, 60, (16, 32))] {
+        for p in [ProtocolType::Iterm2, ProtocolType::Kitty, ProtocolType::Sixel] {
+            let mut picker = Picker::from_fontsize(FontSize::new(font.0, font.1));
+            picker.set_protocol_type(p);
+            let mut app = App::new(file.clone(), ColorMode::TrueColor, 2.0);
+            app.set_volume(Box::new(Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))).unwrap()));
+            app.set_gfx(Some(Gfx::new(picker)), None);
+            let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            term.draw(|f| voxbox::ui::draw(f, &app)).unwrap();
+            let n = 10;
+            let t0 = Instant::now();
+            for _ in 0..n {
+                app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+                term.draw(|f| voxbox::ui::draw(f, &app)).unwrap();
+            }
+            let ms = t0.elapsed().as_secs_f64() * 1000.0 / n as f64;
+            println!("{cols}x{rows} cells @ {}x{} px  {:<7} {ms:6.1} ms/frame", font.0, font.1, format!("{p:?}"));
+        }
+    }
+}

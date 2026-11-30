@@ -42,7 +42,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     footer(f, app, foot);
     if app.show_help {
-        help(f, f.area());
+        help(f, app, f.area());
     }
 }
 
@@ -107,6 +107,14 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         }
         None => spans.push(Span::styled(app.file.clone(), theme::bold())),
     }
+    if app.vol.is_some() {
+        spans.push(sep());
+        let mode = match app.graphics() {
+            Some(g) => format!("{}{}", g.name(), if app.smooth { "" } else { " · nearest" }),
+            None => "half-blocks".into(),
+        };
+        spans.push(Span::styled(mode, theme::dim()));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
 }
 
@@ -119,7 +127,11 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
         hints.push(("←→", "volume"));
     }
-    hints.extend([("x", "hide"), ("z", "zoom"), ("?", "help"), ("q", "quit")]);
+    hints.extend([("x", "hide"), ("z", "zoom")]);
+    if app.gfx.is_some() {
+        hints.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
+    }
+    hints.extend([("?", "help"), ("q", "quit")]);
     let mut right: Vec<Span> = Vec::new();
     for (k, d) in hints {
         right.push(Span::styled(format!(" {k}"), theme::key()));
@@ -149,11 +161,13 @@ const HELP: &[(&str, &str)] = &[
     ("X", "show all panes"),
     ("z  Enter", "maximise / restore the active pane"),
     ("+", "toggle the crosshair"),
+    ("g", "images (kitty/sixel/iTerm2) ↔ half blocks"),
+    ("s", "smooth / nearest-voxel enlarging (images)"),
     ("?", "this help"),
     ("q  Esc  Ctrl-C", "quit"),
 ];
 
-fn help(f: &mut Frame, area: Rect) {
+fn help(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = vec![
         Line::styled("All panes show the slice through one shared cursor.", theme::dim()),
         Line::styled("Stepping the active pane moves the cursor; the others follow.", theme::dim()),
@@ -163,8 +177,18 @@ fn help(f: &mut Frame, area: Rect) {
         lines.push(Line::from(vec![Span::styled(format!("{k:>16}  "), theme::key()), Span::raw(*d)]));
     }
     lines.push(Line::from(""));
+    let mode = match (&app.gfx, app.use_gfx) {
+        (Some(g), true) => format!("drawing with {} images", g.name()),
+        (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
+        (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
+    };
+    lines.push(Line::styled(mode, theme::dim()));
+    if let Some(n) = &app.gfx_note {
+        lines.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
+    }
     lines.push(Line::styled("any key closes", theme::dim()));
-    let r = centered(area, 78, lines.len() as u16 + 2);
+    let w = lines.iter().map(|l| l.width()).max().unwrap_or(0).max(60) as u16 + 4;
+    let r = centered(area, w, lines.len() as u16 + 2);
     f.render_widget(Clear, r);
     f.render_widget(Paragraph::new(lines).block(panel("keys")), r);
 }

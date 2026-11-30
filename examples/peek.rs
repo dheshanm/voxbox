@@ -4,6 +4,8 @@
 //!   FORMAT=html ... > frame.html          (scripts/shot.sh turns that into a PNG)
 //!
 //! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End.
+//! GRAPHICS=1 renders the panes as images (encoded as iTerm2 inline PNGs at 10×20 px cells, which the HTML output
+//! lays over their cells), i.e. exactly the pixels voxbox would send to a graphics-capable terminal.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -52,6 +54,11 @@ fn main() {
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {
         Ok(v) => app.set_volume(Box::new(v)),
         Err(e) => app.error = Some(e),
+    }
+    if env("GRAPHICS", "0") == "1" {
+        let mut picker = ratatui_image::picker::Picker::halfblocks();
+        picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+        app.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
     }
     for k in env("KEYS", "").split_whitespace() {
         app.handle_key(key(k));
@@ -116,12 +123,30 @@ fn rgb(c: Color, fg: bool) -> String {
 /// leave gaps around block glyphs.
 fn html(buf: &ratatui::buffer::Buffer) -> String {
     let mut s = String::from(
-        "<!doctype html><meta charset=utf-8><style>body{margin:0;background:#1a1a1a}pre{margin:0;padding:8px;font:13px/1.2 Menlo,'DejaVu Sans Mono',monospace;color:#d4d4d4}pre span{display:inline-block;width:1ch;height:1.2em;overflow:hidden;vertical-align:top}</style><pre>",
+        "<!doctype html><meta charset=utf-8><style>body{margin:0;background:#1a1a1a}pre img{position:absolute;image-rendering:auto}pre{position:relative;margin:0;padding:8px;font:13px/1.2 Menlo,'DejaVu Sans Mono',monospace;color:#d4d4d4}pre span{display:inline-block;width:1ch;height:1.2em;overflow:hidden;vertical-align:top}</style><pre>",
     );
     let a = buf.area;
+    let mut imgs = String::new();
     for y in 0..a.height {
         for x in 0..a.width {
             let c = &buf[(x, y)];
+            // an iTerm2 inline image starts in this cell: lay the PNG over the cells it covers (10×20 px cells)
+            if let Some(i) = c.symbol().find("]1337;File=") {
+                let seq = &c.symbol()[i..];
+                let num = |k: &str| -> f64 {
+                    let v = &seq[seq.find(k).unwrap() + k.len()..];
+                    v[..v.find("px").unwrap()].parse().unwrap()
+                };
+                let (w, h) = (num("width=") / 10.0, num("height=") / 20.0);
+                let data = &seq[seq.find(':').unwrap() + 1..seq.find('\x07').unwrap()];
+                imgs.push_str(&format!(
+                    "<img src=\"data:image/png;base64,{data}\" style=\"left:calc(8px + {x}ch);top:calc(8px + {}em);width:{w}ch;height:{}em\">",
+                    y as f64 * 1.2,
+                    h * 1.2
+                ));
+                s.push_str("<span> </span>");
+                continue;
+            }
             let bold = if c.modifier.contains(Modifier::BOLD) { "font-weight:bold;" } else { "" };
             let (fg, bg) = (rgb(c.fg, true), rgb(c.bg, false));
             match c.symbol() {
@@ -140,6 +165,7 @@ fn html(buf: &ratatui::buffer::Buffer) -> String {
         }
         s.push('\n');
     }
+    s.push_str(&imgs);
     s.push_str("</pre>");
     s
 }

@@ -50,6 +50,19 @@ fn every_real_image_loads_and_renders() {
                     app.maximized = zoom.then_some(app.active);
                     term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
                 }
+                // and through the image renderer (resample + encode every pane)
+                let mut picker = ratatui_image::picker::Picker::halfblocks();
+                picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+                app.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
+                app.maximized = None;
+                term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
+                let images = (0..48u16)
+                    .flat_map(|y| (0..160u16).map(move |x| (x, y)))
+                    .filter(|&(x, y)| term.backend().buffer()[(x, y)].symbol().contains("]1337;File="))
+                    .count();
+                if images != app.shown().len() {
+                    failures.push(format!("{}: {images} images for {} panes", f.display(), app.shown().len()));
+                }
             }
             Err(e) => failures.push(format!("{}: {e}", f.display())),
         }

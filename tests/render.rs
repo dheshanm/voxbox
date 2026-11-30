@@ -164,3 +164,67 @@ fn snapshot_error() {
     a.error = Some("missing.nii.gz: No such file or directory (os error 2)".into());
     insta::assert_snapshot!(frame(&a, 100, 20));
 }
+
+fn with_iterm2(a: &mut App) {
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+    a.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
+}
+
+/// Cells that start an iTerm2 inline image, with the image's pixel size.
+fn images(a: &App, cols: u16, rows: u16) -> Vec<(u16, u16, String)> {
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer();
+    let mut out = Vec::new();
+    for y in 0..rows {
+        for x in 0..cols {
+            let s = buf[(x, y)].symbol();
+            if let Some(i) = s.find("]1337;File=") {
+                let w = s[i..].split(';').find(|p| p.starts_with("width=")).unwrap().to_string();
+                out.push((x, y, w));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn graphics_mode_sends_one_image_per_pane_and_toggles() {
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    assert!(a.graphics().is_some());
+    let imgs = images(&a, 120, 40);
+    assert_eq!(imgs.len(), 3, "{imgs:?}");
+    // images sit inside the panes, clear of the label margin (border + 1 cell)
+    assert!(imgs.iter().all(|(x, y, _)| *x >= 2 && *y >= 3));
+    // header and footer say what is drawing
+    let text = frame(&a, 120, 40);
+    assert!(text.lines().next().unwrap().contains("iTerm2"), "{text}");
+    assert!(text.lines().last().unwrap().contains("g half-blocks"), "{text}");
+
+    // g switches to half blocks (and asks for a full redraw so the images are cleared)
+    press(&mut a, "g");
+    assert!(a.graphics().is_none());
+    assert!(std::mem::take(&mut a.clear));
+    assert!(images(&a, 120, 40).is_empty());
+    press(&mut a, "g");
+    assert_eq!(images(&a, 120, 40).len(), 3);
+
+    // closing help over images asks for a full redraw; s toggles smoothing
+    press(&mut a, "? Esc");
+    assert!(a.clear && !a.quit);
+    assert!(a.smooth);
+    press(&mut a, "s");
+    assert!(!a.smooth);
+    // maximised: one image, larger
+    press(&mut a, "z");
+    assert_eq!(images(&a, 120, 40).len(), 1);
+}
+
+#[test]
+fn without_graphics_g_does_nothing() {
+    let mut a = app(1);
+    press(&mut a, "g");
+    assert!(a.graphics().is_none() && !a.clear);
+}
