@@ -228,3 +228,45 @@ fn without_graphics_g_does_nothing() {
     press(&mut a, "g");
     assert!(a.graphics().is_none() && !a.clear);
 }
+
+/// The symbol of every cell that starts an image (iTerm2 or sixel) in a completed frame, in reading order.
+/// (The frame, not the backend: cells an image covers are skipped when flushing, so the backend keeps stale ones.)
+fn image_cells(buf: &ratatui::buffer::Buffer) -> Vec<String> {
+    let a = buf.area;
+    (0..a.height)
+        .flat_map(|y| (0..a.width).map(move |x| (x, y)))
+        .map(|(x, y)| buf[(x, y)].symbol().to_string())
+        .filter(|s| s.contains("]1337;File=") || s.contains("\x1bP"))
+        .collect()
+}
+
+#[test]
+fn stepping_redraws_images_in_place_without_erasing_first() {
+    use ratatui_image::picker::{Picker, ProtocolType};
+    for proto in [ProtocolType::Iterm2, ProtocolType::Sixel] {
+        let mut a = app(3);
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(proto);
+        a.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut draw = |a: &App| image_cells(term.draw(|f| voxbox::ui::draw(f, a)).unwrap().buffer);
+        let erases = |cells: &[String]| cells.iter().filter(|s| s.starts_with("\x1b[")).count();
+
+        // first time on screen: each image erases its area (the cells held text before)
+        let first = draw(&a);
+        assert_eq!((first.len(), erases(&first)), (3, 3), "{proto:?}");
+        // stepping slices / volumes: same size and place, so drawn straight over the old image (no blank frame)
+        for k in ["Up", "Right", "s"] {
+            press(&mut a, k);
+            let cells = draw(&a);
+            assert_eq!((cells.len(), erases(&cells)), (3, 0), "{proto:?} after {k}");
+        }
+        // layout change: the image moves and grows over cells that held borders/text, so erase again
+        press(&mut a, "z");
+        let cells = draw(&a);
+        assert_eq!((cells.len(), erases(&cells)), (1, 1), "{proto:?} after zoom");
+        press(&mut a, "Up");
+        let cells = draw(&a);
+        assert_eq!(erases(&cells), 0, "{proto:?} step while zoomed");
+    }
+}

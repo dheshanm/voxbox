@@ -249,7 +249,9 @@ impl Gfx {
         }
     }
 
-    fn encode(picker: &Picker, j: &Job) -> Option<Protocol> {
+    /// `in_place`: the pane already shows an image of the same size at the same place, so the new one can be drawn
+    /// straight over it (see `without_erase`).
+    fn encode(picker: &Picker, j: &Job, in_place: bool) -> Option<Protocol> {
         let fs = picker.font_size();
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
         let p = place(j.area, (fs.width, fs.height), s.w, s.h, s.sx, s.sy)?;
@@ -257,6 +259,7 @@ impl Gfx {
         let img = paint(&s, &p, j.window, j.smooth, cur, fs.width);
         let size = Size::new(p.rect.width, p.rect.height);
         match picker.new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None)) {
+            Ok(proto) if in_place => Some(without_erase(proto)),
             Ok(proto) => Some(proto),
             Err(e) => {
                 tracing::warn!("image encoding failed: {e}");
@@ -267,16 +270,25 @@ impl Gfx {
 
     /// Encode the panes whose content changed (in parallel), then draw every pane's image.
     pub fn draw(&self, f: &mut Frame, jobs: &[Job]) {
-        let stale: Vec<&Job> = {
+        // (job, in place): panes whose content changed, and whether their image keeps its size and position
+        let stale: Vec<(&Job, bool)> = {
             let cache = self.cache.borrow();
-            jobs.iter().filter(|j| cache[j.plane.index()].as_ref().is_none_or(|c| c.key != Self::key(j))).collect()
+            jobs.iter()
+                .filter_map(|j| match &cache[j.plane.index()] {
+                    Some(c) if c.key == Self::key(j) => None,
+                    Some(c) => Some((j, c.proto.is_some() && c.key.rect == j.area)),
+                    None => Some((j, false)),
+                })
+                .collect()
         };
         if !stale.is_empty() {
             let picker = &self.picker;
             let encoded: Vec<(usize, Key, Option<Protocol>)> = std::thread::scope(|sc| {
                 let hs: Vec<_> = stale
                     .iter()
-                    .map(|j| sc.spawn(move || (j.plane.index(), Self::key(j), Self::encode(picker, j))))
+                    .map(|&(j, in_place)| {
+                        sc.spawn(move || (j.plane.index(), Self::key(j), Self::encode(picker, j, in_place)))
+                    })
                     .collect();
                 hs.into_iter().filter_map(|h| h.join().ok()).collect()
             });
@@ -292,6 +304,42 @@ impl Gfx {
             let Some(p) = place_rect(j, s) else { continue };
             f.render_widget(Image::new(proto), p);
         }
+    }
+}
+
+/// Drop the "erase the area" prefix ratatui-image puts before iTerm2 and sixel images.
+///
+/// Erasing first is right when an image lands on cells that held text. But when a slice replaces a slice of the same
+/// size, terminals that decode images asynchronously (VS Code's xterm.js) show the erased, empty cells for a frame or
+/// two before the new image arrives: a black flash on every step. Our images are opaque and cover their whole area,
+/// so drawing straight over the previous one is enough. If the prefix isn't exactly what we expect (a different
+/// ratatui-image version), the image is left untouched.
+pub fn without_erase(proto: Protocol) -> Protocol {
+    fn strip(data: &mut String, size: Size, is_tmux: bool) {
+        let (start, esc) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b") } else { ("", "\x1b") };
+        let mut erase = String::from(start);
+        if size.height == 1 {
+            erase.push_str(&format!("{esc}[{}X", size.width));
+        } else {
+            for _ in 0..size.height {
+                erase.push_str(&format!("{esc}[{}X{esc}[1B", size.width));
+            }
+            erase.push_str(&format!("{esc}[{}A", size.height));
+        }
+        if let Some(rest) = data.strip_prefix(&erase) {
+            *data = format!("{start}{rest}");
+        }
+    }
+    match proto {
+        Protocol::ITerm2(mut p) => {
+            strip(&mut p.data, p.size, p.is_tmux);
+            Protocol::ITerm2(p)
+        }
+        Protocol::Sixel(mut p) => {
+            strip(&mut p.data, p.size, p.is_tmux);
+            Protocol::Sixel(p)
+        }
+        other => other,
     }
 }
 
