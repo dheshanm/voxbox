@@ -253,8 +253,8 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     f.render_widget(Paragraph::new(Line::from(left)), r);
 }
 
-/// Help sections, laid out in two columns.
-const HELP: &[(&str, &[(&str, &str)])] = &[
+/// Help sections, laid out in two columns (also the KEYS section of the man page).
+pub const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Move",
         &[

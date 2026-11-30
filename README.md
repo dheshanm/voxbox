@@ -257,6 +257,20 @@ cargo build --release --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/bin/
 ```
 
+### Shell completions and man page
+
+voxbox prints both itself, so they always match the installed version:
+
+```sh
+voxbox --completions bash > ~/.local/share/bash-completion/completions/voxbox
+voxbox --completions zsh  > ~/.zfunc/_voxbox            # with fpath+=(~/.zfunc) before compinit
+voxbox --completions fish > ~/.config/fish/completions/voxbox.fish
+mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbox.1   # then: man voxbox
+```
+
+`elvish` and `powershell` work too. Each release also has them pre-generated in `voxbox-<version>-extras.tar.gz`
+(`completions/` and `man/voxbox.1`). The man page lists every option, the keys and some examples.
+
 ## Roadmap
 
 - **Sidecar search.** Filter keys by name in the sidecar panel.

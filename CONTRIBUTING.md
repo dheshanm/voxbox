@@ -84,12 +84,17 @@ installs and `cargo install --git` show just the version and never write `BUILD`
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
 4. smoke-tests the Linux x86_64 and macOS aarch64 binaries: `--version`, then `--dump` on phantoms written by the
    `synth` example
-5. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
+5. runs the Linux x86_64 binary to write the shell completions and the man page into
+   `voxbox-<tag>-extras.tar.gz` (`voxbox-dev-extras.tar.gz` on a dry run)
+6. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
    commits since the last tag
 
 The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl`,
-`voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin` and `SHA256SUMS`. The macOS binaries are not signed or
-notarized.
+`voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-<tag>-extras.tar.gz` (completions for bash, zsh,
+fish, elvish and PowerShell, and `man/voxbox.1`) and `SHA256SUMS`. The macOS binaries are not signed or notarized.
+
+The man page's KEYS section is generated from the in-app help table (`HELP` in `src/ui/mod.rs`), so a new key only
+needs adding there.
 
 ### Steps
 

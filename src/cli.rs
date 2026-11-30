@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::{CommandFactory, Parser, ValueEnum};
+use clap_complete::Shell;
 
 use crate::app::Startup;
 use crate::render::cmap::Colormap;
@@ -15,7 +16,12 @@ use crate::render::gfx::Choice;
 pub struct Args {
     /// Images to open (.nii, .nii.gz, .hdr, .img), directories (searched recursively) or quoted globs
     /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one.
-    #[arg(value_name = "FILE", required_unless_present = "detect", num_args = 1..)]
+    #[arg(
+        value_name = "FILE",
+        required_unless_present_any = ["detect", "completions", "man"],
+        num_args = 1..,
+        value_hint = clap::ValueHint::AnyPath
+    )]
     pub files: Vec<PathBuf>,
 
     /// Start with the cursor at this world position in mm (scanner/template space), e.g. `--at -42,-20,10`.
@@ -58,7 +64,7 @@ pub struct Args {
     pub no_mouse: bool,
 
     /// Append a debug log to this file (stdout belongs to the TUI). Filter with RUST_LOG.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", value_hint = clap::ValueHint::FilePath)]
     pub log: Option<PathBuf>,
 
     /// Print the header and derived orientation of each file as text and exit (no TUI).
@@ -72,6 +78,55 @@ pub struct Args {
     /// Print what the terminal reports (image protocol, cell size in pixels) and exit.
     #[arg(long)]
     pub detect: bool,
+
+    /// Print a completion script for this shell and exit, e.g. `voxbox --completions zsh > ~/.zfunc/_voxbox`.
+    #[arg(long, value_name = "SHELL", exclusive = true)]
+    pub completions: Option<Shell>,
+
+    /// Print the man page (roff) and exit, e.g. `voxbox --man > ~/.local/share/man/man1/voxbox.1`.
+    #[arg(long, exclusive = true)]
+    pub man: bool,
+}
+
+/// The completion script for `shell`.
+pub fn completions(shell: Shell, out: &mut dyn std::io::Write) {
+    clap_complete::generate(shell, &mut Args::command(), "voxbox", out);
+}
+
+/// The man page, `voxbox(1)`, as roff: clap's sections, plus the keys (from the in-app help) and examples.
+pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
+    use clap_mangen::roff::{Roff, bold, roman};
+    let m = clap_mangen::Man::new(Args::command());
+    m.render_title(out)?;
+    m.render_name_section(out)?;
+    m.render_synopsis_section(out)?;
+    m.render_description_section(out)?;
+    m.render_options_section(out)?;
+
+    let mut r = Roff::new();
+    r.control("SH", ["KEYS"]);
+    r.text([roman("In the viewer (press ? for the same list):")]);
+    for (title, items) in crate::ui::HELP {
+        r.control("SS", [if title.is_empty() { "General" } else { title }]);
+        for (keys, what) in *items {
+            r.control("TP", []);
+            r.text([bold(*keys)]);
+            r.text([roman(*what)]);
+        }
+    }
+    r.control("SH", ["EXAMPLES"]);
+    for (cmd, what) in [
+        ("voxbox sub-01_T1w.nii.gz", "View one image."),
+        ("voxbox sub-*/anat/*T1w.nii.gz", "Step through several files with n and p; o picks one."),
+        ("voxbox --at -42,-20,10 --cmap hot zstat1.nii.gz", "Start at a world position (mm) with a colour map."),
+        ("voxbox --dump --json bids/ | jq .orientation", "Header and orientation of every image, as JSON Lines."),
+    ] {
+        r.control("TP", []);
+        r.text([bold(cmd)]);
+        r.text([roman(what)]);
+    }
+    r.to_writer(out)?;
+    m.render_version_section(out)
 }
 
 impl Args {

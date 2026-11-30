@@ -46,6 +46,23 @@ jobs:
           $bin --dump "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" | tee /dev/stderr | grep -q "orientation LAS -> RAS"
           $bin --dump "$RUNNER_TEMP/phantom/phantom_bold.nii.gz" | tee /dev/stderr | grep -qE "^volumes +40$"
 
+      - name: Completions and man page
+        run: |
+          bin=dist/voxbox-x86_64-unknown-linux-musl
+          tag=dev
+          [[ "$GITHUB_REF" == refs/tags/* ]] && tag="$GITHUB_REF_NAME"
+          x="voxbox-$tag-extras"
+          mkdir -p "$RUNNER_TEMP/$x/completions" "$RUNNER_TEMP/$x/man"
+          $bin --completions bash > "$RUNNER_TEMP/$x/completions/voxbox.bash"
+          $bin --completions zsh > "$RUNNER_TEMP/$x/completions/_voxbox"
+          $bin --completions fish > "$RUNNER_TEMP/$x/completions/voxbox.fish"
+          $bin --completions elvish > "$RUNNER_TEMP/$x/completions/voxbox.elv"
+          $bin --completions powershell > "$RUNNER_TEMP/$x/completions/_voxbox.ps1"
+          $bin --man > "$RUNNER_TEMP/$x/man/voxbox.1"
+          grep -q '^\.TH voxbox 1' "$RUNNER_TEMP/$x/man/voxbox.1"
+          tar -C "$RUNNER_TEMP" -czf "dist/$x.tar.gz" "$x"
+          tar -tzf "dist/$x.tar.gz"
+
       - uses: actions/upload-artifact@v7
         with:
           name: dist-linux
@@ -96,7 +113,7 @@ jobs:
 
       - name: Checksums
         run: |
-          chmod +x dist/voxbox-*
+          find dist -type f ! -name '*.tar.gz' -exec chmod +x {} +
           cd dist && sha256sum voxbox-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Publish release

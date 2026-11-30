@@ -44,3 +44,44 @@ fn bad_start_up_options_are_rejected() {
     let e = parse(&["--window", "5,1", "f.nii"]).unwrap_err().to_string();
     assert!(e.contains("LO (5) must be less than HI (1)"), "{e}");
 }
+
+#[test]
+fn command_definition_is_consistent() {
+    use clap::CommandFactory;
+    Args::command().debug_assert();
+}
+
+#[test]
+fn completions_for_every_shell() {
+    use clap::ValueEnum;
+    for shell in clap_complete::Shell::value_variants() {
+        let mut out = Vec::new();
+        voxbox::cli::completions(*shell, &mut out);
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("voxbox") && s.contains("cmap"), "{shell}");
+        // value lists (elvish's and powershell's generators only complete flag names)
+        if matches!(shell, clap_complete::Shell::Bash | clap_complete::Shell::Zsh | clap_complete::Shell::Fish) {
+            assert!(s.contains("cool-warm"), "{shell}");
+        }
+    }
+    let a = parse(&["--completions", "zsh"]).unwrap();
+    assert_eq!(a.completions, Some(clap_complete::Shell::Zsh));
+    assert!(parse(&["--completions", "zsh", "f.nii"]).is_err(), "exclusive");
+    assert!(parse(&["--completions", "tcsh"]).is_err());
+}
+
+#[test]
+fn man_page_has_options_keys_and_examples() {
+    let mut out = Vec::new();
+    voxbox::cli::man(&mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.contains(".TH voxbox 1"), "{s}");
+    for section in ["NAME", "SYNOPSIS", "OPTIONS", "KEYS", "EXAMPLES", "VERSION"] {
+        assert!(s.contains(&format!(".SH {section}")), "{section}");
+    }
+    for needle in ["\\-\\-window", "\\-\\-completions", "next / previous file", "pick a file, dir or glob", "General"] {
+        assert!(s.contains(needle), "{needle}");
+    }
+    assert!(parse(&["--man"]).unwrap().man);
+    assert!(parse(&["--man", "f.nii"]).is_err());
+}

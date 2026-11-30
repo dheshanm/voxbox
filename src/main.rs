@@ -37,6 +37,14 @@ fn main() {
 }
 
 fn run(args: Args) -> Result<()> {
+    if let Some(shell) = args.completions {
+        voxbox::cli::completions(shell, &mut std::io::stdout());
+        return Ok(());
+    }
+    if args.man {
+        voxbox::cli::man(&mut std::io::stdout())?;
+        return Ok(());
+    }
     if args.detect {
         let (g, d) = gfx::detect(args.graphics.into());
         let term = |k: &str| std::env::var(k).unwrap_or_default();
