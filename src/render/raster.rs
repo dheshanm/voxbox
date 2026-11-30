@@ -101,6 +101,12 @@ impl Raster {
 
     /// Mark `bx` (a region, in the same slice coordinates) on an overview: dim the slice outside it and outline it.
     pub fn overview_box(&mut self, bx: Region, color: [u8; 3], th: i64) {
+        // only the part on the slice: a view wider than the slice (letterboxed) still gets all four sides drawn
+        let (w, h) = (self.w as f64, self.h as f64);
+        let bx = Region { x0: bx.x0.max(0.0), x1: bx.x1.min(w), y0: bx.y0.max(0.0), y1: bx.y1.min(h) };
+        if bx.x1 <= bx.x0 || bx.y1 <= bx.y0 {
+            return;
+        }
         let (ax, ay) = self.region.pixel_of(self.cw, self.ch, bx.x0, bx.y0);
         let (bxp, byp) = self.region.pixel_of(self.cw, self.ch, bx.x1, bx.y1);
         let (l, t) = (ax.round() as i64, ay.round() as i64);

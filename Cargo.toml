@@ -9,6 +9,7 @@ keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
 categories = ["command-line-utilities", "science", "visualization"]
 
 [dependencies]
+base64-simd = "0.8"
 clap = { version = "4", features = ["derive"] }
 color-eyre = "0.6"
 crossbeam-channel = "0.5"

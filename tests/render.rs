@@ -722,3 +722,73 @@ fn full_redraws_do_not_query_the_cursor() {
     let old_way = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.clear()));
     assert!(old_way.is_err(), "Terminal::clear no longer queries the cursor; the workaround may be unnecessary");
 }
+
+#[test]
+fn resizes_settle_before_one_full_redraw() {
+    use std::time::{Duration, Instant};
+    use voxbox::app::{RESIZE_QUIET, Settle};
+    let t0 = Instant::now();
+    let mut s = Settle::default();
+    assert!(!s.pending() && s.wait(t0).is_none() && !s.settled(t0));
+    // a burst of resizes keeps pushing the redraw back
+    s.resized(t0);
+    s.resized(t0 + Duration::from_millis(100));
+    assert!(s.pending());
+    assert!(!s.settled(t0 + Duration::from_millis(200)), "only 100 ms since the last resize");
+    assert_eq!(s.wait(t0 + Duration::from_millis(200)), Some(RESIZE_QUIET - Duration::from_millis(100)));
+    // quiet long enough: settled exactly once
+    let later = t0 + Duration::from_millis(100) + RESIZE_QUIET;
+    assert!(s.settled(later));
+    assert!(!s.pending() && !s.settled(later));
+}
+
+#[test]
+fn a_full_redraw_repairs_a_screen_damaged_behind_ratatuis_back() {
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    press(&mut a, "z");
+    let mut term = Terminal::new(NoCursorQuery(TestBackend::new(120, 40))).unwrap();
+    voxbox::ui::frame(&mut term, &mut a).unwrap();
+    let good = term.backend().0.buffer().clone();
+    // the terminal loses what was drawn (as when an image overruns the bottom mid-resize and the screen scrolls)
+    ratatui::backend::Backend::clear_region(&mut term.backend_mut().0, ratatui::backend::ClearType::All).unwrap();
+    // an ordinary frame doesn't notice: ratatui only writes cells it thinks changed
+    voxbox::ui::frame(&mut term, &mut a).unwrap();
+    assert_ne!(term.backend().0.buffer(), &good);
+    // Ctrl-L (and the settled redraw after a resize) repaints everything
+    a.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    assert!(a.clear);
+    assert_eq!(a.t, 0, "Ctrl-L is not 'next volume'");
+    voxbox::ui::frame(&mut term, &mut a).unwrap();
+    assert_eq!(term.backend().0.buffer(), &good);
+}
+
+#[test]
+fn iterm2_images_are_sized_in_cells_not_pixels() {
+    // pixel sizes go stale when the font size changes; cell sizes always fill exactly the laid-out rectangle
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    for keys in ["", "z + +"] {
+        press(&mut a, keys);
+        let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        let done = term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
+        let buf = done.buffer;
+        let mut n = 0;
+        for y in 0..40u16 {
+            for x in 0..140u16 {
+                let s = buf[(x, y)].symbol();
+                let Some(i) = s.find("]1337;File=") else { continue };
+                n += 1;
+                let header = &s[i..s[i..].find(':').unwrap() + i];
+                assert!(!header.contains("px"), "{header}");
+                assert!(header.contains("preserveAspectRatio=0"), "{header}");
+                // width/height = the run of skipped cells the image covers, starting at this cell
+                let w: u16 = header.split("width=").nth(1).unwrap().split(';').next().unwrap().parse().unwrap();
+                let h: u16 = header.split("height=").nth(1).unwrap().split(';').next().unwrap().parse().unwrap();
+                assert!(x + w <= 140 && y + h <= 40, "{header} at ({x}, {y}) fits the screen");
+                assert!(w > 0 && h > 0);
+            }
+        }
+        assert_eq!(n, if keys.is_empty() { 3 } else { 2 }, "keys {keys:?}");
+    }
+}

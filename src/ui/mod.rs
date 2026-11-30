@@ -289,7 +289,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "close the panel"),
         ],
     ),
-    ("", &[("?", "this help"), ("q  Ctrl-C", "quit")]),
+    ("", &[("?", "this help"), ("Ctrl-L", "redraw the screen"), ("q  Ctrl-C", "quit")]),
 ];
 
 fn help(f: &mut Frame, app: &App, area: Rect) {

@@ -11,6 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Rect, Size};
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::Protocol;
+use ratatui_image::protocol::iterm2::Iterm2;
 use ratatui_image::{Image, Resize};
 
 use super::Plane;
@@ -260,14 +261,15 @@ impl Gfx {
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
         let img = paint(&s, j.canvas, j.region, j.window, j.cmap, j.smooth, cur, j.overview, fs.width);
         let size = Size::new(j.rect.width, j.rect.height);
-        match picker.new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None)) {
-            Ok(proto) if in_place => Some(without_erase(proto)),
-            Ok(proto) => Some(proto),
-            Err(e) => {
-                tracing::warn!("image encoding failed: {e}");
-                None
-            }
-        }
+        let proto = if picker.protocol_type() == ProtocolType::Iterm2 {
+            iterm2_in_cells(&img, size, picker.tmux_detected(), !in_place)
+        } else {
+            picker
+                .new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None))
+                .map(|p| if in_place { without_erase(p) } else { p })
+                .map_err(|e| e.to_string())
+        };
+        proto.inspect_err(|e| tracing::warn!("image encoding failed: {e}")).ok()
     }
 
     /// Encode the images whose content changed (in parallel), then draw every job's image.
@@ -308,6 +310,46 @@ impl Gfx {
     }
 }
 
+/// The sequence ratatui-image puts before iTerm2 and sixel images to erase their area: blank `w` cells, move down,
+/// for each of `h` rows, then move back up.
+fn erase_seq(esc: &str, size: Size) -> String {
+    if size.height == 1 {
+        format!("{esc}[{}X", size.width)
+    } else {
+        let mut s = format!("{esc}[{}X{esc}[1B", size.width).repeat(size.height as usize);
+        s.push_str(&format!("{esc}[{}A", size.height));
+        s
+    }
+}
+
+/// An iTerm2 inline image sized in **cells** (`width=cols;height=rows;preserveAspectRatio=0`), not pixels.
+///
+/// ratatui-image gives iTerm2 images a pixel size, computed from the cell size measured at startup. If the font size
+/// changes later (VS Code zoom, a resize that changes the font), such an image no longer matches its cells. Too
+/// small leaves cells blank; too big runs past the bottom and the terminal scrolls everything ratatui has drawn. In
+/// cells, the terminal always fits the image exactly into the rectangle voxbox laid out. At worst it is rescaled
+/// until the next start.
+fn iterm2_in_cells(img: &RgbImage, size: Size, is_tmux: bool, erase: bool) -> Result<Protocol, String> {
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    let (start, esc, end) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b", "\x1b\\") } else { ("", "\x1b", "") };
+    let mut data = String::with_capacity(png.len() * 4 / 3 + 128);
+    data.push_str(start);
+    if erase {
+        data.push_str(&erase_seq(esc, size));
+    }
+    data.push_str(&format!(
+        "{esc}]1337;File=inline=1;size={};width={};height={};preserveAspectRatio=0;doNotMoveCursor=1:",
+        png.len(),
+        size.width,
+        size.height
+    ));
+    data.push_str(&base64_simd::STANDARD.encode_to_string(&png));
+    data.push('\x07');
+    data.push_str(end);
+    Ok(Protocol::ITerm2(Iterm2 { data, size, is_tmux }))
+}
+
 /// Drop the "erase the area" prefix ratatui-image puts before iTerm2 and sixel images.
 ///
 /// Erasing first is right when an image lands on cells that held text. But when a slice replaces a slice of the same
@@ -318,15 +360,7 @@ impl Gfx {
 pub fn without_erase(proto: Protocol) -> Protocol {
     fn strip(data: &mut String, size: Size, is_tmux: bool) {
         let (start, esc) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b") } else { ("", "\x1b") };
-        let mut erase = String::from(start);
-        if size.height == 1 {
-            erase.push_str(&format!("{esc}[{}X", size.width));
-        } else {
-            for _ in 0..size.height {
-                erase.push_str(&format!("{esc}[{}X{esc}[1B", size.width));
-            }
-            erase.push_str(&format!("{esc}[{}A", size.height));
-        }
+        let erase = format!("{start}{}", erase_seq(esc, size));
         if let Some(rest) = data.strip_prefix(&erase) {
             *data = format!("{start}{rest}");
         }

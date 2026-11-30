@@ -43,6 +43,10 @@ it runs.
 "terminal.integrated.enableImages": true
 ```
 
+Images are sized in terminal cells, not pixels (iTerm2 protocol), so they always exactly fill their place, even
+after the font size changes. While the window is being resized, voxbox waits until the size is stable (150 ms) and
+then redraws everything once.
+
 Without `enableImages`, voxbox uses half blocks and the help screen (`?`) says why. With GPU acceleration off,
 half blocks also show thin seams between rows, because the DOM renderer draws `▀` from the font.
 
@@ -69,6 +73,7 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `?` | help |
+| `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |
 | `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
 
 | Mouse | Action |

@@ -22,8 +22,8 @@ expression: "frame(&a, 100, 30)"
 ┃▀▀▀▀│                                                        Esc  close the panel             │▀▀▀│
 ┃▀▀▀▀│ Zoom                                                                                    │▀▀▀│
 ┃▀▀▀▀│      z  Enter  zoom view on / off                        ?  this help                   │▀▀▀│
-┃▀▀▀▀│    + -  wheel  zoom in / out                     q  Ctrl-C  quit                        │▀▀▀│
-┃▀▀▀▀│  drag ⇧arrows  pan                                                                      │▀▀▀│
+┃▀▀▀▀│    + -  wheel  zoom in / out                        Ctrl-L  redraw the screen           │▀▀▀│
+┃▀▀▀▀│  drag ⇧arrows  pan                               q  Ctrl-C  quit                        │▀▀▀│
 ┃▀▀▀▀│      overview  click / drag: jump                                                       │   │
 ┃▀▀▀▀│          0  f  fit · centre on cursor                                                   │   │
 ┃▀▀▀▀│                                                                                         │   │

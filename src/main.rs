@@ -1,16 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
 use color_eyre::eyre::{Result, eyre};
-use crossbeam_channel::{Receiver, never, select, tick, unbounded};
+use crossbeam_channel::{Receiver, after, never, select, tick, unbounded};
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use crossterm::execute;
 use tracing_subscriber::EnvFilter;
 
-use voxbox::app::App;
+use voxbox::app::{App, Settle};
 use voxbox::render::cmap::ColorMode;
 use voxbox::render::gfx::{self, Choice};
 
@@ -177,21 +177,31 @@ fn run(args: Args) -> Result<()> {
         let progress = tick(Duration::from_millis(100));
         let none = never();
         let no_tick = never();
+        let mut settle = Settle::default();
         loop {
-            voxbox::ui::frame(&mut terminal, &mut app)?;
+            // after a resize: no drawing until the size has been stable for a moment, then one full redraw
+            if settle.settled(Instant::now()) {
+                app.clear = true;
+            }
+            if !settle.pending() {
+                tracing::debug!("frame (full redraw: {})", app.clear);
+                voxbox::ui::frame(&mut terminal, &mut app)?;
+            }
             let lrx = load_rx.as_ref().unwrap_or(&none);
             let ptick = if app.loading.is_some() { &progress } else { &no_tick };
+            let wake = settle.wait(Instant::now()).map_or_else(never, after);
             select! {
-                recv(key_rx) -> ev => handle(&mut app, ev?),
+                recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
                 recv(lrx) -> m => match m {
                     Ok(m) => app.on_msg(m),
                     Err(_) => load_rx = None,
                 },
                 recv(ptick) -> _ => {}
+                recv(wake) -> _ => {}
             }
             // apply queued keys before redrawing, so held-down arrows don't lag behind
             while let Ok(ev) = key_rx.try_recv() {
-                handle(&mut app, ev);
+                handle(&mut app, &mut settle, ev);
             }
             if app.quit {
                 return Ok(());
@@ -205,10 +215,12 @@ fn run(args: Args) -> Result<()> {
     res
 }
 
-fn handle(app: &mut App, ev: Event) {
+fn handle(app: &mut App, settle: &mut Settle, ev: Event) {
+    tracing::debug!("event {ev:?}");
     match ev {
         Event::Key(k) if k.kind != KeyEventKind::Release => app.handle_key(k),
         Event::Mouse(m) => app.handle_mouse(m),
+        Event::Resize(..) => settle.resized(Instant::now()),
         _ => {}
     }
 }

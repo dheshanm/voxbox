@@ -133,11 +133,16 @@ fn html(buf: &ratatui::buffer::Buffer) -> String {
             // an iTerm2 inline image starts in this cell: lay the PNG over the cells it covers (10×20 px cells)
             if let Some(i) = c.symbol().find("]1337;File=") {
                 let seq = &c.symbol()[i..];
-                let num = |k: &str| -> f64 {
+                // sizes are in cells ("width=40"), or pixels at 10×20 px cells ("width=400px")
+                let cells = |k: &str, px_per_cell: f64| -> f64 {
                     let v = &seq[seq.find(k).unwrap() + k.len()..];
-                    v[..v.find("px").unwrap()].parse().unwrap()
+                    let v = &v[..v.find([';', ':']).unwrap()];
+                    match v.strip_suffix("px") {
+                        Some(px) => px.parse::<f64>().unwrap() / px_per_cell,
+                        None => v.parse().unwrap(),
+                    }
                 };
-                let (w, h) = (num("width=") / 10.0, num("height=") / 20.0);
+                let (w, h) = (cells("width=", 10.0), cells("height=", 20.0));
                 let data = &seq[seq.find(':').unwrap() + 1..seq.find('\x07').unwrap()];
                 imgs.push_str(&format!(
                     "<img src=\"data:image/png;base64,{data}\" style=\"left:calc(8px + {x}ch);top:calc(8px + {}em);width:{w}ch;height:{}em\">",

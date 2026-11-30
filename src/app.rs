@@ -432,6 +432,11 @@ impl App {
     }
 
     pub fn handle_key(&mut self, k: KeyEvent) {
+        // Ctrl-L: redraw the whole screen (the usual terminal convention), whatever else is going on
+        if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('l')) {
+            self.clear = true;
+            return;
+        }
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('c')) {
             self.quit = true;
             return;
@@ -685,6 +690,48 @@ impl App {
             }
             MouseEventKind::Up(_) => self.drag = None,
             _ => {}
+        }
+    }
+}
+
+/// How long the terminal size must stay unchanged before voxbox draws again after a resize.
+pub const RESIZE_QUIET: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Debounces terminal resizes.
+///
+/// While a window is being dragged the size changes many times a second, and a frame laid out for one size can
+/// reach the terminal after it has already shrunk. An image that then runs past the bottom makes the terminal scroll,
+/// which moves everything ratatui has drawn without ratatui knowing, and the damage would stay on screen. So voxbox
+/// doesn't draw while resizes keep coming, and does one full (clear + redraw) frame once the size has been stable
+/// for [`RESIZE_QUIET`].
+#[derive(Debug, Default)]
+pub struct Settle {
+    deadline: Option<std::time::Instant>,
+}
+
+impl Settle {
+    /// A resize happened at `now`.
+    pub fn resized(&mut self, now: std::time::Instant) {
+        self.deadline = Some(now + RESIZE_QUIET);
+    }
+
+    /// Still settling: don't draw yet.
+    pub fn pending(&self) -> bool {
+        self.deadline.is_some()
+    }
+
+    /// How long until the settled redraw is due (None: nothing pending).
+    pub fn wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.deadline.map(|d| d.saturating_duration_since(now))
+    }
+
+    /// True exactly once, when the quiet period has passed: time for a full redraw.
+    pub fn settled(&mut self, now: std::time::Instant) -> bool {
+        if self.deadline.is_some_and(|d| now >= d) {
+            self.deadline = None;
+            true
+        } else {
+            false
         }
     }
 }
