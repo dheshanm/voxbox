@@ -65,6 +65,10 @@ pub struct Args {
     #[arg(long)]
     pub dump: bool,
 
+    /// With --dump: one JSON object per file, one per line (JSON Lines), for scripts (`| jq`).
+    #[arg(long, requires = "dump")]
+    pub json: bool,
+
     /// Print what the terminal reports (image protocol, cell size in pixels) and exit.
     #[arg(long)]
     pub detect: bool,

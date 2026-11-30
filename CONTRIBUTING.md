@@ -158,7 +158,7 @@ patch version instead.
 | `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
 | `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), file picker (`picker.rs`), theme |
 | `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
-| `src/dump.rs` | `--dump` text output |
+| `src/dump.rs` | `--dump` output, as text and as JSON (`--json`) |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |
 | `build.rs`, `BUILD` | build numbers for local builds |

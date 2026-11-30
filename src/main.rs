@@ -57,7 +57,7 @@ fn run(args: Args) -> Result<()> {
         for e in &bad {
             eprintln!("voxbox: {e}");
         }
-        return dump(&files, bad.len());
+        return dump(&files, bad.len(), args.json);
     }
     if !bad.is_empty() {
         return Err(eyre!(bad.join("\nvoxbox: ")));
@@ -173,12 +173,13 @@ fn handle(app: &mut App, settle: &mut Settle, ev: Event) {
     }
 }
 
-/// `--dump`: every file in turn, separated by a blank line. Unreadable files are reported and skipped; `missing`
+/// `--dump`: every file in turn, separated by a blank line (`--json`: one object per line). Unreadable files are reported and skipped; `missing`
 /// arguments matched nothing at all.
-fn dump(files: &[PathBuf], missing: usize) -> Result<()> {
+fn dump(files: &[PathBuf], missing: usize, json: bool) -> Result<()> {
     let mut failed = missing;
     for (i, f) in files.iter().enumerate() {
         match voxbox::vol::Volume::open(f, &Arc::new(AtomicU64::new(0))) {
+            Ok(v) if json => println!("{}", voxbox::dump::json(&v)),
             Ok(v) => {
                 if i > 0 {
                     println!();

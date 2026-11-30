@@ -11,6 +11,7 @@ voxbox sub-01_task-rest_bold.nii.gz      # ← → step through volumes
 voxbox sub-*/anat/*T1w.nii.gz            # several files: n / p step through them, o picks one
 voxbox ~/data/bids                       # every NIfTI under a directory
 voxbox --dump img.nii                    # header + derived orientation as text, no TUI
+voxbox --dump --json sub-*/anat/*.nii.gz # the same as JSON, one object per file per line
 voxbox --detect                          # what your terminal supports (image protocol, cell size)
 ```
 
@@ -32,6 +33,22 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz and 
 - Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
   when named directly (their `.hdr` is what gets listed).
 - Only one file is in memory at a time, so stepping through large 4D series is fine; each one loads as you get to it.
+
+## Scripting with `--dump --json`
+
+`--dump --json` prints what voxbox read from each file as one JSON object per line (JSON Lines): every header field,
+the affine and where it came from, the derived orientation, the canonical grid, the number of volumes, volume 0's
+range and percentiles, and the merged sidecar (`null` without one). It takes the same files, directories and globs
+as the viewer; unreadable files are reported on stderr and make the exit status 1.
+
+```sh
+# orientation and voxel size of every T1w in a dataset
+voxbox --dump --json bids/ | jq -r 'select(.file | test("T1w")) | [.file, .orientation.code, (.canonical.spacing | join("x"))] | @tsv'
+# oblique acquisitions
+voxbox --dump --json bids/ | jq -r 'select(.orientation.oblique) | "\(.file)  \(.orientation.obliquity_deg)°"'
+# series whose sidecar TR disagrees with pixdim[4]
+voxbox --dump --json 'bids/**/*_bold.nii.gz' | jq -r 'select(.sidecar.fields.RepetitionTime as $tr | $tr and $tr != .pixdim[4]) | .file'
+```
 
 ## Start-up options
 

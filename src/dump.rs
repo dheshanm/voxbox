@@ -1,8 +1,18 @@
-//! `--dump`: what voxbox read from a file, as text (no TUI). For debugging and bug reports.
+//! `--dump`: what voxbox read from a file, as text or JSON (no TUI). For debugging, bug reports and scripts.
 
 use std::fmt::Write;
 
+use serde_json::{Value, json};
+
 use crate::vol::Volume;
+
+/// Percentiles of volume 0's non-zero voxels that both dumps report.
+pub const PCTS: [f64; 9] = [0.01, 0.02, 0.05, 0.5, 0.95, 0.98, 0.99, 0.995, 0.999];
+
+/// `0.995` → `p99.5`.
+fn pct_name(p: f64) -> String {
+    format!("p{}", p * 100.0)
+}
 
 pub fn dump(v: &Volume) -> String {
     let h = &v.hdr;
@@ -63,9 +73,68 @@ pub fn dump(v: &Volume) -> String {
         v.range.0,
         v.range.1
     );
-    let ps = [0.01, 0.02, 0.05, 0.5, 0.95, 0.98, 0.99, 0.995, 0.999];
-    let q = v.percentiles(0, &ps, true);
-    let q: Vec<String> = ps.iter().zip(&q).map(|(p, x)| format!("p{}={x}", p * 100.0)).collect();
+    let q = v.percentiles(0, &PCTS, true);
+    let q: Vec<String> = PCTS.iter().zip(&q).map(|(p, x)| format!("{}={x}", pct_name(*p))).collect();
     let _ = writeln!(s, "vol 0 ≠0    {}", q.join(" "));
     s
+}
+
+/// The same as `dump`, as one JSON object (`--dump --json`). Non-finite numbers become `null`.
+pub fn json(v: &Volume) -> Value {
+    let h = &v.hdr;
+    let c = &v.canon;
+    let pcts: serde_json::Map<String, Value> =
+        PCTS.iter().zip(v.percentiles(0, &PCTS, true)).map(|(p, x)| (pct_name(*p), json!(x))).collect();
+    let sidecar = v.sidecar.as_ref().map(|sc| {
+        json!({
+            "sources": sc.sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "fields": sc.fields,
+            "errors": sc.errors,
+        })
+    });
+    json!({
+        "file": v.path.display().to_string(),
+        "format": {
+            "name": if h.version == 0 { "Analyze 7.5".to_string() } else { format!("NIfTI-{}", h.version) },
+            "version": h.version,
+            "magic": h.magic,
+            "endian": if h.big_endian { "big" } else { "little" },
+            "sizeof_hdr": h.sizeof_hdr,
+        },
+        "dim": h.dim,
+        "shape": &h.shape()[..h.ndim()],
+        "pixdim": h.pixdim,
+        "units": { "space": h.space_unit(), "time": h.time_unit() },
+        "datatype": { "name": v.dtype.name(), "code": h.datatype, "bitpix": h.bitpix },
+        "vox_offset": h.vox_offset,
+        "scl": { "slope": h.scl_slope, "inter": h.scl_inter },
+        "cal": { "min": h.cal_min, "max": h.cal_max },
+        "qform": { "code": h.qform_code, "quatern": h.quatern, "offset": h.qoffset },
+        "sform": { "code": h.sform_code, "srow": h.srow },
+        "intent": { "code": h.intent_code, "name": h.intent_name, "p": h.intent_p },
+        "slice": {
+            "code": h.slice_code,
+            "start": h.slice_start,
+            "end": h.slice_end,
+            "duration": h.slice_duration,
+            "dim_info": h.dim_info,
+        },
+        "toffset": h.toffset,
+        "descrip": h.descrip,
+        "aux_file": h.aux_file,
+        "extensions": h.extensions.iter().map(|e| json!({ "code": e.code, "bytes": e.data.len() })).collect::<Vec<_>>(),
+        "affine": { "source": c.source.name(), "matrix": c.affine },
+        "orientation": { "code": c.code(), "obliquity_deg": c.obliquity, "oblique": c.oblique },
+        "canonical": { "dims": c.dims, "spacing": c.spacing, "src": c.src, "flip": c.flip },
+        "volumes": v.nt,
+        "data_bytes": v.bytes(),
+        "vol0": {
+            "min": v.minmax.0,
+            "max": v.minmax.1,
+            "display_range": [v.range.0, v.range.1],
+            "display_percentiles": crate::vol::DISPLAY_PCT.map(pct_name),
+            "percentiles": pcts,
+        },
+        "sidecar": sidecar,
+    })
 }
