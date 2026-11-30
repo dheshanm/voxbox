@@ -19,7 +19,10 @@ fn phantom(nt: usize) -> Box<Volume> {
     let mut s = Spec::new([24, 28, 26, nt], DType::I16, synth::diag([24, 28, 26], [-6.0, 7.0, 6.5]));
     s.descrip = "test phantom".into();
     let p = synth::write_phantom(&dir.path().join("phantom.nii"), &s).unwrap();
-    Box::new(Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap())
+    let mut v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    // a stable path for snapshots (the temp directory differs per run)
+    v.path = "data/phantom.nii".into();
+    Box::new(v)
 }
 
 fn app(nt: usize) -> App {
@@ -201,7 +204,7 @@ fn graphics_mode_sends_one_image_per_pane_and_toggles() {
     // header and footer say what is drawing
     let text = frame(&a, 120, 40);
     assert!(text.lines().next().unwrap().contains("iTerm2"), "{text}");
-    assert!(text.lines().last().unwrap().contains("g half-blocks"), "{text}");
+    assert!(frame(&a, 200, 40).lines().last().unwrap().contains("g half-blocks"), "{text}");
 
     // g switches to half blocks (and asks for a full redraw so the images are cleared)
     press(&mut a, "g");
@@ -269,4 +272,165 @@ fn stepping_redraws_images_in_place_without_erasing_first() {
         let cells = draw(&a);
         assert_eq!(erases(&cells), 0, "{proto:?} step while zoomed");
     }
+}
+
+fn draw_once(a: &App, cols: u16, rows: u16) -> String {
+    frame(a, cols, rows)
+}
+
+#[test]
+fn metadata_panel_focus_scroll_and_close() {
+    let mut a = app(1);
+    press(&mut a, "i");
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Header));
+    assert!(a.meta_focus);
+    let text = draw_once(&a, 140, 30);
+    assert!(text.contains("Orientation") && text.contains("LAS → RAS from the sform"), "{text}");
+    // focused panel: arrows scroll it (not the slices), clamped to the content
+    let k = a.cursor;
+    press(&mut a, "Down Down Down");
+    assert_eq!(a.cursor, k);
+    assert_eq!(a.meta_scroll[0], 3);
+    press(&mut a, "End");
+    let max = a.hits.borrow().panel_max;
+    assert!(max > 3 && a.meta_scroll[0] == max, "{max} {:?}", a.meta_scroll);
+    press(&mut a, "Home");
+    assert_eq!(a.meta_scroll[0], 0);
+    // Tab: panes, then back to the panel
+    press(&mut a, "Tab");
+    assert!(!a.meta_focus);
+    press(&mut a, "Up");
+    assert_ne!(a.cursor, k, "arrows step slices again");
+    press(&mut a, "Tab Tab Tab");
+    assert!(a.meta_focus);
+    // J switches the panel to the sidecar tab (the phantom has none)
+    press(&mut a, "J");
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
+    assert!(draw_once(&a, 140, 30).contains("No JSON sidecar"));
+    // Esc closes the panel instead of quitting
+    press(&mut a, "Esc");
+    assert!(a.meta.is_none() && !a.quit);
+    press(&mut a, "Esc");
+    assert!(a.quit);
+}
+
+#[test]
+fn sidecar_panel_shows_key_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([8, 8, 8, 4], DType::I16, synth::diag([8, 8, 8], [3.0; 3]));
+    let p = synth::write_phantom(&dir.path().join("sub-01_task-x_bold.nii"), &s).unwrap();
+    std::fs::write(
+        dir.path().join("sub-01_task-x_bold.json"),
+        r#"{"RepetitionTime": 0.8, "EchoTime": 0.037, "SliceTiming": [0, 0.4, 0.1, 0.5, 0.2, 0.6, 0.3, 0.7], "Nested": {"A": 1}}"#,
+    )
+    .unwrap();
+    let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    let mut a = App::new("x".into(), ColorMode::TrueColor, 2.0);
+    a.set_volume(Box::new(v));
+    press(&mut a, "J");
+    let text = draw_once(&a, 150, 40);
+    assert!(text.contains("Key fields"), "{text}");
+    assert!(text.contains("0.8 s (800 ms)"), "{text}");
+    assert!(text.contains("8 values, 0 … 0.7 s, 8 distinct"), "{text}");
+    assert!(text.contains("All fields (4)") && text.contains("  A "), "{text}");
+    assert!(text.lines().next().unwrap().contains("json 4"), "{text}");
+}
+
+#[test]
+fn window_level_colormap_and_radiological_keys() {
+    use voxbox::render::cmap::Colormap;
+    let mut a = app(1);
+    let w0 = a.window;
+    press(&mut a, "w");
+    assert!((a.window.width() - w0.width() * 0.85).abs() < 1e-3 && (a.window.center() - w0.center()).abs() < 1e-3);
+    press(&mut a, "W");
+    assert!((a.window.width() - w0.width()).abs() < 1e-2);
+    press(&mut a, "b");
+    assert!(a.window.center() < w0.center(), "brighter = lower centre");
+    press(&mut a, "B B");
+    assert!(a.window.center() > w0.center());
+    for _ in 0..200 {
+        press(&mut a, "w");
+    }
+    assert!(a.window.width() > 0.0, "width never collapses");
+    press(&mut a, "r");
+    assert_eq!(a.window, w0);
+
+    assert_eq!(a.cmap, Colormap::Gray);
+    press(&mut a, "c c");
+    assert_eq!(a.cmap, Colormap::Inferno);
+    press(&mut a, "C");
+    assert_eq!(a.cmap, Colormap::Hot);
+    assert!(draw_once(&a, 100, 30).lines().next().unwrap().contains("hot "));
+
+    // radiological: axial shows R on the left; header says so
+    let neuro = draw_once(&a, 100, 30);
+    press(&mut a, "R");
+    let radio = draw_once(&a, 100, 30);
+    // the axial pane's left-edge label (first column inside its border)
+    let left_label = |t: &str| t.lines().find_map(|l| ["┃L", "┃R"].into_iter().find(|p| l.starts_with(p))).unwrap();
+    assert_eq!(left_label(&neuro), "┃L");
+    assert_eq!(left_label(&radio), "┃R");
+    assert!(radio.lines().next().unwrap().contains("radiological"));
+}
+
+fn mouse(a: &mut App, kind: crossterm::event::MouseEventKind, col: u16, row: u16) {
+    a.handle_mouse(crossterm::event::MouseEvent { kind, column: col, row, modifiers: KeyModifiers::NONE });
+}
+
+#[test]
+fn mouse_click_wheel_and_window_drag() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    for graphics in [false, true] {
+        let mut a = app(1);
+        if graphics {
+            with_iterm2(&mut a);
+        }
+        draw_once(&a, 120, 40);
+        let (coronal_rect, g) = {
+            let h = a.hits.borrow();
+            let (_, r, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Coronal).copied().unwrap();
+            (r, g.unwrap())
+        };
+        // click the top-left corner of the coronal image: canonical i = 0 (subject left), k = top
+        // (the cell containing the image's top-left corner)
+        let (c, r) = (g.x0.floor() as u16, g.y0.floor() as u16);
+        mouse(&mut a, K::Down(MouseButton::Left), c, r);
+        assert_eq!(a.active, Plane::Coronal, "graphics={graphics}");
+        assert_eq!(a.cursor[0], 0, "graphics={graphics} {g:?}");
+        assert_eq!(a.cursor[2], 25, "graphics={graphics} {g:?}");
+        let j = a.cursor[1];
+        assert_eq!(j, 14, "the coronal slice itself is unchanged");
+        // drag to the bottom-right corner (clamped to the image)
+        mouse(&mut a, K::Drag(MouseButton::Left), coronal_rect.right() - 1, coronal_rect.bottom() - 1);
+        assert_eq!((a.cursor[0], a.cursor[2]), (23, 0), "graphics={graphics}");
+        mouse(&mut a, K::Up(MouseButton::Left), 0, 0);
+        // wheel over the axial pane steps axial slices and focuses it
+        draw_once(&a, 120, 40);
+        let axial = a.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap().1;
+        mouse(&mut a, K::ScrollUp, axial.x + 3, axial.y + 3);
+        assert_eq!((a.active, a.cursor[2]), (Plane::Axial, 1));
+        // right-drag: right = wider window, down = darker (higher centre)
+        let w0 = a.window;
+        mouse(&mut a, K::Down(MouseButton::Right), axial.x + 5, axial.y + 5);
+        mouse(&mut a, K::Drag(MouseButton::Right), axial.x + 15, axial.y + 10);
+        assert!(a.window.width() > w0.width() && a.window.center() > w0.center());
+        mouse(&mut a, K::Up(MouseButton::Right), 0, 0);
+        // panel: click focuses, wheel scrolls
+        press(&mut a, "i Tab");
+        assert!(!a.meta_focus);
+        draw_once(&a, 160, 30);
+        let panel = a.hits.borrow().panel.unwrap();
+        mouse(&mut a, K::Down(MouseButton::Left), panel.x + 2, panel.y + 2);
+        assert!(a.meta_focus);
+        mouse(&mut a, K::ScrollDown, panel.x + 2, panel.y + 2);
+        assert_eq!(a.meta_scroll[0], 3);
+    }
+}
+
+#[test]
+fn snapshot_header_panel() {
+    let mut a = app(1);
+    press(&mut a, "i");
+    insta::assert_snapshot!(frame(&a, 140, 40));
 }

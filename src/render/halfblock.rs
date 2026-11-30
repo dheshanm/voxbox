@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
-use super::cmap::{self, ColorMode, Window};
+use super::cmap::{self, ColorMode, Colormap, Window};
 use super::fit::Fit;
 use super::slice::Slice;
 
@@ -14,6 +14,7 @@ pub struct SliceView<'a> {
     pub slice: &'a Slice,
     pub fit: Fit,
     pub window: Window,
+    pub cmap: Colormap,
     pub mode: ColorMode,
     /// Cursor in slice voxel coordinates, drawn as a crosshair (with a small gap around the cursor itself).
     pub crosshair: Option<(usize, usize)>,
@@ -39,12 +40,12 @@ impl SliceView<'_> {
                 }
                 let v = if n == 0 { f32::NAN } else { (sum / n as f64) as f32 };
                 c[(f.oy + y) * f.cw + f.ox + x] =
-                    Some(self.window.norm(v).map_or(Color::Black, |n| cmap::gray(n, self.mode)));
+                    Some(self.window.norm(v).map_or(Color::Black, |n| cmap::color(n, self.cmap, self.mode)));
             }
         }
         if let Some((cx, cy)) = self.crosshair {
             let (px, py) = f.dst(cx, cy);
-            let col = Some(cmap::crosshair(self.mode));
+            let col = Some(cmap::term_color(self.cmap.crosshair(), self.mode));
             let gap = 1;
             for y in 0..f.dh {
                 if y.abs_diff(py) > gap {

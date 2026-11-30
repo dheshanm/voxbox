@@ -1,5 +1,6 @@
 //! Drawing: header line, pane grid (or loading / error screen), footer, help overlay.
 
+pub mod meta;
 pub mod panes;
 pub mod theme;
 
@@ -16,7 +17,20 @@ pub fn draw(f: &mut Frame, app: &App) {
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
-        (Some(v), _, _) => panes::draw(f, app, v, body),
+        (Some(v), _, _) => {
+            app.hits.borrow_mut().panel = None;
+            if app.meta.is_some() && body.width >= 60 {
+                let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
+                let [left, right] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(body);
+                panes::draw(f, app, v, left);
+                meta::draw(f, app, v, right);
+            } else if app.meta.is_some() {
+                app.hits.borrow_mut().panes.clear();
+                meta::draw(f, app, v, body);
+            } else {
+                panes::draw(f, app, v, body);
+            }
+        }
         (None, Some(e), _) => {
             let r = centered(body, 80, 6);
             let p = Paragraph::new(vec![
@@ -107,6 +121,22 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         }
         None => spans.push(Span::styled(app.file.clone(), theme::bold())),
     }
+    if let Some(v) = &app.vol {
+        spans.push(sep());
+        spans.push(Span::raw(format!(
+            "{} {} … {}",
+            app.cmap.name(),
+            panes::num(app.window.lo as f64),
+            panes::num(app.window.hi as f64)
+        )));
+        if app.radiological {
+            spans.push(Span::styled(" radiological", Style::new().fg(theme::WARN)));
+        }
+        if let Some(sc) = &v.sidecar {
+            spans.push(sep());
+            spans.push(Span::raw(format!("json {}", sc.fields.len())));
+        }
+    }
     if app.vol.is_some() {
         spans.push(sep());
         let mode = match app.graphics() {
@@ -123,25 +153,38 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         Some(v) => panes::cursor_spans(app, v),
         None => vec![],
     };
-    let mut hints: Vec<(&str, &str)> = vec![("Tab", "pane"), ("↑↓", "slice")];
-    if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
-        hints.push(("←→", "volume"));
-    }
-    hints.extend([("x", "hide"), ("z", "zoom")]);
-    if app.gfx.is_some() {
-        hints.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
-    }
-    hints.extend([("?", "help"), ("q", "quit")]);
-    let mut right: Vec<Span> = Vec::new();
-    for (k, d) in hints {
-        right.push(Span::styled(format!(" {k}"), theme::key()));
-        right.push(Span::styled(format!(" {d}"), theme::dim()));
-    }
-    right.push(Span::raw(" "));
+    // in priority order: hints are dropped from the end until the line fits ("? help" always stays)
+    let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta.is_some() {
+        vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
+    } else {
+        let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
+        if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
+            h.push(("←→", "volume"));
+        }
+        h.extend([("i", "header"), ("J", "sidecar"), ("c", "colors"), ("w b", "window"), ("z", "zoom"), ("x", "hide")]);
+        if app.gfx.is_some() {
+            h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
+        }
+        h
+    };
+    let spans_of = |hs: &[(&str, &str)]| {
+        let mut v: Vec<Span> = Vec::new();
+        for (k, d) in hs.iter().chain([("?", "help"), ("q", "quit")].iter()) {
+            v.push(Span::styled(format!(" {k}"), theme::key()));
+            v.push(Span::styled(format!(" {d}"), theme::dim()));
+        }
+        v.push(Span::raw(" "));
+        v
+    };
     let lw: usize = left.iter().map(|s| s.width()).sum();
-    let rw: usize = right.iter().map(|s| s.width()).sum();
-    if lw + rw < r.width as usize {
-        left.push(Span::raw(" ".repeat(r.width as usize - lw - rw)));
+    let width = |v: &Vec<Span>| v.iter().map(|s| s.width()).sum::<usize>();
+    let mut right = spans_of(&hints);
+    while lw + width(&right) >= r.width as usize && !hints.is_empty() {
+        hints.pop();
+        right = spans_of(&hints);
+    }
+    if lw + width(&right) < r.width as usize {
+        left.push(Span::raw(" ".repeat(r.width as usize - lw - width(&right))));
         left.extend(right);
     } else if lw == 0 {
         left = right;
@@ -149,46 +192,103 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     f.render_widget(Paragraph::new(Line::from(left)), r);
 }
 
-const HELP: &[(&str, &str)] = &[
-    ("Tab / Shift-Tab", "next / previous pane"),
-    ("1 2 3", "focus Axial / Coronal / Sagittal (shows it if hidden)"),
-    ("↑ ↓  k j", "next / previous slice in the active pane"),
-    ("PgUp PgDn", "±10 slices"),
-    ("Home End", "first / last slice"),
-    ("← →  h l", "previous / next volume (4D)"),
-    ("[ ]", "±10 volumes"),
-    ("x", "hide the active pane"),
-    ("X", "show all panes"),
-    ("z  Enter", "maximise / restore the active pane"),
-    ("+", "toggle the crosshair"),
-    ("g", "images (kitty/sixel/iTerm2) ↔ half blocks"),
-    ("s", "smooth / nearest-voxel enlarging (images)"),
-    ("?", "this help"),
-    ("q  Esc  Ctrl-C", "quit"),
+/// Help sections, laid out in two columns.
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Move",
+        &[
+            ("Tab Shift-Tab", "next / previous pane, panel"),
+            ("1 2 3", "Axial / Coronal / Sagittal"),
+            ("↑ ↓  k j", "next / previous slice"),
+            ("PgUp PgDn", "±10 slices"),
+            ("Home End", "first / last slice"),
+            ("← →  h l", "previous / next volume (4D)"),
+            ("[ ]", "±10 volumes"),
+            ("click, drag", "put the cursor there"),
+            ("wheel", "step slices in that pane"),
+        ],
+    ),
+    (
+        "Panes",
+        &[("x  X", "hide this pane / show all"), ("z  Enter", "maximise / restore"), ("+", "crosshair on / off")],
+    ),
+    (
+        "Display",
+        &[
+            ("c  C", "next / previous colormap"),
+            ("w  W", "more / less contrast"),
+            ("b  B", "brighter / darker"),
+            ("right-drag", "↔ contrast, ↕ brightness"),
+            ("r", "reset the window"),
+            ("R", "radiological / neurological"),
+            ("g", "images ↔ half blocks"),
+            ("s", "smooth / nearest enlarging"),
+        ],
+    ),
+    (
+        "Metadata",
+        &[
+            ("i", "NIfTI header panel"),
+            ("J", "JSON sidecar panel"),
+            ("↑↓ PgUp PgDn", "scroll the focused panel"),
+            ("Esc", "close the panel"),
+        ],
+    ),
+    ("", &[("?", "this help"), ("q  Ctrl-C", "quit")]),
 ];
 
 fn help(f: &mut Frame, app: &App, area: Rect) {
-    let mut lines = vec![
-        Line::styled("All panes show the slice through one shared cursor.", theme::dim()),
-        Line::styled("Stepping the active pane moves the cursor; the others follow.", theme::dim()),
-        Line::from(""),
-    ];
-    for (k, d) in HELP {
-        lines.push(Line::from(vec![Span::styled(format!("{k:>16}  "), theme::key()), Span::raw(*d)]));
-    }
-    lines.push(Line::from(""));
-    let mode = match (&app.gfx, app.use_gfx) {
-        (Some(g), true) => format!("drawing with {} images", g.name()),
-        (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
-        (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
+    let section = |title: &str, items: &[(&str, &str)]| -> Vec<Line<'static>> {
+        let mut v = Vec::new();
+        if !title.is_empty() {
+            v.push(Line::styled(title.to_string(), Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
+        }
+        for (k, d) in items {
+            v.push(Line::from(vec![Span::styled(format!("{k:>13}  "), theme::key()), Span::raw(d.to_string())]));
+        }
+        v.push(Line::from(""));
+        v
     };
-    lines.push(Line::styled(mode, theme::dim()));
-    if let Some(n) = &app.gfx_note {
-        lines.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
+    let mut left: Vec<Line> = Vec::new();
+    let mut right: Vec<Line> = Vec::new();
+    for (i, (t, items)) in HELP.iter().enumerate() {
+        let col = if i < 2 { &mut left } else { &mut right };
+        col.extend(section(t, items));
     }
-    lines.push(Line::styled("any key closes", theme::dim()));
-    let w = lines.iter().map(|l| l.width()).max().unwrap_or(0).max(60) as u16 + 4;
-    let r = centered(area, w, lines.len() as u16 + 2);
+    // status lines span both columns at the bottom
+    let mut bottom = vec![Line::styled(
+        match (&app.gfx, app.use_gfx) {
+            (Some(g), true) => format!("drawing with {} images", g.name()),
+            (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
+            (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
+        },
+        theme::dim(),
+    )];
+    if let Some(n) = &app.gfx_note {
+        bottom.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
+    }
+    bottom.push(Line::styled("any key closes", theme::dim()));
+    let colw = |c: &[Line]| c.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
+    let (lw, rw, bw) = (colw(&left), colw(&right), colw(&bottom));
+    let two = area.width >= lw + rw + 7;
+    let (w, rows) = if two {
+        ((lw + rw + 3).max(bw), left.len().max(right.len()))
+    } else {
+        (lw.max(rw).max(bw), left.len() + right.len())
+    };
+    let r = centered(area, w + 4, (rows + bottom.len()) as u16 + 2);
     f.render_widget(Clear, r);
-    f.render_widget(Paragraph::new(lines).block(panel("keys")), r);
+    let block = panel("keys");
+    let inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    f.render_widget(block, r);
+    let [cols, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(bottom.len() as u16)]).areas(inner);
+    if two {
+        let [a, b] = Layout::horizontal([Constraint::Length(lw + 3), Constraint::Min(1)]).areas(cols);
+        f.render_widget(Paragraph::new(left), a);
+        f.render_widget(Paragraph::new(right), b);
+    } else {
+        left.extend(right);
+        f.render_widget(Paragraph::new(left), cols);
+    }
+    f.render_widget(Paragraph::new(bottom).wrap(Wrap { trim: false }), foot);
 }

@@ -361,8 +361,14 @@ fn shrinking_averages_instead_of_aliasing() {
     let s = slice::Slice { w: 8, h: 8, sx: 1.0, sy: 1.0, px };
     let fit = Fit::new(8, 8, 1.0, 1.0, 4, 2, 2.0);
     assert_eq!((fit.dw, fit.dh), (4, 4));
-    let view =
-        SliceView { slice: &s, fit, window: Window { lo: 0.0, hi: 1.0 }, mode: ColorMode::TrueColor, crosshair: None };
+    let view = SliceView {
+        slice: &s,
+        fit,
+        window: Window { lo: 0.0, hi: 1.0 },
+        cmap: voxbox::render::cmap::Colormap::Gray,
+        mode: ColorMode::TrueColor,
+        crosshair: None,
+    };
     for c in view.canvas() {
         assert_eq!(c, Some(Color::Rgb(128, 128, 128)));
     }
@@ -389,15 +395,16 @@ fn image_placement_keeps_mm_proportions_and_whole_cells() {
 #[test]
 fn painted_crosshair_crosses_at_the_cursor_voxel() {
     use ratatui::layout::Rect;
-    use voxbox::render::cmap::Window;
-    use voxbox::render::gfx::{CROSSHAIR, paint, place};
+    use voxbox::render::cmap::{Colormap, Window};
+    use voxbox::render::gfx::{paint, place};
+    let crosshair = Colormap::Gray.crosshair();
     let s = slice::Slice { w: 10, h: 10, sx: 1.0, sy: 1.0, px: vec![0.5; 100] };
     let p = place(Rect::new(0, 0, 10, 5), (10, 20), 10, 10, 1.0, 1.0).unwrap();
     assert_eq!((p.dw, p.dh), (100, 100));
-    let img = paint(&s, &p, Window { lo: 0.0, hi: 1.0 }, true, Some((2, 7)), 10);
+    let img = paint(&s, &p, Window { lo: 0.0, hi: 1.0 }, Colormap::Gray, true, Some((2, 7)), 10);
     let (cx, cy) = (p.ox + 25, p.oy + 75); // centre of voxel (2, 7) at 10 px per voxel
-    assert_eq!(img.get_pixel(cx, p.oy + 5).0, CROSSHAIR, "vertical line");
-    assert_eq!(img.get_pixel(p.ox + 95, cy).0, CROSSHAIR, "horizontal line");
+    assert_eq!(img.get_pixel(cx, p.oy + 5).0, crosshair, "vertical line");
+    assert_eq!(img.get_pixel(p.ox + 95, cy).0, crosshair, "horizontal line");
     assert_eq!(img.get_pixel(cx, cy).0, [128, 128, 128], "gap keeps the cursor voxel visible");
     assert_eq!(img.get_pixel(p.ox + 60, p.oy + 30).0, [128, 128, 128]);
 }

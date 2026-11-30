@@ -38,10 +38,17 @@ fn every_real_image_loads_and_renders() {
     files.sort();
     assert!(!files.is_empty(), "no NIfTI files under {root}");
     let mut failures = Vec::new();
+    let mut sidecars = 0;
     for f in &files {
         match Volume::open(f, &Arc::new(AtomicU64::new(0))) {
             Ok(v) => {
                 let nt = v.nt;
+                if let Some(sc) = &v.sidecar {
+                    sidecars += 1;
+                    if !sc.errors.is_empty() {
+                        failures.push(format!("{}: sidecar errors {:?}", f.display(), sc.errors));
+                    }
+                }
                 let mut app = App::new(f.display().to_string(), ColorMode::TrueColor, 2.0);
                 app.set_volume(Box::new(v));
                 app.t = nt - 1;
@@ -63,10 +70,17 @@ fn every_real_image_loads_and_renders() {
                 if images != app.shown().len() {
                     failures.push(format!("{}: {images} images for {} panes", f.display(), app.shown().len()));
                 }
+                // both metadata panels, scrolled to the end, plus a colormap
+                for key in ['i', 'J'] {
+                    app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(key)));
+                    app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::End));
+                    app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('c')));
+                    term.draw(|fr| voxbox::ui::draw(fr, &app)).unwrap();
+                }
             }
             Err(e) => failures.push(format!("{}: {e}", f.display())),
         }
     }
-    eprintln!("{} files, {} failed", files.len(), failures.len());
+    eprintln!("{} files ({} with sidecars), {} failed", files.len(), sidecars, failures.len());
     assert!(failures.is_empty(), "{failures:#?}");
 }

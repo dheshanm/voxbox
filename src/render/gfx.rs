@@ -14,7 +14,7 @@ use ratatui_image::protocol::Protocol;
 use ratatui_image::{Image, Resize};
 
 use super::Plane;
-use super::cmap::Window;
+use super::cmap::{Colormap, Window};
 use super::resample::resample;
 use super::slice::{self, Slice};
 use crate::vol::Volume;
@@ -104,6 +104,7 @@ struct Key {
     cursor: [usize; 3],
     t: usize,
     window: (u32, u32),
+    cmap: Colormap,
     radiological: bool,
     crosshair: bool,
     smooth: bool,
@@ -152,13 +153,12 @@ pub fn place(area: Rect, font: (u16, u16), w: usize, h: usize, sx: f64, sy: f64)
     Some(Placement { rect, cw, ch, dw, dh, ox: (cw - dw) / 2, oy: (ch - dh) / 2 })
 }
 
-pub const CROSSHAIR: [u8; 3] = [64, 210, 120];
-
 /// Draw a slice into an RGB canvas: resampled, windowed to gray, crosshair at `cursor` (slice voxel coordinates).
 pub fn paint(
     s: &Slice,
     p: &Placement,
     window: Window,
+    cmap: Colormap,
     smooth: bool,
     cursor: Option<(usize, usize)>,
     font_w: u16,
@@ -167,8 +167,8 @@ pub fn paint(
     let v = resample(&s.px, s.w, s.h, p.dw as usize, p.dh as usize, smooth);
     for y in 0..p.dh {
         for x in 0..p.dw {
-            let g = window.norm(v[(y * p.dw + x) as usize]).map_or(0, |n| (n * 255.0).round() as u8);
-            img.put_pixel(p.ox + x, p.oy + y, Rgb([g, g, g]));
+            let c = window.norm(v[(y * p.dw + x) as usize]).map_or([0, 0, 0], |n| cmap.rgb(n));
+            img.put_pixel(p.ox + x, p.oy + y, Rgb(c));
         }
     }
     if let Some((cx, cy)) = cursor {
@@ -180,7 +180,7 @@ pub fn paint(
         let gap_x = (kx / 2.0).ceil() as i64 + 2 * th;
         let gap_y = (ky / 2.0).ceil() as i64 + 2 * th;
         let half = th / 2;
-        let col = Rgb(CROSSHAIR);
+        let col = Rgb(cmap.crosshair());
         for y in 0..p.dh as i64 {
             if (y - py).abs() > gap_y {
                 for d in 0..th {
@@ -213,6 +213,7 @@ pub struct Job<'a> {
     pub cursor: [usize; 3],
     pub t: usize,
     pub window: Window,
+    pub cmap: Colormap,
     pub radiological: bool,
     pub crosshair: bool,
     pub smooth: bool,
@@ -243,6 +244,7 @@ impl Gfx {
             cursor: j.cursor,
             t: j.t,
             window: (j.window.lo.to_bits(), j.window.hi.to_bits()),
+            cmap: j.cmap,
             radiological: j.radiological,
             crosshair: j.crosshair,
             smooth: j.smooth,
@@ -256,7 +258,7 @@ impl Gfx {
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
         let p = place(j.area, (fs.width, fs.height), s.w, s.h, s.sx, s.sy)?;
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
-        let img = paint(&s, &p, j.window, j.smooth, cur, fs.width);
+        let img = paint(&s, &p, j.window, j.cmap, j.smooth, cur, fs.width);
         let size = Size::new(p.rect.width, p.rect.height);
         match picker.new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None)) {
             Ok(proto) if in_place => Some(without_erase(proto)),

@@ -6,7 +6,8 @@ use std::time::Duration;
 use clap::{Parser, ValueEnum};
 use color_eyre::eyre::{Result, eyre};
 use crossbeam_channel::{Receiver, never, select, tick, unbounded};
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use crossterm::execute;
 use tracing_subscriber::EnvFilter;
 
 use voxbox::app::App;
@@ -42,6 +43,10 @@ struct Args {
     /// Font cell height / width. 2.0 suits most fonts; adjust if images look squashed or stretched.
     #[arg(long, default_value_t = 2.0)]
     cell_aspect: f64,
+
+    /// Don't capture the mouse (keeps the terminal's own text selection; no click/scroll/drag in voxbox).
+    #[arg(long)]
+    no_mouse: bool,
 
     /// Append a debug log to this file (stdout belongs to the TUI). Filter with RUST_LOG.
     #[arg(long, value_name = "PATH")]
@@ -143,6 +148,14 @@ fn run(args: Args) -> Result<()> {
         d.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default()
     );
     app.set_gfx(g, d.note);
+    if !args.no_mouse {
+        execute!(std::io::stdout(), EnableMouseCapture)?;
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = execute!(std::io::stdout(), DisableMouseCapture);
+            prev(info);
+        }));
+    }
 
     let (key_tx, key_rx) = unbounded();
     std::thread::Builder::new().name("input".into()).spawn(move || {
@@ -183,14 +196,17 @@ fn run(args: Args) -> Result<()> {
             }
         }
     })();
+    if !args.no_mouse {
+        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    }
     ratatui::restore();
     res
 }
 
 fn handle(app: &mut App, ev: Event) {
-    if let Event::Key(k) = ev
-        && k.kind != KeyEventKind::Release
-    {
-        app.handle_key(k);
+    match ev {
+        Event::Key(k) if k.kind != KeyEventKind::Release => app.handle_key(k),
+        Event::Mouse(m) => app.handle_mouse(m),
+        _ => {}
     }
 }

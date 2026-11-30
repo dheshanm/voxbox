@@ -7,10 +7,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::{panel, panel_focus, theme};
-use crate::app::App;
+use crate::app::{App, ImageGeom};
 use crate::render::Plane;
 use crate::render::fit::Fit;
-use crate::render::gfx::Job;
+use crate::render::gfx::{Job, place};
 use crate::render::halfblock::SliceView;
 use crate::render::slice;
 use crate::vol::Volume;
@@ -64,8 +64,11 @@ pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     let arr = arrange(app, vol, body);
     let mut jobs = Vec::new();
+    let mut hits = Vec::new();
     for (p, r) in &arr.panes {
-        if let Some(area) = draw_pane(f, app, vol, *p, *r) {
+        let (area, geom) = draw_pane(f, app, vol, *p, *r);
+        hits.push((*p, *r, geom));
+        if let Some(area) = area {
             jobs.push(Job {
                 plane: *p,
                 area,
@@ -73,12 +76,14 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
                 cursor: app.cursor,
                 t: app.t,
                 window: app.window,
+                cmap: app.cmap,
                 radiological: app.radiological,
                 crosshair: app.crosshair,
                 smooth: app.smooth,
             });
         }
     }
+    app.hits.borrow_mut().panes = hits;
     if let Some(g) = app.graphics() {
         g.draw(f, &jobs);
     }
@@ -90,27 +95,49 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     }
 }
 
-/// Draw a pane's frame and labels, and its half-block image; in graphics mode return the area for the image instead.
-fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> Option<Rect> {
+/// Draw a pane's frame and labels, and its half-block image. Returns the area for a protocol image (graphics mode)
+/// and where the slice content sits on screen (for the mouse).
+fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> (Option<Rect>, Option<ImageGeom>) {
     let a = p.normal();
     let n = vol.canon.dims[a];
     let title = format!("{} {} · {} · {}/{}", p.index() + 1, p.title(), p.view(), app.cursor[a] + 1, n);
-    let active = p == app.active;
+    let active = p == app.active && !app.meta_focus;
     let block = panel_focus(&title, active);
     let i = block.inner(r);
     f.render_widget(block, r);
     if i.width == 0 || i.height == 0 {
-        return None;
+        return (None, None);
     }
-    let image_area = if app.graphics().is_some() {
+    let (ax, ay) = p.axes();
+    let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
+    let (image_area, geom) = if let Some(g) = app.graphics() {
         // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
-        Some(i.inner(Margin { horizontal: 1, vertical: 1 }))
+        let area = i.inner(Margin { horizontal: 1, vertical: 1 });
+        let (fw, fh) = g.font();
+        let geom = place(area, (fw, fh), w, h, sx, sy).map(|pl| ImageGeom {
+            x0: pl.rect.x as f64 + pl.ox as f64 / fw as f64,
+            y0: pl.rect.y as f64 + pl.oy as f64 / fh as f64,
+            w: pl.dw as f64 / fw as f64,
+            h: pl.dh as f64 / fh as f64,
+            sw: w,
+            sh: h,
+        });
+        (Some(area), geom)
     } else {
         let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
         let fit = Fit::new(s.w, s.h, s.sx, s.sy, i.width, i.height, app.cell_aspect);
         let crosshair = app.crosshair.then(|| p.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
-        f.render_widget(SliceView { slice: &s, fit, window: app.window, mode: app.mode, crosshair }, i);
-        None
+        let view = SliceView { slice: &s, fit, window: app.window, cmap: app.cmap, mode: app.mode, crosshair };
+        f.render_widget(view, i);
+        let geom = (fit.dw > 0).then(|| ImageGeom {
+            x0: (i.x as usize + fit.ox) as f64,
+            y0: i.y as f64 + fit.oy as f64 / 2.0,
+            w: fit.dw as f64,
+            h: fit.dh as f64 / 2.0,
+            sw: w,
+            sh: h,
+        });
+        (None, geom)
     };
     // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
     let (l, rr, t, b) = p.labels(app.radiological);
@@ -122,7 +149,7 @@ fn draw_pane(f: &mut Frame, app: &App, vol: &Volume, p: Plane, r: Rect) -> Optio
             c.set_char(ch).set_style(st);
         }
     }
-    image_area
+    (image_area, geom)
 }
 
 pub fn num(v: f64) -> String {

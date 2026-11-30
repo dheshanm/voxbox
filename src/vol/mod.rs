@@ -5,6 +5,7 @@
 
 pub mod nifti;
 pub mod orient;
+pub mod sidecar;
 pub mod synth;
 
 use std::path::{Path, PathBuf};
@@ -33,13 +34,17 @@ pub struct Volume {
     pub range: (f32, f32),
     /// Min and max of volume 0.
     pub minmax: (f32, f32),
+    /// JSON sidecar(s) next to (or inherited by) the image.
+    pub sidecar: Option<sidecar::Sidecar>,
 }
 
 impl Volume {
     /// Read and prepare a file. `counter` accumulates on-disk bytes read (for a progress bar).
     pub fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Volume, String> {
         let (hdr, data) = nifti::read(path, counter)?;
-        Self::from_parts(path.to_path_buf(), hdr, data)
+        let mut v = Self::from_parts(path.to_path_buf(), hdr, data)?;
+        v.sidecar = sidecar::find(path);
+        Ok(v)
     }
 
     pub fn from_parts(path: PathBuf, hdr: Header, mut data: Vec<u8>) -> Result<Volume, String> {
@@ -64,6 +69,7 @@ impl Volume {
             inter,
             range: (0.0, 1.0),
             minmax: (0.0, 1.0),
+            sidecar: None,
         };
         let (minmax, range) = v.stats(0);
         v.minmax = minmax;

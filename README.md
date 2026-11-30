@@ -42,11 +42,11 @@ it runs.
 Without `enableImages`, voxbox uses half blocks and the help screen (`?`) says why. With GPU acceleration off,
 half blocks also show thin seams between rows, because the DOM renderer draws `▀` from the font.
 
-## Keys
+## Keys and mouse
 
 | Key | Action |
 |---|---|
-| `Tab` / `Shift-Tab` | next / previous pane |
+| `Tab` / `Shift-Tab` | next / previous pane (and the metadata panel, when open) |
 | `1` `2` `3` | focus Axial / Coronal / Sagittal (shows it if hidden) |
 | `↑` `↓` / `k` `j` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
@@ -54,10 +54,50 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | `x` / `X` | hide the active pane / show all panes |
 | `z` / `Enter` | maximise / restore the active pane |
 | `+` | toggle the crosshair |
+| `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm |
+| `w` / `W` | more / less contrast (narrower / wider window) |
+| `b` / `B` | brighter / darker |
+| `r` | reset the window to the automatic range |
+| `R` | radiological ↔ neurological convention |
+| `i` | NIfTI header panel |
+| `J` | JSON sidecar panel |
 | `g` | images ↔ half blocks |
 | `s` | smooth ↔ nearest-voxel enlarging (images) |
 | `?` | help |
-| `q` / `Esc` / `Ctrl-C` | quit |
+| `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
+
+| Mouse | Action |
+|---|---|
+| click / drag in a pane | put the cursor there (the other panes follow) |
+| wheel over a pane | step that pane's slices |
+| right-drag | window: left/right for contrast, up/down for brightness |
+| click / wheel in the panel | focus / scroll it |
+
+Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` to keep it.
+
+## Metadata
+
+`i` and `J` open a panel on the right. While it has focus, `↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back
+to the panes and `Esc` closes the panel.
+
+![sidecar panel](docs/metadata.png)
+
+- **Header (`i`).** Shows every NIfTI header field with its code spelled out:
+  - format, dimensions, units, datatype, scaling, cal range
+  - sform and qform: code names, both matrices, quaternion and qfac, and how voxbox orients the image (with its
+    obliquity)
+  - `dim_info` (frequency, phase and slice axes), slice order and timing
+  - intent, descrip and aux_file, and header extensions (readable ones previewed)
+  - file sizes on disk and in memory
+- **Sidecar (`J`).** Starts with the BIDS fields people check first, with units:
+  - TR, TE, flip angle, field strength and scanner
+  - phase-encoding direction, echo spacing and readout time
+  - SliceTiming, summarised as count, range and distinct values
+
+  After that, it lists every field: arrays are summarised and nested objects are indented.
+- **Sidecar discovery.** voxbox reads `<name>.json` next to the image. In a BIDS dataset (one with
+  `dataset_description.json` above the image) it also applies inherited sidecars, such as `task-rest_bold.json` at
+  the root. More specific files override general ones, and each inherited key shows the file it came from.
 
 ## What it shows
 
@@ -69,12 +109,14 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
   - The default is neurological convention: the subject's left is on screen left.
 - **Aspect.** Voxel size (mm) is honoured, so anisotropic voxels look right. Images use the cell size the terminal
   reports. If half blocks look squashed with your font, adjust `--cell-aspect` (cell height / width, default 2).
-- **Window.** The display range runs from the 2nd to the 99.5th percentile of the first volume's non-zero
-  voxels.
+- **Window.** The display range starts at the 2nd to 99.5th percentile of the first volume's non-zero voxels.
+  Adjust it with `w`/`b` or a right-drag, and reset it with `r`. The header shows the colormap and the current
+  window.
 - **Downsampling.** When a slice is larger than its pane, each pixel averages the voxels it covers. That keeps a
   0.8 mm T1 from aliasing into speckle.
 - **Status line.** Shows the voxel index (as stored in the file), world mm, and the value under the cursor
   (`scl_slope`/`scl_inter` applied).
+- **Header line.** Shows the number of sidecar keys (`json 57`) when a sidecar was found.
 - **Layout.** voxbox picks a row, column or 2×2 grid (with an info cell) for the panes, whichever shows the most
   image.
 
@@ -104,18 +146,16 @@ scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/bin/
 
 ## Roadmap
 
-- **Metadata.** A header panel (`i`) and the BIDS JSON sidecar (`J`) as a scrollable tree.
-- **Display.** Colormaps, window/level keys, and a radiological toggle.
-- **Mouse.** Click to place the cursor, scroll to step.
+- **Sidecar search.** Filter keys by name in the sidecar panel.
 - **4D extras.** Cine playback and a time-series sparkline at the cursor.
-- **More.** Overlays and label maps, `--snapshot` (print a static ortho view and exit), and musl release builds.
+- **More.** Overlays and label maps, `--snapshot` (print a static ortho view and exit), and published release binaries.
 
 ## Development
 
 ```sh
 cargo test                                               # reader/orientation tests + insta frame snapshots
 cargo clippy --all-targets
-cargo run --release --example synth -- scratch           # phantom_t1.nii.gz, phantom_bold.nii.gz (4D)
+cargo run --release --example synth -- scratch           # phantom_t1, phantom_bold (4D) + phantom_bold.json
 cargo run -- scratch/phantom_t1.nii.gz
 FILE=scratch/phantom_bold.nii.gz KEYS="3 z Right" cargo run --example peek   # one frame as text
 FILE=scratch/phantom_t1.nii.gz scripts/shot.sh /tmp/frame.png                # one frame as PNG (headless Chrome)
