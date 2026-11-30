@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 license = "Unlicense"
@@ -28,6 +28,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event"] }
 
 [dev-dependencies]
 insta = "1"

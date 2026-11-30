@@ -40,6 +40,8 @@ pub struct Detection {
     pub tmux: bool,
     /// The terminal accepts zlib-compressed kitty images (`o=z`), so kitty slices go out compressed.
     pub kitty_compression: bool,
+    /// The terminal's own name and version (its XTVERSION answer), e.g. `kitty(0.39.1)` or `xterm.js(5.6.0)`.
+    pub terminal: Option<String>,
     pub note: Option<String>,
 }
 
@@ -62,7 +64,7 @@ fn query_options() -> QueryStdioOptions {
 /// Query the terminal (must run before the input thread starts reading stdin) and decide on a protocol.
 pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     let none = |note: Option<String>| {
-        (None, Detection { protocol: None, font: (0, 0), tmux: false, kitty_compression: false, note })
+        (None, Detection { protocol: None, font: (0, 0), tmux: false, kitty_compression: false, terminal: None, note })
     };
     if choice == Choice::Off {
         return none(None);
@@ -73,7 +75,11 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     };
     let fs = picker.font_size();
     let caps = picker.capabilities().clone();
-    let vscode = std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "vscode");
+    let terminal = terminal_name(picker.tmux_detected());
+    // VS Code's terminal is xterm.js. TERM_PROGRAM only says so when VS Code is the direct parent: inside tmux it
+    // is "tmux", and over ssh it is unset. XTVERSION gets through both.
+    let vscode = std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "vscode")
+        || terminal.as_deref().is_some_and(|t| t.starts_with("xterm.js"));
     let mut note = None;
     let proto = match choice {
         Choice::Kitty => Some(ProtocolType::Kitty),
@@ -95,6 +101,18 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
         }
         Choice::Auto => match picker.protocol_type() {
             ProtocolType::Halfblocks => None,
+            // ratatui-image draws kitty images through Unicode placeholders, and a kitty "OK" doesn't promise those
+            ProtocolType::Kitty if terminal.as_deref().is_some_and(|t| !kitty_placeholders(t)) => {
+                if caps.contains(&Capability::Sixel) {
+                    Some(ProtocolType::Sixel)
+                } else {
+                    note = Some(format!(
+                        "{}: kitty images without Unicode placeholders; try --graphics sixel or iterm2",
+                        terminal.as_deref().unwrap_or_default()
+                    ));
+                    None
+                }
+            }
             p => Some(p),
         },
     };
@@ -106,6 +124,7 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
         font: (fs.width, fs.height),
         tmux: picker.tmux_detected(),
         kitty_compression: caps.contains(&Capability::KittyCompression),
+        terminal,
         note,
     };
     match proto {
@@ -115,6 +134,86 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
         }
         None => (None, det),
     }
+}
+
+/// Terminals whose kitty graphics include Unicode placeholders (`U=1`), which ratatui-image's kitty mode relies on.
+/// Others (xterm.js, WezTerm, Konsole, ...) answer the kitty query "OK" but then show the placeholder characters as
+/// boxes.
+fn kitty_placeholders(terminal: &str) -> bool {
+    let t = terminal.to_ascii_lowercase();
+    t.starts_with("kitty") || t.starts_with("ghostty")
+}
+
+/// The terminal's XTVERSION answer, if it gives one. Inside tmux, tmux has already asked the outer terminal and keeps
+/// the answer as `client_termtype`; asking ourselves would only reach tmux.
+fn terminal_name(tmux: bool) -> Option<String> {
+    let name = if tmux {
+        let out = std::process::Command::new("tmux").args(["display-message", "-p", "#{client_termtype}"]).output();
+        out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        query_xtversion()
+    }?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Ask for XTVERSION (`CSI > 0 q`), followed by a status report (`CSI 5 n`) that every terminal answers, so a
+/// terminal that ignores the first doesn't leave us waiting.
+#[cfg(unix)]
+fn query_xtversion() -> Option<String> {
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    use std::time::{Duration, Instant};
+
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    let was_raw = is_raw_mode_enabled().ok()?;
+    if !was_raw {
+        enable_raw_mode().ok()?;
+    }
+    let answer = (|| {
+        let mut out = std::io::stdout();
+        out.write_all(b"\x1b[>0q\x1b[5n").ok()?;
+        out.flush().ok()?;
+        let stdin = std::io::stdin();
+        let fd = stdin.as_fd();
+        let deadline = Instant::now() + Duration::from_millis(1000);
+        let mut buf = Vec::new();
+        while !buf.ends_with(b"\x1b[0n") {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            let ts = Timespec::try_from(left).ok()?;
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            if poll(&mut fds, Some(&ts)).ok()? == 0 {
+                return None;
+            }
+            // straight from the fd: std's buffered stdin would hold on to bytes that poll can no longer see
+            let mut chunk = [0u8; 64];
+            match rustix::io::read(fd, &mut chunk) {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        parse_xtversion(&buf)
+    })();
+    if !was_raw {
+        let _ = disable_raw_mode();
+    }
+    answer
+}
+
+#[cfg(not(unix))]
+fn query_xtversion() -> Option<String> {
+    None
+}
+
+/// The name in an XTVERSION answer, `ESC P > | name ESC \`.
+fn parse_xtversion(buf: &[u8]) -> Option<String> {
+    let start = buf.windows(3).position(|w| w == b"\x1bP>")? + 3;
+    let rest = &buf[start..];
+    let rest = rest.strip_prefix(b"|").unwrap_or(rest);
+    let end = rest.windows(2).position(|w| w == b"\x1b\\")?;
+    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
 /// Everything that determines a slot's pixels; the cache key.
@@ -404,5 +503,21 @@ mod tests {
     fn detection_asks_for_kitty_compression() {
         // without it, every kitty slice goes out as raw RGBA: several MB per step, slow through tmux
         assert!(query_options().kitty_compression);
+    }
+
+    #[test]
+    fn xtversion_answers() {
+        assert_eq!(parse_xtversion(b"\x1bP>|xterm.js(5.6.0)\x1b\\\x1b[0n").as_deref(), Some("xterm.js(5.6.0)"));
+        assert_eq!(parse_xtversion(b"junk\x1bP>|kitty(0.39.1)\x1b\\\x1b[0n").as_deref(), Some("kitty(0.39.1)"));
+        assert_eq!(parse_xtversion(b"\x1b[0n"), None);
+    }
+
+    #[test]
+    fn only_placeholder_terminals_get_kitty() {
+        // VS Code (xterm.js) answers the kitty query "OK" but draws placeholders as boxes
+        assert!(kitty_placeholders("kitty(0.39.1)"));
+        assert!(kitty_placeholders("ghostty 1.2.0"));
+        assert!(!kitty_placeholders("xterm.js(5.6.0)"));
+        assert!(!kitty_placeholders("WezTerm 20240203-110809-5046fc22"));
     }
 }

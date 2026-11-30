@@ -51,6 +51,7 @@ fn run(args: Args) -> Result<()> {
         println!("TERM={} TERM_PROGRAM={} COLORTERM={}", term("TERM"), term("TERM_PROGRAM"), term("COLORTERM"));
         println!("cell size     {}×{} px", d.font.0, d.font.1);
         println!("tmux          {}", d.tmux);
+        println!("terminal      {}", d.terminal.as_deref().unwrap_or("(no XTVERSION answer)"));
         println!("kitty zlib    {}", d.kitty_compression);
         println!("would draw    {}", g.as_ref().map_or("half-blocks", |g| g.name()));
         if let Some(n) = d.note {
@@ -97,11 +98,12 @@ fn run(args: Args) -> Result<()> {
     // the graphics query reads the terminal's answers from stdin, so it must finish before the input thread starts
     let (g, d) = gfx::detect(args.graphics.into());
     tracing::info!(
-        "graphics: {} (cell {}×{} px, tmux {}, kitty zlib {}){}",
+        "graphics: {} (cell {}×{} px, tmux {}, terminal {}, kitty zlib {}){}",
         g.as_ref().map_or("half-blocks", |g| g.name()),
         d.font.0,
         d.font.1,
         d.tmux,
+        d.terminal.as_deref().unwrap_or("?"),
         d.kitty_compression,
         d.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default()
     );
