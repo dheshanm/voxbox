@@ -6,7 +6,6 @@ description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal 
 license = "Unlicense"
 readme = "README.md"
 repository = "https://github.com/dheshanm/voxbox"
-homepage = "https://github.com/dheshanm/voxbox"
 rust-version = "1.90"
 exclude = ["docs/*.png", "scripts/", ".github/"]
 keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
