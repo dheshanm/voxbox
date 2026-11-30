@@ -2,7 +2,7 @@
 source: tests/render.rs
 expression: "frame(&app(1), 80, 60)"
 ---
- voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 │ h
+ voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nea
 ┏ 1 Axial · Superior · 14/26 ━━━━━━━━━━┓╭ 2 Coronal · Anterior · 15/28 ────────╮
 ┃▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄A▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄┃│                   S                  │
 ┃▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┃│                                      │

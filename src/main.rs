@@ -44,6 +44,10 @@ struct Args {
     #[arg(long, default_value_t = 2.0)]
     cell_aspect: f64,
 
+    /// Interpolate (bilinear) when enlarging instead of showing crisp voxels (`s` switches while running).
+    #[arg(long)]
+    smooth: bool,
+
     /// Don't capture the mouse (keeps the terminal's own text selection; no click/scroll/drag in voxbox).
     #[arg(long)]
     no_mouse: bool,
@@ -148,6 +152,7 @@ fn run(args: Args) -> Result<()> {
         d.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default()
     );
     app.set_gfx(g, d.note);
+    app.smooth = args.smooth;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();

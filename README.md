@@ -20,8 +20,11 @@ it runs.
 - **Images (full resolution).** Used when the terminal confirms it supports the kitty, sixel or iTerm2 image
   protocol. This includes kitty, Ghostty, WezTerm, iTerm2, foot, Konsole and VS Code (see below).
   - Each slice is resampled to the exact pixel size of its pane, keeping mm proportions.
-  - Shrinking averages the voxels each pixel covers. Enlarging is smooth (bilinear) by default; `s` switches to
-    nearest-voxel.
+  - Enlarged voxels are shown as they are: crisp squares (nearest neighbour), for QC.
+  - `s` or `--smooth` switches to bilinear interpolation. The header always says which one is active, and shows
+    `bilinear` in amber.
+  - When a slice is larger than its pane, each pixel has to average the voxels it covers. Zoom in until a voxel is
+    at least 1 px to see them unaveraged; the zoom card says when that is the case.
   - The crosshair is drawn at screen resolution.
   - Choose a protocol with `--graphics kitty|sixel|iterm2`, or turn images off with `--graphics off`.
 - **Half blocks (fallback).** Truecolor `▀` characters, two pixels per character cell. This works in any terminal,
@@ -64,7 +67,7 @@ half blocks also show thin seams between rows, because the DOM renderer draws `�
 | `i` | NIfTI header panel |
 | `J` | JSON sidecar panel |
 | `g` | images ↔ half blocks |
-| `s` | smooth ↔ nearest-voxel enlarging (images) |
+| `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `?` | help |
 | `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
 
@@ -100,7 +103,8 @@ Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` 
 | `z` / `Esc` | back to all panes |
 
 Zoom runs from ×1 (the whole slice) up to ×64, or until 4 voxels span the view, whichever comes first. Panning
-stops at the slice edges. Enlarged voxels are smooth (bilinear) by default; `s` shows them as sharp squares. The
+stops at the slice edges. Voxels are shown crisp (nearest neighbour); `s` interpolates. The zoom card says `raw voxels`, `bilinear`, or
+`averaged` (voxels smaller than a pixel). The
 sidebar hides in terminals narrower than 70 columns.
 
 ## Metadata

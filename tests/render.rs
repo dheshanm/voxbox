@@ -214,12 +214,14 @@ fn graphics_mode_sends_one_image_per_pane_and_toggles() {
     press(&mut a, "g");
     assert_eq!(images(&a, 120, 40).len(), 3);
 
-    // closing help over images asks for a full redraw; s toggles smoothing
+    // closing help over images asks for a full redraw; crisp voxels by default, s toggles bilinear
     press(&mut a, "? Esc");
     assert!(a.clear && !a.quit);
-    assert!(a.smooth);
-    press(&mut a, "s");
     assert!(!a.smooth);
+    press(&mut a, "s");
+    assert!(a.smooth);
+    assert!(frame(&a, 200, 40).lines().next().unwrap().contains("919 bilinear"));
+    press(&mut a, "s");
     // zoom view: the big view and the overview thumbnail
     press(&mut a, "z");
     assert_eq!(images(&a, 120, 40).len(), 2);

@@ -2,7 +2,7 @@
 source: tests/render.rs
 expression: "frame(&app(1), 100, 30)"
 ---
- voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 │ half-blocks
+ voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-blocks
 ┏ 1 Axial · Superior · 14/26 ━━━┓╭ 2 Coronal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
 ┃               A               ┃│                S               ││               S               │
 ┃                               ┃│                                ││                               │

@@ -426,3 +426,31 @@ fn painted_crosshair_crosses_at_the_cursor_voxel() {
     assert_eq!(img.get_pixel(5, 25).0, [0, 0, 0]);
     assert_eq!(img.get_pixel(50, 25).0, [128, 128, 128]);
 }
+
+#[test]
+fn enlarged_voxels_are_crisp_by_default() {
+    use std::collections::BTreeSet;
+    use voxbox::render::cmap::{ColorMode, Colormap, Window};
+    use voxbox::render::gfx::paint;
+    use voxbox::render::view::Region;
+    // 3×3 checkerboard enlarged to 90×90 px (30 px per voxel, as when zoomed in)
+    let px = (0..9).map(|i| (i % 2) as f32).collect();
+    let s = slice::Slice { w: 3, h: 3, sx: 1.0, sy: 1.0, px };
+    let whole = Region { x0: 0.0, x1: 3.0, y0: 0.0, y1: 3.0 };
+    let win = Window { lo: 0.0, hi: 1.0 };
+    let colours = |smooth| {
+        let img = paint(&s, (90, 90), whole, win, Colormap::Gray, smooth, None, None, 10);
+        img.pixels().map(|p| p.0).collect::<BTreeSet<_>>()
+    };
+    // the default (App::smooth = false): only the two voxel values, every voxel a flat 30×30 square
+    let app = voxbox::app::App::new("x".into(), ColorMode::TrueColor, 2.0);
+    assert!(!app.smooth);
+    assert_eq!(colours(false), BTreeSet::from([[0, 0, 0], [255, 255, 255]]));
+    let img = paint(&s, (90, 90), whole, win, Colormap::Gray, false, None, None, 10);
+    for (x, y) in [(0, 0), (29, 29), (30, 0), (59, 29), (60, 60), (89, 89)] {
+        let v = (x / 30 + 3 * (y / 30)) % 2;
+        assert_eq!(img.get_pixel(x, y).0, [255 * v as u8; 3], "({x}, {y})");
+    }
+    // bilinear (s / --smooth) blends neighbours
+    assert!(colours(true).len() > 2);
+}

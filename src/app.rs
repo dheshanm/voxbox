@@ -139,7 +139,8 @@ pub struct App {
     pub use_gfx: bool,
     /// Why graphics are unavailable, if detection had something to say.
     pub gfx_note: Option<String>,
-    /// Interpolate when enlarging (graphics mode); `s` toggles.
+    /// Interpolate (bilinear) when enlarging. Off by default: voxels are shown as they are, crisp squares, which is
+    /// what QC needs; `s` toggles, `--smooth` starts with it on.
     pub smooth: bool,
     /// Ask the main loop for a full terminal redraw (images must be re-sent after overlays or mode switches).
     pub clear: bool,
@@ -178,7 +179,7 @@ impl App {
             gfx: None,
             use_gfx: false,
             gfx_note: None,
-            smooth: true,
+            smooth: false,
             clear: false,
             meta: None,
             meta_focus: false,

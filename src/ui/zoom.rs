@@ -64,6 +64,17 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     }
 }
 
+/// How screen pixels relate to voxels right now (QC: is this the raw data?).
+pub fn shown(smooth: bool, pixels_per_voxel: f64) -> Span<'static> {
+    if pixels_per_voxel < 1.0 {
+        Span::styled("averaged (voxel < 1 px)", Style::new().fg(theme::WARN))
+    } else if smooth {
+        Span::styled("bilinear (s: crisp)", Style::new().fg(theme::WARN))
+    } else {
+        Span::styled("raw voxels", theme::dim())
+    }
+}
+
 /// "3.2", "1", "12" — zoom factors without noise.
 pub fn zoom_label(z: f64) -> String {
     if (z - z.round()).abs() < 0.05 { format!("{}", z.round()) } else { format!("{z:.1}") }
@@ -101,6 +112,7 @@ fn info_lines(app: &App, vol: &Volume, p: Plane, main: super::panes::Drawn) -> V
         ]),
         Line::from(vec![k("view"), Span::raw(format!("{} × {} mm", num(vis_w.round()), num(vis_h.round())))]),
         Line::from(vec![k("voxel"), Span::raw(format!("{} {unit}", num((ppv * 10.0).round() / 10.0)))]),
+        Line::from(vec![k("shown"), shown(app.smooth, ppv)]),
         Line::from(vec![k("centre"), Span::raw(format!("{:.1} {:.1} {:.1} mm", wc[0], wc[1], wc[2]))]),
         Line::from(""),
         Line::from(key("+ - wheel", "zoom")),

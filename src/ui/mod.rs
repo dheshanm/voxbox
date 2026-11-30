@@ -157,6 +157,12 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             panes::num(app.window.lo as f64),
             panes::num(app.window.hi as f64)
         )));
+        // say plainly when the display is interpolated rather than the raw voxels
+        if app.smooth {
+            spans.push(Span::styled(" bilinear", Style::new().fg(theme::WARN)));
+        } else {
+            spans.push(Span::styled(" nearest", theme::dim()));
+        }
         if app.radiological {
             spans.push(Span::styled(" radiological", Style::new().fg(theme::WARN)));
         }
@@ -167,11 +173,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
     }
     if app.vol.is_some() {
         spans.push(sep());
-        let mode = match app.graphics() {
-            Some(g) => format!("{}{}", g.name(), if app.smooth { "" } else { " · nearest" }),
-            None => "half-blocks".into(),
-        };
-        spans.push(Span::styled(mode, theme::dim()));
+        spans.push(Span::styled(app.graphics().map_or("half-blocks", |g| g.name()), theme::dim()));
     }
     f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
 }
@@ -275,7 +277,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("r", "reset the window"),
             ("R", "radiological / neurological"),
             ("g", "images ↔ half blocks"),
-            ("s", "smooth / nearest enlarging"),
+            ("s", "crisp voxels ↔ bilinear"),
         ],
     ),
     (
