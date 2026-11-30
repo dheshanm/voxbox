@@ -170,11 +170,26 @@ on-disk (uncompressed) size in memory, and large files load in the background wi
 
 ## Install
 
+Download a binary from the [releases](https://github.com/dheshanm/voxbox/releases/latest): static Linux binaries
+(no glibc needed, so they run on any cluster or container) and macOS binaries.
+
 ```sh
-cargo install --path .
+# pick one: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, aarch64-apple-darwin, x86_64-apple-darwin
+target=x86_64-unknown-linux-musl
+curl -fLo voxbox "https://github.com/dheshanm/voxbox/releases/latest/download/voxbox-$target"
+chmod +x voxbox && mv voxbox ~/bin/
 ```
 
-For a cluster or server, build a static Linux binary on any machine (macOS included) and copy it over. It needs no
+The macOS binaries are not notarized. Downloaded with `curl` they just run; if a browser downloaded one, clear the
+quarantine flag first: `xattr -d com.apple.quarantine voxbox`. `SHA256SUMS` in each release lists the checksums.
+
+Or build from source (Rust 1.90 or newer):
+
+```sh
+cargo install --git https://github.com/dheshanm/voxbox
+```
+
+To build the static Linux binary yourself, build it on any machine (macOS included) and copy it over. It needs no
 glibc, Docker or C cross-toolchain: `.cargo/config.toml` links the musl targets with Rust's bundled `rust-lld`.
 
 ```sh
@@ -187,7 +202,7 @@ scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/bin/
 
 - **Sidecar search.** Filter keys by name in the sidecar panel.
 - **4D extras.** Cine playback and a time-series sparkline at the cursor.
-- **More.** Overlays and label maps, `--snapshot` (print a static ortho view and exit), and published release binaries.
+- **More.** Overlays and label maps, and `--snapshot` (print a static ortho view and exit).
 
 ## Contributing
 

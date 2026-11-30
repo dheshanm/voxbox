@@ -78,12 +78,17 @@ installs and `cargo install --git` show just the version and never write `BUILD`
 `.github/workflows/release.yml` runs when a `v*` tag is pushed. It:
 
 1. checks that the tag matches the `version` in `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"`)
-2. runs `cargo test --locked`
-3. builds static `x86_64` and `aarch64` musl binaries with `VOXBOX_RELEASE=1`
-4. smoke-tests the x86_64 binary: `--version`, then `--dump` on phantoms written by the `synth` example
-5. writes `SHA256SUMS` and publishes a GitHub release with notes generated from the commits since the last tag
+2. runs `cargo test --locked` on Linux and on macOS
+3. builds, with `VOXBOX_RELEASE=1`, static `x86_64` and `aarch64` musl binaries (Linux job) and `aarch64` and
+   `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
+4. smoke-tests the Linux x86_64 and macOS aarch64 binaries: `--version`, then `--dump` on phantoms written by the
+   `synth` example
+5. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
+   commits since the last tag
 
-The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl` and `SHA256SUMS`.
+The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl`,
+`voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin` and `SHA256SUMS`. The macOS binaries are not signed or
+notarized.
 
 ### Steps
 

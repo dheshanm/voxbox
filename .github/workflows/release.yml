@@ -1,6 +1,6 @@
 name: release
-# Push a tag vX.Y.Z (matching Cargo.toml) to publish static Linux binaries; run manually for a dry run that uploads
-# the binaries as a workflow artifact instead.
+# Push a tag vX.Y.Z (matching Cargo.toml) to publish static Linux and macOS binaries; run manually for a dry run that
+# uploads the binaries as a workflow artifact instead.
 on:
   push:
     tags: ["v*"]
@@ -9,11 +9,12 @@ on:
 permissions:
   contents: write
 
+env:
+  VOXBOX_RELEASE: "1"
+
 jobs:
-  build:
+  linux:
     runs-on: ubuntu-latest
-    env:
-      VOXBOX_RELEASE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -31,28 +32,78 @@ jobs:
 
       - name: Build static binaries (rust-lld, no C toolchain)
         run: |
+          mkdir dist
           for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
             cargo build --release --locked --target "$t"
+            cp "target/$t/release/voxbox" "dist/voxbox-$t"
           done
-          mkdir dist
-          cp target/x86_64-unknown-linux-musl/release/voxbox dist/voxbox-x86_64-unknown-linux-musl
-          cp target/aarch64-unknown-linux-musl/release/voxbox dist/voxbox-aarch64-unknown-linux-musl
 
       - name: Smoke test
         run: |
-          dist/voxbox-x86_64-unknown-linux-musl --version
+          bin=dist/voxbox-x86_64-unknown-linux-musl
+          $bin --version
           cargo run --release --locked --example synth -- "$RUNNER_TEMP/phantom"
-          dist/voxbox-x86_64-unknown-linux-musl --dump "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" | tee /dev/stderr | grep -q "orientation LAS -> RAS"
-          dist/voxbox-x86_64-unknown-linux-musl --dump "$RUNNER_TEMP/phantom/phantom_bold.nii.gz" | tee /dev/stderr | grep -qE "^volumes +40$"
+          $bin --dump "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" | tee /dev/stderr | grep -q "orientation LAS -> RAS"
+          $bin --dump "$RUNNER_TEMP/phantom/phantom_bold.nii.gz" | tee /dev/stderr | grep -qE "^volumes +40$"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: dist/
+
+  macos:
+    runs-on: macos-latest  # Apple silicon; the x86_64 build is cross-compiled with the same Xcode SDK
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo test --locked
+
+      - name: Build binaries
+        run: |
+          mkdir dist
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked --target "$t"
+            cp "target/$t/release/voxbox" "dist/voxbox-$t"
+          done
+
+      - name: Smoke test
+        run: |
+          bin=dist/voxbox-aarch64-apple-darwin
+          $bin --version
+          cargo run --release --locked --example synth -- "$RUNNER_TEMP/phantom"
+          $bin --dump "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" | tee /dev/stderr | grep -q "orientation LAS -> RAS"
+          $bin --dump "$RUNNER_TEMP/phantom/phantom_bold.nii.gz" | tee /dev/stderr | grep -qE "^volumes +40$"
+          file dist/voxbox-x86_64-apple-darwin | grep -q x86_64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist/
+
+  publish:
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
 
       - name: Checksums
-        run: cd dist && sha256sum voxbox-* > SHA256SUMS
+        run: |
+          chmod +x dist/voxbox-*
+          cd dist && sha256sum voxbox-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --generate-notes
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --generate-notes
 
       - name: Dry run artifact
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
