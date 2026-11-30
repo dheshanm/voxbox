@@ -1,0 +1,28 @@
+[package]
+name = "voxbox"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
+license = "Unlicense"
+readme = "README.md"
+keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
+categories = ["command-line-utilities", "science", "visualization"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+color-eyre = "0.6"
+crossbeam-channel = "0.5"
+crossterm = "0.29"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ratatui = "0.30"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+insta = "1"
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"

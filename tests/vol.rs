@@ -1,0 +1,369 @@
+//! Reading and orientation: every file variant of the same anatomy must give the same canonical (RAS+) volume.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use voxbox::render::Plane;
+use voxbox::render::slice;
+use voxbox::vol::orient::{Affine, Canon};
+use voxbox::vol::synth::{self, Spec};
+use voxbox::vol::{DType, Header, Volume};
+
+fn open(p: &Path) -> Volume {
+    Volume::open(p, &Arc::new(AtomicU64::new(0))).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Canonical grid (R, A, S) of 20×24×22 voxels at 8 mm, centred on the origin.
+const CDIMS: [usize; 3] = [20, 24, 22];
+const SP: f64 = 8.0;
+
+/// Affine whose voxel axis `v` points along world axis `world[v]` with sign `sign[v]`; returns voxel dims too.
+fn oriented(world: [usize; 3], sign: [f64; 3]) -> ([usize; 3], Affine) {
+    let dims: [usize; 3] = std::array::from_fn(|v| CDIMS[world[v]]);
+    let mut a = [[0.0; 4]; 3];
+    for v in 0..3 {
+        a[world[v]][v] = sign[v] * SP;
+        a[world[v]][3] = -sign[v] * SP * (dims[v] as f64 - 1.0) / 2.0;
+    }
+    (dims, a)
+}
+
+struct Variant {
+    name: &'static str,
+    world: [usize; 3],
+    sign: [f64; 3],
+    version: u8,
+    be: bool,
+    gzip: bool,
+    pair: bool,
+    dtype: DType,
+}
+
+const VARIANTS: &[Variant] = &[
+    Variant {
+        name: "ras",
+        world: [0, 1, 2],
+        sign: [1., 1., 1.],
+        version: 1,
+        be: false,
+        gzip: false,
+        pair: false,
+        dtype: DType::F32,
+    },
+    Variant {
+        name: "las_gz",
+        world: [0, 1, 2],
+        sign: [-1., 1., 1.],
+        version: 1,
+        be: false,
+        gzip: true,
+        pair: false,
+        dtype: DType::I16,
+    },
+    Variant {
+        name: "lps_be",
+        world: [0, 1, 2],
+        sign: [-1., -1., 1.],
+        version: 1,
+        be: true,
+        gzip: false,
+        pair: false,
+        dtype: DType::I16,
+    },
+    Variant {
+        name: "asr_n2",
+        world: [1, 2, 0],
+        sign: [1., 1., 1.],
+        version: 2,
+        be: false,
+        gzip: false,
+        pair: false,
+        dtype: DType::F64,
+    },
+    Variant {
+        name: "pil_n2_be_gz",
+        world: [1, 2, 0],
+        sign: [-1., -1., -1.],
+        version: 2,
+        be: true,
+        gzip: true,
+        pair: false,
+        dtype: DType::U16,
+    },
+    Variant {
+        name: "sla_pair",
+        world: [2, 0, 1],
+        sign: [1., -1., 1.],
+        version: 1,
+        be: false,
+        gzip: false,
+        pair: true,
+        dtype: DType::I32,
+    },
+    Variant {
+        name: "rai_pair_gz",
+        world: [0, 1, 2],
+        sign: [1., 1., -1.],
+        version: 1,
+        be: true,
+        gzip: true,
+        pair: true,
+        dtype: DType::F32,
+    },
+];
+
+fn write_variant(dir: &Path, v: &Variant) -> PathBuf {
+    let (dims, a) = oriented(v.world, v.sign);
+    let mut s = Spec::new([dims[0], dims[1], dims[2], 2], v.dtype, a);
+    s.version = v.version;
+    s.big_endian = v.be;
+    s.gzip = v.gzip;
+    s.pair = v.pair;
+    let ext = match (v.pair, v.gzip) {
+        (true, true) => "hdr.gz",
+        (true, false) => "hdr",
+        (false, true) => "nii.gz",
+        (false, false) => "nii",
+    };
+    synth::write_phantom(&dir.join(format!("{}.{ext}", v.name)), &s).unwrap()
+}
+
+#[test]
+fn every_variant_canonicalises_to_the_same_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let reference = open(&write_variant(dir.path(), &VARIANTS[0]));
+    assert_eq!(reference.canon.dims, CDIMS);
+    for v in VARIANTS {
+        let vol = open(&write_variant(dir.path(), v));
+        assert_eq!(vol.canon.dims, CDIMS, "{}", v.name);
+        assert_eq!(vol.canon.spacing, [SP; 3], "{}", v.name);
+        assert_eq!(vol.nt, 2, "{}", v.name);
+        assert!(!vol.canon.oblique, "{}", v.name);
+        for t in 0..2 {
+            for k in 0..CDIMS[2] {
+                for j in 0..CDIMS[1] {
+                    for i in 0..CDIMS[0] {
+                        let c = [i, j, k];
+                        let (a, b) = (reference.at(c, t), vol.at(c, t));
+                        // integer types round the phantom's noise
+                        assert!((a - b).abs() <= 0.5, "{} at {c:?} t{t}: {a} vs {b}", v.name);
+                        let w = vol.canon.world(c);
+                        let e: [f64; 3] = std::array::from_fn(|r| (c[r] as f64 - (CDIMS[r] as f64 - 1.0) / 2.0) * SP);
+                        assert_eq!(w, e, "{} world of {c:?}", v.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn axis_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let codes: Vec<String> = VARIANTS.iter().map(|v| open(&write_variant(dir.path(), v)).canon.code()).collect();
+    assert_eq!(codes, ["RAS", "LAS", "LPS", "ASR", "PIL", "SLA", "RAI"]);
+}
+
+/// The phantom's bright marker sits in the LEFT superior hemisphere: it must show on screen left in
+/// neurological axial/coronal views, on screen right in radiological ones.
+#[test]
+fn left_marker_lands_on_the_correct_side() {
+    let dir = tempfile::tempdir().unwrap();
+    for v in VARIANTS {
+        let vol = open(&write_variant(dir.path(), v));
+        // marker centre (-40, 0, 40) mm -> canonical index
+        let c: [usize; 3] = std::array::from_fn(|r| {
+            let w = [-40.0, 0.0, 40.0][r];
+            (w / SP + (CDIMS[r] as f64 - 1.0) / 2.0).round() as usize
+        });
+        assert!(vol.at(c, 0) > 1300.0, "{}: marker missing at {c:?}", v.name);
+        for p in [Plane::Axial, Plane::Coronal] {
+            let s = slice::extract(&vol, p, c, 0, false);
+            let (x, _) = p.cursor_xy(vol.canon.dims, c, false);
+            assert!(x < s.w / 2, "{}: {p:?} neurological marker at x {x} of {}", v.name, s.w);
+            let (xr, _) = p.cursor_xy(vol.canon.dims, c, true);
+            assert!(xr > s.w / 2, "{}: {p:?} radiological marker at x {xr}", v.name);
+            let sr = slice::extract(&vol, p, c, 0, true);
+            assert!(sr.px[p.cursor_xy(vol.canon.dims, c, true).1 * sr.w + xr] > 1300.0, "{}", v.name);
+        }
+    }
+}
+
+#[test]
+fn slices_are_displayed_with_superior_and_anterior_up() {
+    let dir = tempfile::tempdir().unwrap();
+    // value encodes the canonical index: 10000*i + 100*j + k
+    let (dims, a) = oriented([0, 1, 2], [1., 1., 1.]);
+    let s = Spec::new([dims[0], dims[1], dims[2], 1], DType::F64, a);
+    let p = synth::write(&dir.path().join("idx.nii"), &s, |x, y, z, _| (x * 10000 + y * 100 + z) as f64).unwrap();
+    let vol = open(&p);
+    let c = [3, 5, 7];
+    let decode = |v: f32| {
+        let v = v as usize;
+        (v / 10000, (v / 100) % 100, v % 100)
+    };
+    // axial (k fixed): top-left = (i 0, j max), x grows with i
+    let ax = slice::extract(&vol, Plane::Axial, c, 0, false);
+    assert_eq!((ax.w, ax.h), (20, 24));
+    assert_eq!(decode(ax.px[0]), (0, 23, 7));
+    assert_eq!(decode(ax.px[1]), (1, 23, 7));
+    assert_eq!(decode(ax.px[ax.w]), (0, 22, 7));
+    // coronal (j fixed): top-left = (i 0, k max)
+    let co = slice::extract(&vol, Plane::Coronal, c, 0, false);
+    assert_eq!(decode(co.px[0]), (0, 5, 21));
+    // sagittal (i fixed): x = j (anterior to the right), top = k max
+    let sa = slice::extract(&vol, Plane::Sagittal, c, 0, false);
+    assert_eq!(decode(sa.px[0]), (3, 0, 21));
+    assert_eq!(decode(sa.px[sa.w - 1]), (3, 23, 21));
+    // radiological mirrors axial/coronal, not sagittal
+    let axr = slice::extract(&vol, Plane::Axial, c, 0, true);
+    assert_eq!(decode(axr.px[0]), (19, 23, 7));
+    let sar = slice::extract(&vol, Plane::Sagittal, c, 0, true);
+    assert_eq!(decode(sar.px[0]), (3, 0, 21));
+    // cursor round-trips through screen coordinates
+    for p in Plane::ALL {
+        for radio in [false, true] {
+            let (x, y) = p.cursor_xy(vol.canon.dims, c, radio);
+            assert_eq!(p.from_xy(vol.canon.dims, c, x, y, radio), c);
+        }
+    }
+}
+
+#[test]
+fn datatypes_scaling_and_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([4, 3, 2], [1.0, 1.0, 1.0]);
+    let f = |x: usize, y: usize, z: usize, t: usize| (x + 2 * y + 3 * z + 5 * t) as f64;
+    let types = [
+        DType::U8,
+        DType::I8,
+        DType::I16,
+        DType::U16,
+        DType::I32,
+        DType::U32,
+        DType::I64,
+        DType::U64,
+        DType::F32,
+        DType::F64,
+        DType::C64,
+        DType::C128,
+        DType::Rgb24,
+        DType::Rgba32,
+    ];
+    for dt in types {
+        for be in [false, true] {
+            let mut s = Spec::new([4, 3, 2, 3], dt, a);
+            s.big_endian = be;
+            let p = synth::write(&dir.path().join(format!("{}_{be}.nii", dt.name())), &s, f).unwrap();
+            let vol = open(&p);
+            assert_eq!(vol.dtype, dt);
+            assert_eq!(vol.nt, 3);
+            for t in 0..3 {
+                for c in [[0, 0, 0], [3, 2, 1], [1, 2, 0]] {
+                    let want = f(c[0], c[1], c[2], t) as f32;
+                    assert!((vol.at(c, t) - want).abs() < 0.02, "{} be={be} {c:?} t{t}: {}", dt.name(), vol.at(c, t));
+                }
+            }
+        }
+    }
+    // scl_slope / scl_inter apply to stored values
+    let mut s = Spec::new([4, 3, 2, 1], DType::I16, a);
+    s.slope = 0.5;
+    s.inter = -3.0;
+    let p = synth::write(&dir.path().join("scaled.nii"), &s, f).unwrap();
+    let vol = open(&p);
+    assert_eq!(vol.at([3, 2, 1], 0), f(3, 2, 1, 0) as f32);
+}
+
+#[test]
+fn errors_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let junk = dir.path().join("junk.nii");
+    std::fs::write(&junk, b"this is not a nifti file at all").unwrap();
+    let e = Volume::open(&junk, &Arc::new(AtomicU64::new(0))).err().unwrap();
+    assert!(e.contains("not a NIfTI"), "{e}");
+
+    let s = Spec::new([8, 8, 8, 1], DType::F32, synth::diag([8, 8, 8], [1.0; 3]));
+    let p = synth::write(&dir.path().join("ok.nii"), &s, |_, _, _, _| 1.0).unwrap();
+    let bytes = std::fs::read(&p).unwrap();
+    let short = dir.path().join("short.nii");
+    std::fs::write(&short, &bytes[..bytes.len() - 100]).unwrap();
+    let e = Volume::open(&short, &Arc::new(AtomicU64::new(0))).err().unwrap();
+    assert!(e.contains("ends early"), "{e}");
+
+    let e = Volume::open(&dir.path().join("lonely.hdr"), &Arc::new(AtomicU64::new(0))).err().unwrap();
+    assert!(e.contains("no .img"), "{e}");
+}
+
+fn header_with_quatern(d: f64, pixdim: [f64; 4]) -> Header {
+    let mut h = Header { version: 1, qform_code: 1, ..Default::default() };
+    h.dim = [3, 10, 10, 10, 1, 1, 1, 1];
+    h.pixdim = [pixdim[0], pixdim[1], pixdim[2], pixdim[3], 0., 0., 0., 0.];
+    h.quatern = [0.0, 0.0, d];
+    h
+}
+
+#[test]
+fn qform_rotation_and_oblique_flag() {
+    // 90° about z: voxel x -> world +A, voxel y -> world -R (L)
+    let h = header_with_quatern((45f64).to_radians().sin(), [1.0, 2.0, 3.0, 4.0]);
+    let c = Canon::new(&h);
+    assert_eq!(c.code(), "ALS");
+    assert!(!c.oblique);
+    assert_eq!(c.spacing, [3.0, 2.0, 4.0]);
+    // qfac = -1 flips the third voxel axis
+    let mut h2 = h.clone();
+    h2.pixdim[0] = -1.0;
+    assert_eq!(Canon::new(&h2).code(), "ALI");
+    // 10° about z is oblique but still maps to RAS
+    let h3 = header_with_quatern((5f64).to_radians().sin(), [1.0, 1.0, 1.0, 1.0]);
+    let c3 = Canon::new(&h3);
+    assert_eq!(c3.code(), "RAS");
+    assert!(c3.oblique);
+    assert!((c3.obliquity - 10.0).abs() < 1e-6, "{}", c3.obliquity);
+    // no qform/sform: pixdim only
+    let mut h4 = h.clone();
+    h4.qform_code = 0;
+    let c4 = Canon::new(&h4);
+    assert_eq!(c4.code(), "RAS");
+    assert_eq!(c4.spacing, [2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn display_range_is_robust() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([10, 10, 10, 1], DType::F32, synth::diag([10, 10, 10], [1.0; 3]));
+    // mostly 0..100 with one huge outlier
+    let p = synth::write(
+        &dir.path().join("r.nii"),
+        &s,
+        |x, y, z, _| if (x, y, z) == (0, 0, 0) { 1e6 } else { (x * 10 + y) as f64 },
+    )
+    .unwrap();
+    let v = open(&p);
+    assert_eq!(v.minmax, (0.0, 1e6));
+    assert!(v.range.1 < 100.0, "{:?}", v.range);
+    // a binary mask that is mostly zero falls back to min..max
+    let p = synth::write(&dir.path().join("m.nii"), &s, |x, y, z, _| if (x, y, z) == (5, 5, 5) { 1.0 } else { 0.0 })
+        .unwrap();
+    assert_eq!(open(&p).range, (0.0, 1.0));
+}
+
+#[test]
+fn shrinking_averages_instead_of_aliasing() {
+    use ratatui::style::Color;
+    use voxbox::render::cmap::{ColorMode, Window};
+    use voxbox::render::fit::Fit;
+    use voxbox::render::halfblock::SliceView;
+    // 8×8 checkerboard of 0/1 shown in 4×4 pixels: every pixel covers 2×2 voxels -> mid gray, not black/white
+    let px = (0..64).map(|i| ((i % 8 + i / 8) % 2) as f32).collect();
+    let s = slice::Slice { w: 8, h: 8, sx: 1.0, sy: 1.0, px };
+    let fit = Fit::new(8, 8, 1.0, 1.0, 4, 2, 2.0);
+    assert_eq!((fit.dw, fit.dh), (4, 4));
+    let view =
+        SliceView { slice: &s, fit, window: Window { lo: 0.0, hi: 1.0 }, mode: ColorMode::TrueColor, crosshair: None };
+    for c in view.canvas() {
+        assert_eq!(c, Some(Color::Rgb(128, 128, 128)));
+    }
+}

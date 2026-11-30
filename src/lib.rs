@@ -1,0 +1,11 @@
+//! voxbox: a terminal viewer for NIfTI neuroimaging volumes.
+
+/// `0.1.0+b12` (release build number, see build.rs).
+pub const VERSION: &str = env!("VOXBOX_VERSION");
+
+pub mod app;
+pub mod dump;
+pub mod load;
+pub mod render;
+pub mod ui;
+pub mod vol;
