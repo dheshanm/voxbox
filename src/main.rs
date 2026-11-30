@@ -173,10 +173,7 @@ fn run(args: Args) -> Result<()> {
         let none = never();
         let no_tick = never();
         loop {
-            if std::mem::take(&mut app.clear) {
-                terminal.clear()?;
-            }
-            terminal.draw(|f| voxbox::ui::draw(f, &app))?;
+            voxbox::ui::frame(&mut terminal, &mut app)?;
             let lrx = load_rx.as_ref().unwrap_or(&none);
             let ptick = if app.loading.is_some() { &progress } else { &no_tick };
             select! {

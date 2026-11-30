@@ -5,13 +5,32 @@ pub mod panes;
 pub mod theme;
 pub mod zoom;
 
-use ratatui::Frame;
+use ratatui::backend::{Backend, ClearType};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph, Wrap};
+use ratatui::{Frame, Terminal};
 
 use crate::app::App;
+
+/// Draw one frame, after a full redraw if the app asked for one (images must be re-sent after overlays close or
+/// the renderer changes).
+///
+/// The full redraw deliberately avoids `Terminal::clear`. In ratatui 0.30 that first asks the terminal where the
+/// cursor is, and the terminal's reply arrives on stdin, where voxbox's input thread is already waiting. When the
+/// input thread wins, the query times out and voxbox quit with "The cursor position could not be read within a
+/// normal duration". The cursor is hidden anyway: clearing the screen through the backend and resetting ratatui's
+/// previous-frame buffer gives the same full redraw without asking the terminal anything.
+pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B::Error> {
+    if std::mem::take(&mut app.clear) {
+        term.backend_mut().clear_region(ClearType::All)?;
+        // the next draw diffs against an empty buffer, so every cell is written again
+        term.swap_buffers();
+    }
+    term.draw(|f| draw(f, app))?;
+    Ok(())
+}
 
 pub fn draw(f: &mut Frame, app: &App) {
     let [head, body, foot] =

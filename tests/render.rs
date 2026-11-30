@@ -644,3 +644,79 @@ fn snapshot_zoom_view_x4() {
     }
     insta::assert_snapshot!(frame(&a, 120, 36));
 }
+
+// ---- full redraws never query the terminal ----
+
+/// A TestBackend that fails the test if anything asks the terminal for the cursor position. In the real app that
+/// reply races with the input thread and the query can time out ("The cursor position could not be read within a
+/// normal duration"), which ended voxbox.
+struct NoCursorQuery(TestBackend);
+
+impl ratatui::backend::Backend for NoCursorQuery {
+    type Error = <TestBackend as ratatui::backend::Backend>::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        self.0.draw(content)
+    }
+    fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.hide_cursor()
+    }
+    fn show_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.show_cursor()
+    }
+    fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+        panic!("the terminal was asked for the cursor position");
+    }
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(&mut self, p: P) -> Result<(), Self::Error> {
+        self.0.set_cursor_position(p)
+    }
+    fn clear(&mut self) -> Result<(), Self::Error> {
+        self.0.clear()
+    }
+    fn clear_region(&mut self, t: ratatui::backend::ClearType) -> Result<(), Self::Error> {
+        self.0.clear_region(t)
+    }
+    fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+        self.0.size()
+    }
+    fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+        self.0.window_size()
+    }
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.0.flush()
+    }
+}
+
+#[test]
+fn full_redraws_do_not_query_the_cursor() {
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    let mut term = Terminal::new(NoCursorQuery(TestBackend::new(120, 40))).unwrap();
+    let screen_images = |t: &Terminal<NoCursorQuery>| {
+        let b = t.backend().0.buffer();
+        (0..b.area.height)
+            .flat_map(|y| (0..b.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| b[(x, y)].symbol().contains("]1337;File="))
+            .count()
+    };
+    voxbox::ui::frame(&mut term, &mut a).unwrap();
+    assert_eq!(screen_images(&term), 3);
+    // g: switch to half blocks -> full redraw; the screen no longer holds any image
+    press(&mut a, "g");
+    assert!(a.clear);
+    voxbox::ui::frame(&mut term, &mut a).unwrap();
+    assert!(!a.clear);
+    assert_eq!(screen_images(&term), 0, "the forced redraw cleared the old images");
+    // and back, help over images, zoom view: all redraw without asking the terminal anything
+    for keys in ["g", "?", "Esc", "z", "? x", "g", "g"] {
+        press(&mut a, keys);
+        voxbox::ui::frame(&mut term, &mut a).unwrap();
+    }
+    assert_eq!(screen_images(&term), 2, "zoom view: big view + overview");
+    // the guard works: ratatui's own Terminal::clear (what voxbox used before) does query the cursor
+    let old_way = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| term.clear()));
+    assert!(old_way.is_err(), "Terminal::clear no longer queries the cursor; the workaround may be unnecessary");
+}
