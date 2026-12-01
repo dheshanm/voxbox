@@ -171,14 +171,11 @@ FSL text format that dcm2niix and BIDS use), a **gradients** strip sits under th
 - a **b-value bar** for every volume, coloured by shell. Shells group the stored values: up to 50 is b0, anything else
   goes to the nearest 100 (so 1485 … 1505 are all the 1500 shell). The title lists the shells and how many volumes
   each has, in the bars' colours;
-- a row of **direction colours**: red for left–right, green for anterior–posterior, blue for superior–inferior, in
-  the displayed (RAS) axes. A direction between axes gets the mix of their colours in proportion (the usual
-  direction-encoded colour of diffusion maps): halfway between L–R and A–P is yellow, between L–R and S–I magenta,
-  between A–P and S–I cyan. b0 volumes show a dot;
 - the current volume highlighted, with its b-value and direction (as written in the file, i.e. in the image's voxel
-  axes) on the bottom edge, next to a swatch of its colour, and in the plot's marker label.
+  axes) on the bottom edge and in the plot's marker label.
 
-Each image pane also carries a **gradient compass** on its bottom edge: `g ╲ 71%` is the current direction as an
+Directions are shown on the images rather than in the strip: each image pane carries a **gradient compass** on its
+bottom edge: `g ╲ 71%` is the current direction as an
 axis on that view (`─ ╱ │ ╲`, in the view's own screen axes, so it follows radiological display) and how much of
 it lies in the plane. Mostly through the plane (under 35%) shows `⊙`. It is an axis, not an arrow: the signal is the
 same for g and −g. It explains what the image shows, e.g. the corpus callosum darkens when g lies left–right. The
@@ -186,12 +183,13 @@ file's vectors are read in FSL's convention, the way MRtrix reads them (x negate
 positive determinant), and shown on the voxel grid the panes draw. Nothing is drawn for b0 volumes, and
 only the glyph is shown on a narrow pane.
 
-The strip's bottom edge carries the key to both rows (what the bars are and which axis each colour stands for) when
-there is room for it.
+The strip's bottom edge carries its key (what the bars are, and where the directions are shown) when there is room
+for it.
 
 Click, drag or scroll on the strip as on the plot. With more volumes than columns, each column shows the volume a
 click there would go to. The strip hides with the plot (`t`) and is the first thing dropped on a short terminal (under
-26 rows for the image area). A `.bval` alone gives the bars without directions. A table whose length doesn't match
+26 rows for the image area). A `.bval` alone gives the bars without the compass; a `.bvec` alone gives the compass, and the strip says there are
+no b-values. A table whose length doesn't match
 the number of volumes is not drawn; the strip says what is wrong. `--dump` lists the shells, `--dump --json` the whole
 table.
 

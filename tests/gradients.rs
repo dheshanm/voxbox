@@ -118,33 +118,35 @@ fn tables_that_do_not_fit_are_reported_not_fatal() {
 }
 
 #[test]
-fn direction_colours_follow_the_displayed_axes() {
+fn directions_follow_the_displayed_axes() {
     let d = tempfile::tempdir().unwrap();
     let table = |stem: &str| {
         std::fs::write(d.path().join(format!("{stem}.bval")), "0 1000 1000 1000 1000").unwrap();
         // b0, then along voxel x, y, z, and a diagonal
         std::fs::write(d.path().join(format!("{stem}.bvec")), "0 -1 0 0 0.6\n0 0 1 0 0\n0 0 0 2 0.8\n").unwrap();
     };
-    // voxel axes = world axes (LAS: the flip doesn't change a colour)
+    // the axis each direction lies along, in the displayed (R, A, S) axes; signs are checked elsewhere
+    let axis = |v: &Volume, t: usize| v.gradient_canon(t).map(|g| g.map(f64::abs));
+    // voxel axes = world axes (LAS)
     table("las");
     let v = open(&image(d.path(), "las.nii", 5, synth::diag([6, 7, 8], [-2.0, 2.0, 2.0])));
-    assert_eq!(v.direction_rgb(0), None, "b0 has no direction");
-    assert_eq!(v.direction_rgb(1), Some([255, 0, 0]));
-    assert_eq!(v.direction_rgb(2), Some([0, 255, 0]));
-    assert_eq!(v.direction_rgb(3), Some([0, 0, 255]), "normalised");
-    assert_eq!(v.direction_rgb(4), Some([153, 0, 204]));
-    assert_eq!(v.direction_rgb(5), None);
+    assert_eq!(axis(&v, 0), None, "b0 has no direction");
+    assert!(close(axis(&v, 1).unwrap(), [1.0, 0.0, 0.0]));
+    assert!(close(axis(&v, 2).unwrap(), [0.0, 1.0, 0.0]));
+    assert!(close(axis(&v, 3).unwrap(), [0.0, 0.0, 1.0]), "normalised");
+    assert!(close(axis(&v, 4).unwrap(), [0.6, 0.0, 0.8]));
+    assert_eq!(axis(&v, 5), None);
     // voxel x runs along world z (S), voxel y along world x (R), voxel z along world y (A)
     table("perm");
     let affine = [[0.0, 2.0, 0.0, 0.0], [0.0, 0.0, 2.0, 0.0], [2.0, 0.0, 0.0, 0.0]];
     let v = open(&image(d.path(), "perm.nii", 5, affine));
     assert_eq!(v.canon.src, [1, 2, 0]);
-    assert_eq!(v.direction_rgb(1), Some([0, 0, 255]), "voxel x is superior–inferior: blue");
-    assert_eq!(v.direction_rgb(2), Some([255, 0, 0]), "voxel y is left–right: red");
-    assert_eq!(v.direction_rgb(3), Some([0, 255, 0]), "voxel z is anterior–posterior: green");
+    assert!(close(axis(&v, 1).unwrap(), [0.0, 0.0, 1.0]), "voxel x is superior–inferior");
+    assert!(close(axis(&v, 2).unwrap(), [1.0, 0.0, 0.0]), "voxel y is left–right");
+    assert!(close(axis(&v, 3).unwrap(), [0.0, 1.0, 0.0]), "voxel z is anterior–posterior");
     // without a table, or without directions
     let v = open(&image(d.path(), "plain.nii", 5, ras()));
-    assert_eq!(v.direction_rgb(1), None);
+    assert_eq!(axis(&v, 1), None);
 }
 
 #[test]
@@ -180,7 +182,6 @@ fn directions_come_out_in_the_displayed_axes_whatever_the_storage() {
         assert_eq!(v.gradient_canon(0), None, "{name}: b0");
         assert!(close(v.gradient_canon(1).unwrap(), [0.6, 0.8, 0.0]), "{name}: {:?}", v.gradient_canon(1));
         assert!(close(v.gradient_canon(2).unwrap(), [0.0, 0.0, 1.0]), "{name}: normalised");
-        assert_eq!(v.direction_rgb(1), Some([153, 204, 0]));
     }
     // a voxel grid stored A-S-R (axes permuted): the vector is permuted like the image
     let mut asr = [[0.0; 4]; 3];
@@ -225,11 +226,10 @@ fn the_compass_shows_the_axis_on_screen() {
     assert_eq!(axis_glyph(co.0, co.1), '│');
     assert_eq!(in_plane(&v, 0, Plane::Axial, false), None, "b0");
     // the text: glyph and in-plane share, the glyph alone when narrow, nothing when narrower still
-    use voxbox::render::cmap::ColorMode;
     use voxbox::ui::gradients::compass;
-    let text = |w: usize| compass(&v, 1, Plane::Coronal, false, ColorMode::TrueColor, w).map(|l| l.to_string());
+    let text = |w: usize| compass(&v, 1, Plane::Coronal, false, w).map(|l| l.to_string());
     assert_eq!(text(10).as_deref(), Some(" g ─ 60% "));
     assert_eq!(text(8).as_deref(), Some(" g ─ "));
     assert_eq!(text(4), None);
-    assert_eq!(compass(&v, 0, Plane::Coronal, false, ColorMode::TrueColor, 99), None, "b0");
+    assert_eq!(compass(&v, 0, Plane::Coronal, false, 99), None, "b0");
 }

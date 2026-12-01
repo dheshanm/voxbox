@@ -1,5 +1,6 @@
-//! The gradients strip under the time-series plot (diffusion files with a `.bval` / `.bvec`): a b-value bar and a
-//! direction colour for every volume, on the plot's x axis, with the current volume highlighted.
+//! The gradients strip under the time-series plot (diffusion files with a `.bval` / `.bvec`): a b-value bar for
+//! every volume, on the plot's x axis, with the current volume highlighted. Directions are shown on the image panes
+//! instead, by the gradient compass on each pane's bottom edge.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -10,7 +11,6 @@ use super::panes::num;
 use super::{panel, theme, timeseries};
 use crate::app::{App, TsHit};
 use crate::render::Plane;
-use crate::render::cmap::term_color;
 use crate::vol::Volume;
 use crate::vol::gradients::Gradients;
 
@@ -19,10 +19,9 @@ const BAR_ROWS: u16 = 2;
 /// Bar glyphs, by eighths of a cell.
 const BARS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-/// Rows inside the strip: the b-value bars, a row of directions, or one line for a table that could not be read.
+/// Rows inside the strip: the b-value bars, or one line of text without usable b-values.
 fn rows(g: &Gradients) -> u16 {
-    let n = if g.has_bvals() { BAR_ROWS } else { 0 } + u16::from(g.bvecs.is_some());
-    n.max(1)
+    if g.has_bvals() { BAR_ROWS } else { 1 }
 }
 
 /// Rows for the strip (border included); 0 without a gradient table.
@@ -93,24 +92,15 @@ fn sources(g: &Gradients) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The key to the strip's rows, for the bottom edge: what the bars are and which axis each direction colour means
-/// (the pure colours, then examples of the mixes that directions between two axes get).
-fn legend(g: &Gradients, mode: crate::render::cmap::ColorMode) -> Vec<Span<'static>> {
+/// The key for the bottom edge: what the bars are, and where the directions are shown instead.
+fn legend(g: &Gradients) -> Vec<Span<'static>> {
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
     let mut spans = Vec::new();
     if g.has_bvals() {
         spans.extend([k("· bars "), Span::raw("b-value"), k(" ")]);
     }
     if g.bvecs.is_some() {
-        spans.extend([k("· colour "), Span::raw("direction")]);
-        for (rgb, axis) in [([255, 0, 0], "L–R"), ([0, 255, 0], "A–P"), ([0, 0, 255], "S–I")] {
-            spans.extend([Span::styled(" █ ", Style::new().fg(term_color(rgb, mode))), k(axis)]);
-        }
-        spans.push(Span::raw(" "));
-        for rgb in [[255, 255, 0], [255, 0, 255], [0, 255, 255]] {
-            spans.push(Span::styled("█", Style::new().fg(term_color(rgb, mode))));
-        }
-        spans.extend([k(" in between (mixed) · "), Span::styled("·", theme::dim()), k(" b0 ")]);
+        spans.extend([k("· direction "), Span::styled("g ╱", compass_style()), k(" on each image's edge ")]);
     }
     spans
 }
@@ -142,28 +132,16 @@ pub fn in_plane(vol: &Volume, t: usize, p: Plane, radiological: bool) -> Option<
     Some((dx, g[ay]))
 }
 
-/// The compass glyph's colour: direction colour `rgb` taken a third of the way to white.
-pub fn glyph_rgb(rgb: [u8; 3]) -> [u8; 3] {
-    rgb.map(|c| c + ((255 - c) as f64 / 3.0).round() as u8)
+/// The compass glyph's style: that of the panes' orientation letters, which it is read against.
+pub fn compass_style() -> Style {
+    Style::new().fg(theme::LABEL).add_modifier(Modifier::BOLD)
 }
 
 /// The gradient compass for pane `p`'s bottom edge: ` g ╲ 71% ` (the direction's axis on screen and how much of it
 /// lies in the plane), ` g ╲ ` if that is wider than `width`; None if neither fits or there is no direction.
-pub fn compass(
-    vol: &Volume,
-    t: usize,
-    p: Plane,
-    radiological: bool,
-    mode: crate::render::cmap::ColorMode,
-    width: usize,
-) -> Option<Line<'static>> {
+pub fn compass(vol: &Volume, t: usize, p: Plane, radiological: bool, width: usize) -> Option<Line<'static>> {
     let (dx, dy) = in_plane(vol, t, p, radiological)?;
-    // the strip's direction colour, lightened: a one-cell-thin line in pure blue is hard to see on a dark background
-    let rgb = glyph_rgb(vol.direction_rgb(t)?);
-    let glyph = Span::styled(
-        axis_glyph(dx, dy).to_string(),
-        Style::new().fg(term_color(rgb, mode)).add_modifier(Modifier::BOLD),
-    );
+    let glyph = Span::styled(axis_glyph(dx, dy).to_string(), compass_style());
     // explicit colours throughout: unstyled text would take the border's
     let pct = Span::styled(format!(" {:.0}% ", dx.hypot(dy).min(1.0) * 100.0), Style::new().fg(Color::Reset));
     let full = Line::from(vec![Span::styled(" g ", theme::dim()), glyph.clone(), pct]);
@@ -189,16 +167,10 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     let Some(g) = &vol.gradients else { return };
     let nt = vol.nt;
     let mut left = sources(g);
-    // the current volume, with its direction colour next to the numbers it comes from
-    let here = volume_label(vol, app.t).map(|l| {
-        let mut spans = vec![Span::styled(format!(" vol {} · {l} ", app.t), theme::bold())];
-        if let Some(rgb) = vol.direction_rgb(app.t).filter(|_| g.bvecs.is_some()) {
-            spans.push(Span::styled("█ ", Style::new().fg(term_color(rgb, app.mode))));
-        }
-        Line::from(spans)
-    });
-    // the key to the rows, when the bottom edge has room for it beside the files and the current volume
-    let key = legend(g, app.mode);
+    // the current volume
+    let here = volume_label(vol, app.t).map(|l| Line::styled(format!(" vol {} · {l} ", app.t), theme::bold()));
+    // the key, when the bottom edge has room for it beside the files and the current volume
+    let key = legend(g);
     let used = left.width() + here.as_ref().map_or(0, Line::width) + 2;
     if used + key.iter().map(Span::width).sum::<usize>() < r.width as usize {
         left.spans.extend(key);
@@ -214,9 +186,13 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     }
     let hit = TsHit { panel: r, graph, nt };
     app.hits.borrow_mut().grad = Some(hit);
-    if !g.has_bvals() && g.bvecs.is_none() {
-        let st = Style::new().fg(theme::CRIT);
-        f.buffer_mut().set_stringn(graph.x + 1, graph.y, "gradient table not usable", graph.width as usize - 1, st);
+    if !g.has_bvals() {
+        let (text, st) = if g.bvecs.is_some() {
+            ("no b-values; directions are on each image's edge", theme::dim())
+        } else {
+            ("gradient table not usable", Style::new().fg(theme::CRIT))
+        };
+        f.buffer_mut().set_stringn(graph.x + 1, graph.y, text, graph.width as usize - 1, st);
         return;
     }
     // the same columns as the plot above: the marker column shows the current volume
@@ -227,21 +203,10 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         let here = col == marker;
         let t = if here { app.t } else { hit.volume_at(col) };
         let bg = if here { Style::new().bg(theme::FAINT) } else { Style::new() };
-        let mut y = graph.y;
-        if let Some(b) = g.bvals.get(t) {
-            let color = if here { theme::WARN } else { shell_color(g, g.shell[t]) };
-            for ch in bar(*b, bmax, g.is_b0(t)) {
-                if y < graph.bottom() {
-                    buf[(col, y)].set_char(ch).set_style(bg.fg(color));
-                }
-                y += 1;
-            }
-        }
-        if g.bvecs.is_some() && y < graph.bottom() {
-            match vol.direction_rgb(t) {
-                Some(rgb) => buf[(col, y)].set_char('█').set_style(bg.fg(term_color(rgb, app.mode))),
-                None => buf[(col, y)].set_char('·').set_style(bg.fg(theme::DIM)),
-            };
+        let Some(b) = g.bvals.get(t) else { continue };
+        let color = if here { theme::WARN } else { shell_color(g, g.shell[t]) };
+        for (y, ch) in (graph.y..graph.bottom()).zip(bar(*b, bmax, g.is_b0(t))) {
+            buf[(col, y)].set_char(ch).set_style(bg.fg(color));
         }
     }
 }

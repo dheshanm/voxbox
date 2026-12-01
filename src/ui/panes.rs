@@ -247,7 +247,7 @@ pub fn draw_view<'a>(
     // cover it), right-aligned, leaving the corners and a cell of border either side
     if compass {
         let room = r.width.saturating_sub(6) as usize;
-        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, app.mode, room) {
+        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
             let w = l.width() as u16;
             buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
         }

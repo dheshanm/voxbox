@@ -142,13 +142,6 @@ impl Volume {
         Some(std::array::from_fn(|a| v[c.src[a]] / n * if c.flip[a] { -1.0 } else { 1.0 }))
     }
 
-    /// Colour of volume `t`'s diffusion direction in the displayed (RAS) axes: red = left–right, green =
-    /// anterior–posterior, blue = superior–inferior. None for b0 volumes and without directions. Signs don't matter
-    /// for the colour.
-    pub fn direction_rgb(&self, t: usize) -> Option<[u8; 3]> {
-        self.gradient_canon(t).map(|g| g.map(|x| (x.abs().min(1.0) * 255.0).round() as u8))
-    }
-
     /// Values at canonical position `c` in every volume (the voxel's time series).
     pub fn series(&self, c: [usize; 3]) -> Vec<f32> {
         (0..self.nt).map(|t| self.at(c, t)).collect()

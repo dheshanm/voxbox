@@ -1298,25 +1298,26 @@ fn gradients_strip_sits_under_the_plot_on_the_same_columns() {
     assert!(f.contains(PLOT), "{f}");
     assert!(f.contains("gradients · 3 shells · b0×2 · 1000×3 · 2000×3"), "{f}");
     assert!(f.contains(".bval + .bvec"), "{f}");
-    // the key to the rows is on the bottom edge
-    assert!(f.contains("· bars b-value · colour direction █ L–R █ A–P █ S–I ███ in between (mixed) · · b0"), "{f}");
+    // the key is on the bottom edge: directions are on the images, not in the strip
+    assert!(f.contains("· bars b-value · direction g ╱ on each image's edge "), "{f}");
+    assert!(!f.contains("L–R"), "no direction colours: {f}");
     let (ts, g) = (a.hits.borrow().ts.unwrap(), a.hits.borrow().grad.unwrap());
     assert_eq!(g.panel.y, ts.panel.bottom(), "directly under the plot");
     assert_eq!((g.graph.x, g.graph.width, g.nt), (ts.graph.x, ts.graph.width, ts.nt), "the plot's columns");
-    assert_eq!(g.graph.height, 3, "two rows of bars and one of directions");
+    assert_eq!(g.graph.height, 2, "two rows of bars");
     // bars: a sliver for b0, half height for b = 1000, full for the largest
     let cell = |t: usize, dy: u16| {
         let col = voxbox::ui::timeseries::marker_col(g.graph, t, 8);
         row(&f, g.graph.y + dy).chars().nth(col as usize).unwrap()
     };
-    assert_eq!((cell(4, 0), cell(4, 1), cell(4, 2)), (' ', '▁', '·'), "b0: a sliver and no direction");
-    assert_eq!((cell(1, 0), cell(1, 1), cell(1, 2)), (' ', '█', '█'), "b = 1000 of 2010");
+    assert_eq!((cell(4, 0), cell(4, 1)), (' ', '▁'), "b0: a sliver");
+    assert_eq!((cell(1, 0), cell(1, 1)), (' ', '█'), "b = 1000 of 2010");
     assert_eq!((cell(7, 0), cell(7, 1)), ('█', '█'), "the largest b-value fills the bar");
-    assert!(!frame(&a, 70, 44).contains("colour direction"), "left out when it doesn't fit");
+    assert!(!frame(&a, 70, 44).contains("on each image's edge"), "left out when it doesn't fit");
 }
 
 #[test]
-fn gradients_strip_colours_shells_and_directions() {
+fn gradients_strip_colours_shells() {
     use ratatui::style::Color;
     let a = app_dwi(BVAL, Some(BVEC));
     let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
@@ -1329,11 +1330,6 @@ fn gradients_strip_colours_shells_and_directions() {
     assert_eq!(fg(5, 1), fg(7, 1));
     assert_ne!(fg(1, 1), fg(5, 1));
     assert_eq!(fg(4, 1), voxbox::ui::theme::DIM);
-    // the phantom is stored LAS: voxel x is left–right (red), y anterior–posterior (green), z blue
-    assert_eq!(fg(1, 2), Color::Rgb(255, 0, 0));
-    assert_eq!(fg(2, 2), Color::Rgb(0, 255, 0));
-    assert_eq!(fg(3, 2), Color::Rgb(0, 0, 255));
-    assert_eq!(fg(5, 2), Color::Rgb(153, 0, 204));
     // the current volume (0) is highlighted
     assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 0, 8), g.graph.y + 1)].bg, voxbox::ui::theme::FAINT);
     assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 1, 8), g.graph.y + 1)].bg, Color::Reset);
@@ -1399,13 +1395,14 @@ fn gradients_without_directions_or_with_a_bad_table() {
     let g = a.hits.borrow().grad.unwrap();
     assert_eq!(g.graph.height, 2, "bars only");
     assert!(f.contains("gradients · 3 shells") && f.contains(" .bval ") && !f.contains(".bvec"), "{f}");
-    assert!(f.contains("· bars b-value") && !f.contains("colour direction"), "{f}");
+    assert!(f.contains("· bars b-value") && !f.contains("· direction"), "{f}");
     // a table of the wrong length is not drawn: the strip says why
     let a = app_dwi("0 1000 2000", Some(BVEC));
     let f = frame(&a, 140, 44);
     let g = a.hits.borrow().grad.unwrap();
     assert!(f.contains("gradients · directions only"), "{f}");
     assert!(f.contains("phantom_dwi.bval: 3 b-values for 8 volumes"), "{f}");
+    assert!(f.contains("no b-values; directions are on each image's edge"), "{f}");
     assert_eq!(g.graph.height, 1);
     let a = app_dwi("0 1000 2000", None);
     let f = frame(&a, 140, 44);
@@ -1469,19 +1466,16 @@ fn gradient_compass_on_the_pane_edges() {
 #[test]
 fn gradient_compass_colours_and_graphics_mode() {
     use ratatui::style::Color;
-    use voxbox::ui::gradients::glyph_rgb;
     let mut a = app_dwi(BVAL, Some(BVEC));
     press(&mut a, "Right Right Right");
-    // vol 3: superior, a vertical line on the coronal and sagittal views in a lightened blue
+    // vol 3: superior, a vertical line on the coronal and sagittal views, in the orientation letters' colour
     let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
     term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
     let buf = term.backend().buffer().clone();
     let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     let y = coronal.bottom() - 1;
     let x = (coronal.x..coronal.right()).find(|&x| buf[(x, y)].symbol() == "│").unwrap();
-    let [r, g, b] = glyph_rgb([0, 0, 255]);
-    assert_eq!(buf[(x, y)].fg, Color::Rgb(r, g, b));
-    assert_eq!((r, g, b), (85, 85, 255));
+    assert_eq!(buf[(x, y)].fg, voxbox::ui::theme::LABEL);
     assert_eq!(buf[(x + 2, y)].symbol(), "1", "the share follows: 100%");
     assert_eq!(buf[(x + 2, y)].fg, Color::Reset, "not the border's colour");
     // graphics mode: the images are still sent, and the compass sits on the border outside them
