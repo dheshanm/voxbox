@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use voxbox::app::{App, Meta, Purpose};
+use voxbox::app::{App, Meta, Purpose, Tab};
 use voxbox::load::{Loading, Msg};
 use voxbox::render::Plane;
 use voxbox::render::cmap::{ColorMode, Colormap, Window};
@@ -519,8 +519,8 @@ fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
     let files = a.files.clone();
     press(&mut a, "L a");
     assert_eq!(a.picker.as_ref().unwrap().purpose, Purpose::AddLayer);
-    // a directory: listed in the picker only
-    for c in dir.path().join("masks").display().to_string().chars() {
+    // a glob: what it finds is listed in the picker only
+    for c in dir.path().join("masks/*.nii").display().to_string().chars() {
         key(&mut a, KeyCode::Char(c), KeyModifiers::NONE);
     }
     press(&mut a, "Enter");
@@ -529,6 +529,7 @@ fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
     assert_eq!(a.files, files);
     assert_eq!((a.file_idx, a.want), (0, None));
     assert_eq!(a.picker_files().len(), 2);
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
     // Enter adds the selected one as a layer (and selects it once loaded)
     press(&mut a, "Enter");
     assert!(a.picker.is_none());
@@ -881,4 +882,96 @@ fn base_row_keys_in_the_layers_panel() {
     // v outside the panel works on the base too
     press(&mut a, "Esc v");
     assert!(!a.layers.base().visible);
+}
+
+/// Feed the browser the listing it asked for, as the main loop does.
+fn list(a: &mut App) {
+    let (dir, id) = a.want_listing.take().expect("a listing was asked for");
+    let r = voxbox::files::list_dir(&dir);
+    a.on_msg(Msg::Listed(id, dir, r));
+}
+
+/// Select the browser row named `name` (a directory ends in `/`).
+fn select(a: &mut App, name: &str) {
+    let text = draw(a, 120, 40);
+    let rows = a.browse_rows();
+    let p = a.picker.as_ref().unwrap();
+    let entries = p.browse.entries.as_ref().unwrap();
+    let i = rows
+        .iter()
+        .position(|r| matches!(r, voxbox::app::Row::Entry(i) if entries[*i].name == name))
+        .unwrap_or_else(|| panic!("{name} not listed:\n{text}"));
+    a.picker.as_mut().unwrap().sel = i;
+}
+
+#[test]
+fn adding_a_layer_by_browsing_starts_beside_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let base = dir.path().join("base.nii");
+    a.set_files(vec![base.clone()]);
+    a.want = None;
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let spec = Spec::new([24, 28, 26, 1], DType::U8, aff);
+    synth::write(&dir.path().join("mask.nii"), &spec, |i, _, _, _| (i > 10) as u8 as f64).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+    press(&mut a, "L a");
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!((p.purpose, p.tab), (Purpose::AddLayer, Tab::Browse));
+    assert_eq!(p.browse.dir, voxbox::app::absolute(dir.path()));
+    list(&mut a);
+    let text = draw(&a, 120, 40);
+    assert!(text.contains("mask.nii") && !text.contains("notes.txt"), "images only:\n{text}");
+    select(&mut a, "mask.nii");
+    press(&mut a, "Enter");
+    assert!(a.picker.is_none());
+    assert_eq!(a.files, [base], "adding a layer leaves the files alone");
+    let loads = a.begin_layer_loads();
+    assert_eq!(loads.len(), 1);
+    assert_eq!(loads[0].0.file_name().unwrap(), "mask.nii");
+    assert_eq!(a.browse_dir.as_deref(), Some(voxbox::app::absolute(dir.path()).as_path()));
+}
+
+#[test]
+fn t_picks_a_colour_table_for_a_labels_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let seg = write(dir.path(), "seg.nii", [24, 28, 26], DType::I16, aff, block_label);
+    a.layers.push(Layer::labels(seg, Lut::default()));
+    let stat = write(dir.path(), "stat.nii", [24, 28, 26], DType::F32, aff, |i, _, _| i as f64 * 0.37);
+    a.layers.push(Layer::scalar(stat));
+    std::fs::create_dir(dir.path().join("tables")).unwrap();
+    std::fs::write(dir.path().join("tables/good.txt"), "0 Unknown 0 0 0 0\n1 Left-Thing 255 0 0 0\n").unwrap();
+    std::fs::write(dir.path().join("tables/bad.lut"), "not a table\n").unwrap();
+    std::fs::write(dir.path().join("tables/img.nii"), "").unwrap();
+
+    // the scalar layer has no table
+    press(&mut a, "L");
+    a.sel = 2;
+    press(&mut a, "T");
+    assert!(a.picker.is_none());
+    // the labels layer: the browser opens beside its image, listing tables
+    a.sel = 1;
+    press(&mut a, "T");
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!((p.purpose, p.tab), (Purpose::Lut(0), Tab::Browse));
+    assert!(!a.has_files_tab(), "a table is only browsed for");
+    list(&mut a);
+    select(&mut a, "tables");
+    key(&mut a, KeyCode::Right, KeyModifiers::NONE);
+    list(&mut a);
+    let text = draw(&a, 120, 40);
+    assert!(text.contains("good.txt") && text.contains("bad.lut") && !text.contains("img.nii"), "{text}");
+    // a file that isn't a table: the error is shown and the picker stays
+    select(&mut a, "bad.lut");
+    press(&mut a, "Enter");
+    let p = a.picker.as_ref().expect("still open");
+    assert!(p.note.as_ref().is_some_and(|(e, err)| *err && e.contains("bad.lut")), "{:?}", p.note);
+    select(&mut a, "good.txt");
+    press(&mut a, "Enter");
+    assert!(a.picker.is_none());
+    let Style::Labels { lut, .. } = &a.layers.list()[0].style else { panic!("labels") };
+    assert_eq!(lut.source.as_deref(), Some(dir.path().join("tables/good.txt").as_path()));
+    assert_eq!(lut.name(1), Some("Left-Thing"));
 }

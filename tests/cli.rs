@@ -20,7 +20,7 @@ fn start_up_options() {
     assert_eq!(a.files, [std::path::PathBuf::from("f.nii")]);
     let a = parse(&["a.nii", "b.nii.gz", "--vol", "1", "c.hdr"]).unwrap();
     assert_eq!(a.files.len(), 3);
-    assert!(parse(&[]).is_err(), "a file is required");
+    assert!(parse(&[]).unwrap().files.is_empty(), "no files: voxbox starts in the file browser");
     assert!(parse(&["--detect"]).is_ok());
 
     let a = parse(&["--at=-1,2,3", "f.nii"]).unwrap();
@@ -88,7 +88,7 @@ fn man_page_has_options_keys_and_examples() {
     for section in ["NAME", "SYNOPSIS", "OPTIONS", "KEYS", "EXAMPLES", "VERSION"] {
         assert!(s.contains(&format!(".SH {section}")), "{section}");
     }
-    for needle in ["\\-\\-window", "\\-\\-completions", "next / previous file", "pick a file, dir or glob", "General"] {
+    for needle in ["\\-\\-window", "\\-\\-completions", "next / previous file", "pick a file, or browse", "General"] {
         assert!(s.contains(needle), "{needle}");
     }
     assert!(parse(&["--man"]).unwrap().man);

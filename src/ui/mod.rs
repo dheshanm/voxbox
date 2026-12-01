@@ -66,9 +66,9 @@ pub fn draw(f: &mut Frame, app: &App) {
                 Line::from(""),
                 Line::styled(e.clone(), Style::new().fg(theme::CRIT)),
             ];
-            if app.files.len() > 1 {
-                lines.extend([Line::from(""), Line::styled("n / p: next / previous file · o: pick one", theme::dim())]);
-            }
+            let hint =
+                if app.files.len() > 1 { "n / p: next / previous file · o: pick one" } else { "o: pick a file" };
+            lines.extend([Line::from(""), Line::styled(hint, theme::dim())]);
             let r = centered(body, 80, lines.len() as u16 + 3);
             let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("error"));
             f.render_widget(p, r);
@@ -82,6 +82,17 @@ pub fn draw(f: &mut Frame, app: &App) {
                 .ratio(l.fraction())
                 .label(format!("{:.0}% of {mb:.1} MB", l.fraction() * 100.0));
             f.render_widget(g, r);
+        }
+        // nothing to show (started without files, or waiting for the first one)
+        (None, None, None) if app.want.is_none() => {
+            let lines = vec![
+                Line::styled("no file open", theme::bold()),
+                Line::from(""),
+                Line::from(vec![Span::styled("o", theme::key()), Span::styled("  open a file", theme::dim())]),
+                Line::from(vec![Span::styled("q", theme::key()), Span::styled("  quit", theme::dim())]),
+            ];
+            let r = centered(body, 40, lines.len() as u16 + 2);
+            f.render_widget(Paragraph::new(lines).block(panel("voxbox")), r);
         }
         (None, None, None) => {}
     }
@@ -236,7 +247,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
         let mut h = vec![("↑↓", "select"), ("Space", "show"), ("+ -", "opacity")];
         if app.selected().is_some_and(|l| l.style.is_labels()) {
-            h.push(("e", "outline"));
+            h.extend([("e", "outline"), ("T", "table")]);
         }
         h.extend([("a", "add"), ("d", "remove"), ("Tab", "panes"), ("Esc", "close")]);
         h
@@ -253,6 +264,8 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
             ("z", "all panes"),
             ("c w b", "display"),
         ]
+    } else if app.vol.is_none() {
+        vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
         let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
         if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
@@ -273,6 +286,9 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
             ("w b", "window"),
             ("x", "hide"),
         ]);
+        if app.files.len() < 2 {
+            h.push(("o", "open"));
+        }
         if app.gfx.is_some() {
             h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
         }
@@ -316,7 +332,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("← →  h l", "previous / next volume (4D)"),
             ("[ ]", "±10 volumes"),
             ("n p", "next / previous file"),
-            ("o", "pick a file, dir or glob"),
+            ("o", "pick a file, or browse"),
             ("click, drag", "put the cursor there"),
             ("wheel", "step slices in that pane"),
         ],

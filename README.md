@@ -24,7 +24,7 @@ without X11 forwarding or a desktop session.
 - **Header and sidecar panels:** every NIfTI header field spelled out, and the BIDS JSON sidecar (with inherited
   sidecars) with the fields people check first: TR, TE, phase encoding, slice timing.
 - **Many files at once** for QC: `n` / `p` step through them at the same world position; `o` opens a picker that
-  filters the list or takes a new path, directory or glob.
+  filters the list, browses folders, or takes a new path or glob. Run `voxbox` with no arguments to browse for a file.
 - **Scriptable:** `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
 
 Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), every common datatype, and FreeSurfer
@@ -83,6 +83,7 @@ Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxb
 ## Usage
 
 ```sh
+voxbox                                      # no file: browse for one
 voxbox sub-01_T1w.nii.gz                    # one image
 voxbox sub-01_task-rest_bold.nii.gz         # 4D: ← → step through volumes
 voxbox sub-*/anat/*T1w.nii.gz               # several files: n / p step through them, o picks one
@@ -98,7 +99,7 @@ voxbox --detect                             # what your terminal supports
 |---|---|---|---|
 | `↑` `↓` | slice | `Tab` `1` `2` `3` | switch pane |
 | `←` `→` | volume (4D) | `z` `+` `-` | zoom |
-| `n` `p` `o` | next / previous / pick file | `c` | colour map |
+| `n` `p` `o` | next / previous / pick or browse file | `c` | colour map |
 | `i` / `j` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |

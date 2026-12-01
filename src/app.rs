@@ -1,7 +1,7 @@
 //! Application state, keys and mouse. Drawing lives in `ui`; loading in `load`.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -141,18 +141,55 @@ enum Drag {
     Volume,
 }
 
-/// The file picker (`o`): filter the files to choose one, or type a path, directory or glob for a new list.
+/// The file picker (`o`, cold open, `a` and `T` in the layers panel): a list of files to filter (the session's, or
+/// what a glob found), or a directory browser, read one directory at a time.
 #[derive(Debug, Clone, Default)]
 pub struct Picker {
     pub query: String,
-    /// Selected row of `App::picker_matches`.
+    /// Selected row of `App::picker_matches` (Files tab) or `App::browse_rows` (Browse tab).
     pub sel: usize,
     /// The outcome of the last path / glob (`true`: an error), shown under the input.
     pub note: Option<(String, bool)>,
     pub purpose: Purpose,
-    /// `AddLayer`: the files a typed directory or glob found (None: the session's files). The session's own list
+    pub tab: Tab,
+    /// `AddLayer`: the files a typed glob (or `Ctrl-O`) found (None: the session's files). The session's own list
     /// is never changed from here.
     pub list: Option<Vec<PathBuf>>,
+    pub browse: Browser,
+}
+
+/// Which list the picker shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    /// The session's files (or, adding a layer, what a glob found), filtered by the query.
+    #[default]
+    Files,
+    /// One directory's entries, filtered by the query.
+    Browse,
+}
+
+/// The picker's directory browser.
+#[derive(Debug, Clone, Default)]
+pub struct Browser {
+    /// The directory shown (absolute).
+    pub dir: PathBuf,
+    /// Its entries; None while they are being read.
+    pub entries: Option<Vec<crate::files::Entry>>,
+    /// Why the directory could not be read.
+    pub error: Option<String>,
+    /// Id of the listing asked for last (`App::want_listing`); older listings are dropped.
+    pub id: u64,
+    /// Select this entry once the listing arrives (the directory we came up from).
+    pub reselect: Option<PathBuf>,
+}
+
+/// A row of the directory browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    /// `..`: the parent directory.
+    Parent,
+    /// `Browser::entries[i]`.
+    Entry(usize),
 }
 
 /// What the picker's choice is for.
@@ -163,6 +200,8 @@ pub enum Purpose {
     Open,
     /// Add it as a layer over the current image (`a` in the layers panel).
     AddLayer,
+    /// Use it as the colour table of this labels layer (`layers[i]`; `T` in the layers panel).
+    Lut(usize),
 }
 
 /// A layer being loaded.
@@ -255,6 +294,12 @@ pub struct App {
     /// A path, directory or glob typed in the picker, for the main loop to expand (`files::expand`), which then
     /// calls `on_expanded`.
     pub expand: Option<String>,
+    /// A directory for the main loop to list (`load::start_listing`), and the listing's id; the result comes back
+    /// as `Msg::Listed`.
+    pub want_listing: Option<(PathBuf, u64)>,
+    next_list_id: u64,
+    /// The last directory browsed for a file or layer, where the browser opens next time.
+    pub browse_dir: Option<PathBuf>,
     /// Time-series plot under the image for 4D files (`t` toggles).
     pub show_ts: bool,
     drag: Option<Drag>,
@@ -308,6 +353,9 @@ impl App {
             carry: None,
             picker: None,
             expand: None,
+            want_listing: None,
+            next_list_id: 0,
+            browse_dir: None,
             show_ts: true,
             drag: None,
             layers: Layers::default(),
@@ -350,6 +398,8 @@ impl App {
         let id = match m {
             Msg::LayerLoaded(id, v) => return self.on_layer(id, Ok(v)),
             Msg::LayerFailed(id, e) => return self.on_layer(id, Err(e)),
+            // listings neither: they belong to the picker
+            Msg::Listed(id, dir, r) => return self.on_listed(id, dir, r),
             Msg::Loaded(id, _) | Msg::Failed(id, _) => id,
         };
         if id != self.load_id {
@@ -362,7 +412,7 @@ impl App {
         match m {
             Msg::Loaded(_, v) => self.set_volume(v),
             Msg::Failed(_, e) => self.error = Some(e),
-            Msg::LayerLoaded(..) | Msg::LayerFailed(..) => {}
+            Msg::LayerLoaded(..) | Msg::LayerFailed(..) | Msg::Listed(..) => {}
         }
     }
 
@@ -513,7 +563,12 @@ impl App {
                     *outline = !*outline;
                 }
             }
-            KeyCode::Char('a') => self.open_picker(Purpose::AddLayer),
+            KeyCode::Char('a') if self.vol.is_some() => self.open_picker(Purpose::AddLayer),
+            KeyCode::Char('T') => {
+                if let Some(i) = overlay.filter(|&i| self.layers.get(i).is_some_and(|l| l.style.is_labels())) {
+                    self.open_picker(Purpose::Lut(i));
+                }
+            }
             KeyCode::Char('d') | KeyCode::Delete => {
                 // the base can't be removed (it is the image being viewed)
                 if let Some(i) = overlay {
@@ -560,25 +615,187 @@ impl App {
 
     /// Indices of the files that match the picker's query: every word, ignoring case, appears in the path.
     pub fn picker_matches(&self) -> Vec<usize> {
-        let q = self.picker.as_ref().map(|p| p.query.to_lowercase()).unwrap_or_default();
-        let words: Vec<&str> = q.split_whitespace().collect();
+        let q = self.picker.as_ref().map(|p| p.query.as_str()).unwrap_or_default();
         let files = self.picker_files();
-        (0..files.len())
-            .filter(|&i| {
-                let path = files[i].to_string_lossy().to_lowercase();
-                words.iter().all(|w| path.contains(w))
-            })
-            .collect()
+        (0..files.len()).filter(|&i| words_match(q, &files[i].to_string_lossy())).collect()
     }
 
-    /// The files the picker lists: its own (adding a layer from a typed directory / glob) or the session's.
+    /// The files the picker lists: its own (adding a layer from a typed glob) or the session's.
     pub fn picker_files(&self) -> &[PathBuf] {
         self.picker.as_ref().and_then(|p| p.list.as_deref()).unwrap_or(&self.files)
     }
 
-    fn open_picker(&mut self, purpose: Purpose) {
-        let sel = if purpose == Purpose::Open { self.file_idx } else { 0 };
+    /// The browser's rows: `..` (while nothing is typed), then the directories and the files the picker is for
+    /// (images, or colour tables for `T`) whose name has every word of the query. Hidden entries are listed once
+    /// the query starts with `.`; a query that is a path filters out everything (Enter goes there).
+    pub fn browse_rows(&self) -> Vec<Row> {
+        let Some(p) = &self.picker else { return Vec::new() };
+        let Some(entries) = &p.browse.entries else { return Vec::new() };
+        let q = p.query.trim();
+        if looks_like_path(q) {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if q.is_empty() && p.browse.dir.parent().is_some() {
+            rows.push(Row::Parent);
+        }
+        let hidden = q.starts_with('.');
+        for (i, e) in entries.iter().enumerate() {
+            let wanted = e.is_dir || wanted_file(p.purpose, &e.path);
+            if wanted && (hidden || !e.hidden()) && words_match(q, &e.name) {
+                rows.push(Row::Entry(i));
+            }
+        }
+        rows
+    }
+
+    /// Rows in the picker's current tab.
+    fn picker_rows(&self) -> usize {
+        match self.picker.as_ref().map(|p| p.tab) {
+            Some(Tab::Browse) => self.browse_rows().len(),
+            Some(Tab::Files) => self.picker_matches().len(),
+            None => 0,
+        }
+    }
+
+    /// Whether the picker has a list of files besides the browser (`Tab` switches): the session's files when
+    /// opening, those or a glob's when adding a layer; never for a colour table.
+    pub fn has_files_tab(&self) -> bool {
+        match self.picker.as_ref() {
+            Some(p) => match p.purpose {
+                Purpose::Open => !self.files.is_empty(),
+                Purpose::AddLayer => p.list.is_some() || !self.files.is_empty(),
+                Purpose::Lut(_) => false,
+            },
+            None => false,
+        }
+    }
+
+    /// Open the picker: on the session's files when there are several to choose from (`o`), otherwise on the
+    /// directory browser.
+    pub fn open_picker(&mut self, purpose: Purpose) {
+        let files_tab = purpose == Purpose::Open && self.files.len() > 1;
+        let sel = if files_tab { self.file_idx } else { 0 };
         self.picker = Some(Picker { sel, purpose, ..Picker::default() });
+        if !files_tab {
+            self.browse_start();
+        }
+    }
+
+    /// Show the browser where it starts: the colour table's (or the labels image's) directory for `T`; the current
+    /// file's for a layer; otherwise the last directory browsed, else the current file's (with that file selected),
+    /// else the working directory.
+    fn browse_start(&mut self) {
+        let Some(p) = &self.picker else { return };
+        let current = self.files.get(self.file_idx).map(|f| absolute(f));
+        let (dir, reselect) = match p.purpose {
+            Purpose::Lut(i) => {
+                let near = self.layers.get(i).map(|l| match &l.style {
+                    Style::Labels { lut: crate::render::layer::Lut { source: Some(s), .. }, .. } => absolute(s),
+                    _ => absolute(&l.vol.path),
+                });
+                (near.as_deref().and_then(Path::parent).map(Path::to_path_buf), near)
+            }
+            // layers usually sit beside the base image
+            Purpose::AddLayer if current.is_some() => {
+                (current.as_deref().and_then(Path::parent).map(Path::to_path_buf), None)
+            }
+            _ => match &self.browse_dir {
+                Some(d) => (Some(d.clone()), current.filter(|f| f.parent() == Some(d))),
+                None => (current.as_deref().and_then(Path::parent).map(Path::to_path_buf), current),
+            },
+        };
+        let dir = dir.unwrap_or_else(|| absolute(Path::new(".")));
+        self.navigate(dir, reselect);
+    }
+
+    /// Show `dir` in the browser: its entries are asked for (`want_listing`), and `reselect` is selected once they
+    /// arrive.
+    fn navigate(&mut self, dir: PathBuf, reselect: Option<PathBuf>) {
+        let Some(p) = self.picker.as_mut() else { return };
+        self.next_list_id += 1;
+        let id = self.next_list_id;
+        p.tab = Tab::Browse;
+        p.browse = Browser { dir: dir.clone(), entries: None, error: None, id, reselect };
+        p.query.clear();
+        p.sel = 0;
+        p.note = None;
+        self.want_listing = Some((dir, id));
+    }
+
+    /// A directory listing arrived; one for a directory the browser has since left is dropped.
+    fn on_listed(&mut self, id: u64, _dir: PathBuf, r: Result<Vec<crate::files::Entry>, String>) {
+        let Some(p) = self.picker.as_mut() else { return };
+        if p.browse.id != id {
+            return;
+        }
+        match r {
+            Ok(entries) => p.browse.entries = Some(entries),
+            Err(e) => {
+                p.browse.entries = Some(Vec::new());
+                p.browse.error = Some(e);
+            }
+        }
+        let target = p.browse.reselect.take();
+        let rows = self.browse_rows();
+        let Some(p) = self.picker.as_mut() else { return };
+        let entries = p.browse.entries.as_deref().unwrap_or_default();
+        let found = target.and_then(|t| rows.iter().position(|r| matches!(r, Row::Entry(i) if entries[*i].path == t)));
+        // the directory we came from; else the first entry rather than `..`, so `→ → →` goes down (unless a key
+        // has already moved the selection)
+        match found {
+            Some(r) => p.sel = r,
+            None if p.sel == 0 && rows.first() == Some(&Row::Parent) && rows.len() > 1 => p.sel = 1,
+            None => {}
+        }
+    }
+
+    /// The browser goes up a directory, selecting the one it came from.
+    fn browse_up(&mut self) {
+        let Some(p) = &self.picker else { return };
+        let dir = p.browse.dir.clone();
+        if let Some(parent) = dir.parent() {
+            self.navigate(parent.to_path_buf(), Some(dir));
+        }
+    }
+
+    /// The selected browser row (`→` / Enter): a directory (or `..`) is entered, a file chosen.
+    fn browse_activate(&mut self) {
+        let rows = self.browse_rows();
+        let Some(p) = &self.picker else { return };
+        let entry = match rows.get(p.sel) {
+            Some(Row::Parent) => return self.browse_up(),
+            Some(Row::Entry(i)) => p.browse.entries.as_ref().map(|e| e[*i].clone()),
+            None => None,
+        };
+        match entry {
+            Some(e) if e.is_dir => self.navigate(e.path, None),
+            Some(e) => self.choose(e.path),
+            _ => {}
+        }
+    }
+
+    /// `Tab`: switch between the files and the browser (opened where it starts the first time).
+    fn switch_tab(&mut self) {
+        if !self.has_files_tab() {
+            return;
+        }
+        let file_idx = self.file_idx;
+        let Some(p) = self.picker.as_mut() else { return };
+        p.query.clear();
+        p.note = None;
+        match p.tab {
+            Tab::Browse => {
+                p.tab = Tab::Files;
+                p.sel = if p.purpose == Purpose::Open { file_idx } else { 0 };
+            }
+            // never browsed yet (listing ids start at 1)
+            Tab::Files if p.browse.id == 0 => self.browse_start(),
+            Tab::Files => {
+                p.tab = Tab::Browse;
+                p.sel = 0;
+            }
+        }
     }
 
     fn close_picker(&mut self) {
@@ -588,20 +805,25 @@ impl App {
     }
 
     fn picker_key(&mut self, k: KeyEvent) {
-        let n = self.picker_matches().len();
+        let n = self.picker_rows();
         let Some(p) = self.picker.as_mut() else { return };
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let browse = p.tab == Tab::Browse;
         let step = |sel: usize, d: isize| (sel as isize + d).clamp(0, n.saturating_sub(1) as isize) as usize;
         match k.code {
             KeyCode::Esc => self.close_picker(),
             KeyCode::Enter => self.picker_submit(),
+            KeyCode::Tab | KeyCode::BackTab => self.switch_tab(),
             KeyCode::Up => p.sel = step(p.sel, -1),
-            KeyCode::Down | KeyCode::Tab => p.sel = step(p.sel, 1),
-            KeyCode::BackTab => p.sel = step(p.sel, -1),
+            KeyCode::Down => p.sel = step(p.sel, 1),
             KeyCode::PageUp => p.sel = step(p.sel, -10),
             KeyCode::PageDown => p.sel = step(p.sel, 10),
             KeyCode::Home => p.sel = 0,
             KeyCode::End => p.sel = n.saturating_sub(1),
+            KeyCode::Left if browse => self.browse_up(),
+            KeyCode::Right if browse => self.browse_activate(),
+            KeyCode::Backspace if browse && p.query.is_empty() => self.browse_up(),
+            KeyCode::Char('o') if ctrl => self.expand_here(),
             KeyCode::Char('u') if ctrl => {
                 p.query.clear();
                 p.sel = 0;
@@ -619,63 +841,136 @@ impl App {
         }
     }
 
-    /// Enter: open the selected file; or, for a glob or a query no file matches, ask for that path to be expanded.
-    /// Adding a layer, a typed file is added as it is.
-    fn picker_submit(&mut self) {
-        let matches = self.picker_matches();
+    /// `Ctrl-O` in the browser: every image under the selected directory (or the one shown), searched recursively,
+    /// becomes the file list (adding a layer: the picker's own list).
+    fn expand_here(&mut self) {
+        let rows = self.browse_rows();
         let Some(p) = &self.picker else { return };
-        let q = p.query.trim();
-        if p.purpose == Purpose::AddLayer {
-            let path = PathBuf::from(q);
-            let chosen = if !q.is_empty() && path.is_file() {
-                Some(path)
-            } else if !q.is_empty() && (crate::files::is_glob(q) || matches.is_empty()) {
-                self.expand = Some(q.to_string());
-                return;
+        if p.tab != Tab::Browse || matches!(p.purpose, Purpose::Lut(_)) {
+            return;
+        }
+        let entries = p.browse.entries.as_deref().unwrap_or_default();
+        let dir = match rows.get(p.sel) {
+            Some(Row::Entry(i)) if entries[*i].is_dir => entries[*i].path.clone(),
+            _ => p.browse.dir.clone(),
+        };
+        self.expand = Some(dir.to_string_lossy().into_owned());
+    }
+
+    /// Enter. Browser: enter the selected directory or choose the file; a typed path is gone to. Files: open the
+    /// selected file; or, for a glob or a query no file matches, take the query as a path.
+    fn picker_submit(&mut self) {
+        let Some(p) = &self.picker else { return };
+        let q = p.query.trim().to_string();
+        if p.tab == Tab::Browse {
+            if looks_like_path(&q) || (!q.is_empty() && self.browse_rows().is_empty()) {
+                self.submit_path(&q);
             } else {
-                matches.get(p.sel).map(|&i| self.picker_files()[i].clone())
-            };
-            if let Some(path) = chosen {
-                self.add_layer(LayerSpec::new(path, Kind::Auto), true);
-                self.close_picker();
+                self.browse_activate();
             }
             return;
         }
-        if !q.is_empty() && (crate::files::is_glob(q) || matches.is_empty()) {
-            self.expand = Some(q.to_string());
+        let matches = self.picker_matches();
+        // adding a layer, a file named outright is taken as it is (opening, the highlighted file wins)
+        let named = p.purpose == Purpose::AddLayer && Path::new(&q).is_file();
+        if !q.is_empty() && (crate::files::is_glob(&q) || matches.is_empty() || named) {
+            self.submit_path(&q);
             return;
         }
-        if let Some(&i) = matches.get(p.sel) {
-            self.want = (i != self.file_idx).then_some(i);
-            self.close_picker();
+        let Some(&i) = matches.get(p.sel) else { return };
+        match p.purpose {
+            Purpose::Open => {
+                self.want = (i != self.file_idx).then_some(i);
+                self.close_picker();
+            }
+            _ => {
+                let path = self.picker_files()[i].clone();
+                self.choose(path);
+            }
         }
     }
 
-    /// The files a path / directory / glob from the picker expanded to: they replace the list. The file shown stays
-    /// if it is among them; otherwise the first one opens. The picker stays open to choose from the new list.
+    /// A path typed in the picker (`~` allowed; relative to the directory browsed, or in the files tab to the
+    /// working directory): a directory is browsed, a file chosen, a glob (or anything else) expanded.
+    fn submit_path(&mut self, q: &str) {
+        let Some(p) = self.picker.as_mut() else { return };
+        let mut path = crate::files::tilde(q);
+        if p.tab == Tab::Browse && path.is_relative() {
+            path = normalize(&p.browse.dir.join(path));
+        }
+        if !crate::files::is_glob(q) && path.is_dir() {
+            self.navigate(absolute(&path), None);
+        } else if !crate::files::is_glob(q) && path.is_file() {
+            self.choose(path);
+        } else if matches!(p.purpose, Purpose::Lut(_)) {
+            let why = if crate::files::is_glob(q) { "a colour table is one file" } else { "no such file" };
+            p.note = Some((format!("{q}: {why}"), true));
+        } else {
+            self.expand = Some(if p.tab == Tab::Browse { path.to_string_lossy().into_owned() } else { q.to_string() });
+        }
+    }
+
+    /// The picker's choice: a file to show (appended to the session's files unless already there), a layer to add,
+    /// or a colour table for a labels layer.
+    fn choose(&mut self, path: PathBuf) {
+        let Some(purpose) = self.picker.as_ref().map(|p| p.purpose) else { return };
+        let abs = absolute(&path);
+        match purpose {
+            Purpose::Open => {
+                let i = match self.files.iter().position(|f| absolute(f) == abs) {
+                    Some(i) => i,
+                    None => {
+                        self.files.push(path);
+                        self.files.len() - 1
+                    }
+                };
+                let shown = self.vol.is_some() || self.loading.is_some();
+                self.want = (i != self.file_idx || !shown).then_some(i);
+            }
+            Purpose::AddLayer => self.add_layer(LayerSpec::new(path, Kind::Auto), true),
+            Purpose::Lut(i) => match crate::render::layer::Lut::read(&path) {
+                Ok(table) => {
+                    if let Some(Layer { style: Style::Labels { lut, .. }, .. }) = self.layers.get_mut(i) {
+                        *lut = table;
+                    }
+                }
+                Err(e) => {
+                    if let Some(p) = self.picker.as_mut() {
+                        p.note = Some((e, true));
+                    }
+                    return;
+                }
+            },
+        }
+        if !matches!(purpose, Purpose::Lut(_)) {
+            self.browse_dir = abs.parent().map(Path::to_path_buf);
+        }
+        self.close_picker();
+    }
+
+    /// The files a path / directory / glob from the picker expanded to, shown in the files tab. Opening, they replace
+    /// the session's list: the file shown stays if it is among them; otherwise the first one opens. The picker stays
+    /// open to choose from the new list.
     pub fn on_expanded(&mut self, r: Result<Vec<PathBuf>, String>) {
         let Some(p) = self.picker.as_mut() else { return };
-        if p.purpose == Purpose::AddLayer {
-            // the picker's own list: the session's files are left alone
-            match r {
-                Err(e) => p.note = Some((e, true)),
-                Ok(list) => {
-                    let n = list.len();
-                    p.note = Some((format!("{n} file{}", if n == 1 { "" } else { "s" }), false));
-                    p.query.clear();
-                    p.sel = 0;
-                    p.list = Some(list);
-                }
+        let list = match r {
+            Err(e) => {
+                p.note = Some((e, true));
+                return;
             }
-            return;
-        }
-        match r {
-            Err(e) => p.note = Some((e, true)),
-            Ok(list) => {
-                let n = list.len();
-                let more = if n >= crate::files::MAX_FILES { " (stopped there)" } else { "" };
-                p.note = Some((format!("{n} file{}{more}", if n == 1 { "" } else { "s" }), false));
-                p.query.clear();
+            Ok(list) => list,
+        };
+        let n = list.len();
+        let more = if n >= crate::files::MAX_FILES { " (stopped there)" } else { "" };
+        p.note = Some((format!("{n} file{}{more}", if n == 1 { "" } else { "s" }), false));
+        p.query.clear();
+        p.sel = 0;
+        p.tab = Tab::Files;
+        match p.purpose {
+            // the picker's own list: the session's files are left alone
+            Purpose::AddLayer => p.list = Some(list),
+            Purpose::Lut(_) => {}
+            Purpose::Open => {
                 let current = self.files.get(self.file_idx).and_then(|f| list.iter().position(|g| g == f));
                 self.files = list;
                 match current {
@@ -688,9 +983,7 @@ impl App {
                         self.want = Some(0);
                     }
                 }
-                if let Some(p) = self.picker.as_mut() {
-                    p.sel = self.file_idx;
-                }
+                p.sel = self.file_idx;
             }
         }
     }
@@ -1323,4 +1616,44 @@ impl Settle {
             false
         }
     }
+}
+
+/// Every word of `q`, ignoring case, appears in `s`.
+fn words_match(q: &str, s: &str) -> bool {
+    let s = s.to_lowercase();
+    q.to_lowercase().split_whitespace().all(|w| s.contains(w))
+}
+
+/// A query the browser takes as a path rather than a filter: it has a `/` or a glob, or starts with `~`.
+fn looks_like_path(q: &str) -> bool {
+    q.contains('/') || q.starts_with('~') || crate::files::is_glob(q)
+}
+
+/// Files the browser lists for this purpose (directories are always listed).
+fn wanted_file(purpose: Purpose, p: &Path) -> bool {
+    match purpose {
+        Purpose::Lut(_) => crate::files::is_table(p),
+        _ => crate::files::is_image(p),
+    }
+}
+
+/// `p` made absolute (against the working directory) with `.` and `..` resolved by name, as a shell's `cd` does.
+pub fn absolute(p: &Path) -> PathBuf {
+    normalize(&std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
+}
+
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }

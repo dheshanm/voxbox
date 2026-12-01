@@ -16,13 +16,9 @@ use crate::render::layer::{Kind, LayerSpec};
 #[command(name = "voxbox", version = crate::VERSION, about)]
 pub struct Args {
     /// Images to open (.nii, .nii.gz, .hdr, .img), directories (searched recursively) or quoted globs
-    /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one.
-    #[arg(
-        value_name = "FILE",
-        required_unless_present_any = ["detect", "completions", "man"],
-        num_args = 1..,
-        value_hint = clap::ValueHint::AnyPath
-    )]
+    /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one. With none,
+    /// voxbox starts in a file browser.
+    #[arg(value_name = "FILE", value_hint = clap::ValueHint::AnyPath)]
     pub files: Vec<PathBuf>,
 
     /// Start with the cursor at this world position in mm (scanner/template space), e.g. `--at -42,-20,10`,
@@ -144,6 +140,7 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     }
     r.control("SH", ["EXAMPLES"]);
     for (cmd, what) in [
+        ("voxbox", "Browse for an image, starting in the current directory."),
         ("voxbox sub-01_T1w.nii.gz", "View one image."),
         ("voxbox sub-*/anat/*T1w.nii.gz", "Step through several files with n and p; o picks one."),
         ("voxbox --at -42,-20,10 --cmap hot zstat1.nii.gz", "Start at a world position (mm) with a colour map."),

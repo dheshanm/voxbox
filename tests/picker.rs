@@ -1,0 +1,301 @@
+//! The picker's directory browser: cold open, moving around, filtering, choosing, and the files tab beside it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use voxbox::app::{App, Purpose, Row, Tab, absolute};
+use voxbox::files::Entry;
+use voxbox::load::{Loading, Msg};
+use voxbox::render::cmap::ColorMode;
+
+fn key(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+    a.handle_key(KeyEvent::new(code, mods));
+}
+
+fn press(a: &mut App, keys: &str) {
+    for k in keys.split_whitespace() {
+        let code = match k {
+            "Tab" => KeyCode::Tab,
+            "Up" => KeyCode::Up,
+            "Down" => KeyCode::Down,
+            "Left" => KeyCode::Left,
+            "Right" => KeyCode::Right,
+            "Enter" => KeyCode::Enter,
+            "Esc" => KeyCode::Esc,
+            "Backspace" => KeyCode::Backspace,
+            s => KeyCode::Char(s.chars().next().unwrap()),
+        };
+        key(a, code, KeyModifiers::NONE);
+    }
+}
+
+fn type_text(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+}
+
+fn frame(a: &App, cols: u16, rows: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer();
+    (0..rows)
+        .map(|y| (0..cols).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Feed the browser the listing it asked for, as the main loop does (synchronously).
+fn list(a: &mut App) {
+    let (dir, id) = a.want_listing.take().expect("a listing was asked for");
+    let r = voxbox::files::list_dir(&dir);
+    a.on_msg(Msg::Listed(id, dir, r));
+}
+
+/// Names of the browser's rows (directories end in `/`).
+fn rows(a: &App) -> Vec<String> {
+    let p = a.picker.as_ref().unwrap();
+    let entries = p.browse.entries.as_deref().unwrap_or_default();
+    a.browse_rows()
+        .iter()
+        .map(|r| match r {
+            Row::Parent => "../".to_string(),
+            Row::Entry(i) if entries[*i].is_dir => format!("{}/", entries[*i].name),
+            Row::Entry(i) => entries[*i].name.clone(),
+        })
+        .collect()
+}
+
+fn select(a: &mut App, name: &str) {
+    let i = rows(a).iter().position(|r| r == name).unwrap_or_else(|| panic!("{name} not in {:?}", rows(a)));
+    a.picker.as_mut().unwrap().sel = i;
+}
+
+fn sel_name(a: &App) -> String {
+    rows(a)[a.picker.as_ref().unwrap().sel].clone()
+}
+
+fn touch(p: &Path) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, "").unwrap();
+}
+
+/// study/{sub-01/anat/T1w.nii.gz, sub-01/notes.txt, sub-02/, .cache/x.nii, b.nii, A.mgz}
+fn study() -> (tempfile::TempDir, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let root = absolute(&d.path().join("study"));
+    for f in ["sub-01/anat/T1w.nii.gz", "sub-01/notes.txt", ".cache/x.nii", "b.nii", "A.mgz"] {
+        touch(&root.join(f));
+    }
+    std::fs::create_dir_all(root.join("sub-02")).unwrap();
+    (d, root)
+}
+
+/// A session started without files, browsing `dir`.
+fn cold(dir: &Path) -> App {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(Vec::new());
+    a.open_picker(Purpose::Open);
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    list(&mut a);
+    type_text(&mut a, &format!("{}/", dir.display()));
+    press(&mut a, "Enter");
+    list(&mut a);
+    a
+}
+
+#[test]
+fn listing_is_one_level_directories_first() {
+    let (_d, root) = study();
+    let e = voxbox::files::list_dir(&root).unwrap();
+    let names: Vec<(&str, bool)> = e.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+    assert_eq!(names, [(".cache", true), ("sub-01", true), ("sub-02", true), ("A.mgz", false), ("b.nii", false)]);
+    assert!(voxbox::files::list_dir(&root.join("nope")).unwrap_err().contains("nope"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("sub-01"), root.join("link")).unwrap();
+        let e = voxbox::files::list_dir(&root).unwrap();
+        assert!(e.iter().any(|e| e.name == "link" && e.is_dir), "a symlinked directory is a directory");
+    }
+}
+
+#[test]
+fn cold_open_browses_and_opens_a_file() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root, "a typed directory is browsed");
+    // images and directories only, hidden ones left out
+    assert_eq!(rows(&a), ["../", "sub-01/", "sub-02/", "A.mgz", "b.nii"]);
+    assert!(!a.has_files_tab(), "nothing to list yet");
+    // into sub-01: only the directory with images matters, notes.txt is left out
+    select(&mut a, "sub-01/");
+    press(&mut a, "Right");
+    list(&mut a);
+    assert_eq!(rows(&a), ["../", "anat/"]);
+    assert_eq!(sel_name(&a), "anat/", "the first entry is selected, not ..");
+    press(&mut a, "Down Enter");
+    list(&mut a);
+    assert_eq!(rows(&a), ["../", "T1w.nii.gz"]);
+    // up again: the directory we came from is selected
+    press(&mut a, "Left");
+    list(&mut a);
+    assert_eq!(sel_name(&a), "anat/");
+    press(&mut a, "Enter");
+    list(&mut a);
+    press(&mut a, "Down Enter");
+    assert!(a.picker.is_none());
+    assert_eq!(a.files, [root.join("sub-01/anat/T1w.nii.gz")]);
+    assert_eq!(a.want, Some(0), "the first file opens even though file_idx is already 0");
+    assert_eq!(a.browse_dir.as_deref(), Some(root.join("sub-01/anat").as_path()));
+}
+
+#[test]
+fn escape_from_a_cold_open_leaves_a_hint() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(Vec::new());
+    a.open_picker(Purpose::Open);
+    press(&mut a, "Esc");
+    assert!(a.picker.is_none() && !a.quit);
+    let text = frame(&a, 100, 20);
+    assert!(text.contains("no file open") && text.contains("open a file"), "{text}");
+    press(&mut a, "o");
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    press(&mut a, "Esc q");
+    assert!(a.quit);
+}
+
+#[test]
+fn filtering_hidden_entries_and_backspace() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    type_text(&mut a, "SUB");
+    assert_eq!(rows(&a), ["sub-01/", "sub-02/"], "every word, ignoring case; no .. while filtering");
+    press(&mut a, "Backspace Backspace Backspace");
+    type_text(&mut a, ".ca");
+    assert_eq!(rows(&a), [".cache/"], "a leading . lists hidden entries");
+    press(&mut a, "Backspace Backspace Backspace");
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    // Backspace with nothing typed goes up
+    press(&mut a, "Backspace");
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
+    list(&mut a);
+    assert_eq!(sel_name(&a), "study/");
+}
+
+#[test]
+fn stale_listings_are_dropped_and_leave_loads_alone() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec!["x.nii".into()]);
+    let (_, _id) = a.begin_load().unwrap();
+    a.loading = Some(Loading { read: Arc::new(AtomicU64::new(0)), total: 1, started: std::time::Instant::now() });
+    press(&mut a, "o");
+    let (dir, old) = a.want_listing.take().unwrap();
+    type_text(&mut a, &format!("{}/", root.display()));
+    press(&mut a, "Enter");
+    let (_, new) = a.want_listing.clone().unwrap();
+    assert!(new > old);
+    // the first directory's listing arrives late: dropped
+    a.on_msg(Msg::Listed(
+        old,
+        dir.clone(),
+        Ok(vec![Entry { name: "zzz".into(), path: dir.join("zzz"), is_dir: true }]),
+    ));
+    assert!(a.picker.as_ref().unwrap().browse.entries.is_none());
+    list(&mut a);
+    assert!(rows(&a).contains(&"b.nii".to_string()));
+    assert!(a.loading.is_some(), "a listing is not the base file's load");
+    // an unreadable directory says why
+    a.picker.as_mut().unwrap().query = root.join("sub-02").display().to_string();
+    press(&mut a, "Enter");
+    let (_, id) = a.want_listing.take().unwrap();
+    a.on_msg(Msg::Listed(id, root.join("sub-02"), Err("sub-02: permission denied".into())));
+    assert!(frame(&a, 100, 24).contains("permission denied"));
+}
+
+#[test]
+fn a_browsed_file_is_appended_or_found_in_the_list() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![root.join("A.mgz"), root.join("b.nii")]);
+    a.begin_load();
+    // several files: o lists them, Tab browses (where the current file is, with it selected)
+    press(&mut a, "o");
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
+    press(&mut a, "Tab");
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(sel_name(&a), "A.mgz");
+    // one already in the list: go to it
+    select(&mut a, "b.nii");
+    press(&mut a, "Enter");
+    assert_eq!((a.files.len(), a.want), (2, Some(1)));
+    // a new one: appended
+    press(&mut a, "o Tab");
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root, "the browser reopens where a file was last chosen");
+    type_text(&mut a, "sub-01/anat/T1w.nii.gz");
+    press(&mut a, "Enter");
+    assert_eq!(a.files.len(), 3);
+    assert_eq!(a.files[2], root.join("sub-01/anat/T1w.nii.gz"));
+    assert_eq!(a.want, Some(2));
+}
+
+#[test]
+fn typed_directories_navigate_and_ctrl_o_finds_everything() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![root.join("A.mgz"), root.join("b.nii")]);
+    a.begin_load();
+    // from the files tab, a directory is browsed rather than searched
+    press(&mut a, "o");
+    type_text(&mut a, &root.join("sub-01").display().to_string());
+    press(&mut a, "Enter");
+    assert!(a.expand.is_none());
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!((p.tab, p.browse.dir.clone()), (Tab::Browse, root.join("sub-01")));
+    list(&mut a);
+    // relative paths are taken from the directory browsed
+    type_text(&mut a, "../sub-02");
+    press(&mut a, "Enter");
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-02"));
+    list(&mut a);
+    type_text(&mut a, "../*.nii");
+    press(&mut a, "Enter");
+    assert_eq!(a.expand.take(), Some(root.join("*.nii").display().to_string()), "a glob is expanded");
+    // Ctrl-O: everything under the selected directory
+    press(&mut a, "Left");
+    list(&mut a);
+    select(&mut a, "sub-01/");
+    key(&mut a, KeyCode::Char('o'), KeyModifiers::CONTROL);
+    let q = a.expand.take().unwrap();
+    assert_eq!(q, root.join("sub-01").display().to_string());
+    a.on_expanded(voxbox::files::expand(&q));
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!(p.tab, Tab::Files, "the files found are listed");
+    assert_eq!(a.files, [root.join("sub-01/anat/T1w.nii.gz")]);
+    assert_eq!(a.want, Some(0));
+}
+
+#[test]
+fn snapshot_browser() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(Vec::new());
+    a.open_picker(Purpose::Open);
+    let (_, id) = a.want_listing.take().unwrap();
+    // a fixed directory, so the snapshot doesn't depend on where the tests run
+    let dir = PathBuf::from("/data/study/sub-01");
+    a.picker.as_mut().unwrap().browse.dir = dir.clone();
+    let e = |n: &str, d: bool| Entry { name: n.into(), path: dir.join(n), is_dir: d };
+    let entries =
+        vec![e("anat", true), e("func", true), e(".git", true), e("README.md", false), e("T1w.nii.gz", false)];
+    a.on_msg(Msg::Listed(id, dir.clone(), Ok(entries)));
+    press(&mut a, "Down Down");
+    insta::assert_snapshot!(frame(&a, 90, 18));
+}

@@ -11,7 +11,7 @@ use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, Key
 use crossterm::execute;
 use tracing_subscriber::EnvFilter;
 
-use voxbox::app::{App, Settle};
+use voxbox::app::{App, Purpose, Settle};
 use voxbox::cli::{Args, Colors};
 use voxbox::render::cmap::ColorMode;
 use voxbox::render::gfx;
@@ -63,6 +63,9 @@ fn run(args: Args) -> Result<()> {
     let args_s: Vec<String> = args.files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
     let (files, bad) = voxbox::files::expand_all(&args_s);
     if args.dump {
+        if files.is_empty() && bad.is_empty() {
+            return Err(eyre!("--dump needs files to read"));
+        }
         for e in &bad {
             eprintln!("voxbox: {e}");
         }
@@ -83,7 +86,12 @@ fn run(args: Args) -> Result<()> {
         Colors::Ansi256 => ColorMode::Ansi256,
     };
     let mut app = App::new(String::new(), mode, args.cell_aspect.clamp(0.5, 4.0));
+    let cold = files.is_empty();
     app.set_files(files);
+    // nothing given: start in the file browser
+    if cold {
+        app.open_picker(Purpose::Open);
+    }
     // one channel for every load: the loader threads send on clones of `tx`, so `rx` never disconnects
     let (tx, rx) = unbounded();
     let start_load = |app: &mut App| {
@@ -105,6 +113,14 @@ fn run(args: Args) -> Result<()> {
         }
     };
     start_layers(&mut app);
+    // directories for the picker's browser, read in the background
+    let start_listing = |app: &mut App| {
+        if let Some((dir, id)) = app.want_listing.take() {
+            tracing::debug!("listing {}", dir.display());
+            voxbox::load::start_listing(dir, id, tx.clone());
+        }
+    };
+    start_listing(&mut app);
 
     let mut terminal = ratatui::init();
     // the graphics query reads the terminal's answers from stdin, so it must finish before the input thread starts
@@ -178,6 +194,8 @@ fn run(args: Args) -> Result<()> {
             start_load(&mut app);
             // layers added from the panel
             start_layers(&mut app);
+            // a directory the browser moved to
+            start_listing(&mut app);
         }
     })();
     if !args.no_mouse {

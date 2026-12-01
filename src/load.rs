@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crossbeam_channel::Sender;
 
+use crate::files::Entry;
 use crate::vol::{Volume, nifti};
 
 /// The result of one load; `id` says which (`App::begin_load` hands out ids, so a late result can be told apart).
@@ -16,6 +17,8 @@ pub enum Msg {
     /// A layer finished loading (ids from `App::begin_layer_loads`, separate from the base file's).
     LayerLoaded(u64, Box<Volume>),
     LayerFailed(u64, String),
+    /// A directory listing for the file browser (ids from `App::navigate`): the directory and its entries.
+    Listed(u64, PathBuf, Result<Vec<Entry>, String>),
 }
 
 /// Progress of a running load (polled by the UI on each redraw).
@@ -47,6 +50,17 @@ pub fn start_layer(path: PathBuf, id: u64, tx: Sender<Msg>) -> Loading {
         Ok(v) => Msg::LayerLoaded(id, v),
         Err(e) => Msg::LayerFailed(id, e),
     })
+}
+
+/// List `dir` on a background thread (a network mount can take a while); the result arrives on `tx` as `Listed`.
+pub fn start_listing(dir: PathBuf, id: u64, tx: Sender<Msg>) {
+    std::thread::Builder::new()
+        .name("list".into())
+        .spawn(move || {
+            let r = crate::files::list_dir(&dir);
+            let _ = tx.send(Msg::Listed(id, dir, r));
+        })
+        .expect("spawn listing thread");
 }
 
 fn spawn(

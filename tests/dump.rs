@@ -94,3 +94,10 @@ fn binary_dumps_several_files_as_json_lines() {
     let (_, err, code) = voxbox(&["--json", d]);
     assert_eq!(code, 2, "{err}");
 }
+
+#[test]
+fn binary_dump_without_files_fails() {
+    let (out, err, code) = voxbox(&["--dump"]);
+    assert_eq!((out.as_str(), code), ("", 1));
+    assert!(err.contains("--dump needs files"), "{err}");
+}

@@ -17,6 +17,7 @@ panels, working through many files, and scripting.
 ## Opening files
 
 ```sh
+voxbox                                  # no file: start in the file browser
 voxbox sub-01_T1w.nii.gz                 # one image
 voxbox sub-*/anat/*T1w.nii.gz            # several: the shell expands the glob
 voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
@@ -25,9 +26,18 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hd
 
 - `n` / `p` open the next / previous file. The cursor stays at the same world position (mm) and the same volume
   index, so you compare the same spot in every file. The header shows which file this is (`[3/12]`).
-- `o` opens the file picker: type to filter the list (every word must appear in the path, case ignored), `↑↓` to
-  choose, `Enter` to open. Type a path, directory or glob instead (`../sub-02`, `**/*bold.nii.gz`) and `Enter`
-  replaces the list with what it matches; `o` works with a single file too.
+- `o` opens the file picker. With several files it lists them: type to filter (every word must appear in the path,
+  case ignored), `↑↓` to choose, `Enter` to open. `Tab` switches to the **file browser** (where `o` starts with a
+  single file, and where `voxbox` without arguments starts):
+  - it shows one folder at a time — its subfolders and images — read in the background, so a slow network disk
+    doesn't freeze the viewer. It opens in the folder you last chose a file from, else the current file's;
+  - type to filter the folder (start with `.` to see hidden entries); `→` or `Enter` goes into a folder, `←` (or
+    `Backspace` with nothing typed) goes up; `→` or `Enter` on an image opens it, adding it to the end of the file list if
+    it isn't there yet, so `n` / `p` still step through everything;
+  - type a path (`../sub-02`, `~/data`, `/scratch/run1.nii.gz`) and `Enter` goes to that folder or opens that file;
+    relative paths are taken from the folder shown;
+  - a glob (`**/*bold.nii.gz`) + `Enter`, or `Ctrl-O` on a folder (all images below it), replaces the file list with
+    what it finds.
 - Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
   when named directly (their `.hdr` is what gets listed).
 - Only one file is in memory at a time, so stepping through large 4D series is fine; each one loads in the
@@ -73,7 +83,7 @@ its on-disk (uncompressed) size in memory.
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes |
 | `n` / `p` | next / previous file |
-| `o` | file picker: filter and open a file, or enter a path, directory or glob |
+| `o` | file picker: filter the files, browse folders (`Tab`), or enter a path or glob |
 | `x` / `X` | hide the active pane / show all panes |
 | `z` / `Enter` | zoom view on / off for the active pane |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
@@ -208,7 +218,8 @@ space, from the sform / qform codes; scanner and aligned count as the same).
 | `+` `-` | opacity ±10% |
 | `Shift-↑` `Shift-↓` | move it down / up the stack (the base too) |
 | `e` | outline on / off (label maps) |
-| `a` | add a layer: the picker lists the session's files; type a path, directory or glob to choose from elsewhere |
+| `a` | add a layer: the file browser opens in the base image's folder (`Tab`: the session's files; a glob or `Ctrl-O` lists what it finds) |
+| `T` | choose a lookup table for the selected label map: the browser lists `.txt`, `.lut` and `.ctbl` files |
 | `d` / `Delete` | remove it |
 
 **The display keys act on the selected layer.** `w` `b` `c` `r` and right-drag change the base's window and colour

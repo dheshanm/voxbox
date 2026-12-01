@@ -15,13 +15,19 @@ pub fn is_image(p: &Path) -> bool {
     [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh"].iter().any(|e| name.ends_with(e))
 }
 
+/// Colour tables (lookup tables) a labels layer can use: FreeSurfer `.txt` / `.ctbl`, FSLeyes `.lut`.
+pub fn is_table(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    [".txt", ".lut", ".ctbl"].iter().any(|e| name.ends_with(e))
+}
+
 /// `true` if `s` uses glob syntax.
 pub fn is_glob(s: &str) -> bool {
     s.contains(['*', '?', '['])
 }
 
 /// `~` and `~/…` → the home directory.
-fn tilde(s: &str) -> PathBuf {
+pub fn tilde(s: &str) -> PathBuf {
     match (s.strip_prefix('~'), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
             PathBuf::from(home).join(rest.trim_start_matches('/'))
@@ -101,4 +107,40 @@ pub fn expand_all<S: AsRef<str>>(args: &[S]) -> (Vec<PathBuf>, Vec<String>) {
         }
     }
     (files, errors)
+}
+
+/// One entry of a directory, as the file browser lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    /// A directory, or a symlink to one.
+    pub is_dir: bool,
+}
+
+impl Entry {
+    pub fn hidden(&self) -> bool {
+        self.name.starts_with('.')
+    }
+}
+
+/// The entries of one directory (not recursive), hidden ones included: directories first, then files, each sorted by
+/// name ignoring case. Only symlinks are followed (to tell a linked directory from a file), so a large directory on a
+/// slow disk costs one directory read and no per-file metadata.
+pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out: Vec<Entry> = rd
+        .flatten()
+        .map(|e| {
+            let path = e.path();
+            let is_dir = match e.file_type() {
+                Ok(t) if t.is_symlink() => path.is_dir(),
+                Ok(t) => t.is_dir(),
+                Err(_) => path.is_dir(),
+            };
+            Entry { name: e.file_name().to_string_lossy().into_owned(), path, is_dir }
+        })
+        .collect();
+    out.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase(), e.name.clone()));
+    Ok(out)
 }

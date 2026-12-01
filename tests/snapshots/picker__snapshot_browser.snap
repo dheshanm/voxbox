@@ -1,0 +1,22 @@
+---
+source: tests/picker.rs
+expression: "frame(&a, 90, 18)"
+---
+ voxbox
+
+
+
+  ╭ open · /data/study/sub-01 ─────────────────────────────────────────────────────────╮
+  │› ▏                                                                                 │
+  │type to filter (. for hidden) · ← up · → into · a path or glob + Enter              │
+  │                                                                                    │
+  │  ../                                                                               │
+  │  anat/                                                                             │
+  │  func/                                                                             │
+  │  T1w.nii.gz                                                                        │
+  │                                                                                    │
+  │↑↓ select  Enter open  ← up  Ctrl-O all images in folder  Esc close                 │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
+
+
+                                                                     o open ? help q quit
