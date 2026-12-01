@@ -11,6 +11,15 @@ pub const HEADER_BG: Color = Color::Indexed(236);
 pub const WARN: Color = Color::Indexed(214);
 pub const CRIT: Color = Color::Indexed(203);
 pub const LABEL: Color = Color::Indexed(180);
+/// Diffusion shells, lowest b-value first (b0 is `DIM`).
+pub const SHELLS: [Color; 6] = [
+    Color::Indexed(110),
+    Color::Indexed(150),
+    Color::Indexed(180),
+    Color::Indexed(209),
+    Color::Indexed(176),
+    Color::Indexed(80),
+];
 
 pub fn dim() -> Style {
     Style::new().fg(DIM)

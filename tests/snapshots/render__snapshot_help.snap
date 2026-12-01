@@ -18,17 +18,17 @@ expression: "frame(&a, 100, 30)"
 ┃▀▀│         wheel  step slices in that pane      Time series (4D)                               │▀│
 ┃▀▀│                                                          t  plot on / off                   │▀│
 ┃L▀│ Panes                                          click, drag  go to that volume               │A│
-┃▀▀│          x  X  hide this pane / show all                                                    │▀│
-┃▀▀│             #  crosshair on / off            Panels                                         │▀│
-┃▀▀│                                                    i  j  L  header / sidecar / layers panel │▀│
-┃▀▀│ Zoom                                           click a tab  switch panel                    │▀│
-┃▀▀│      z  Enter  zoom view on / off             ↑↓ PgUp PgDn  scroll (layers: select)         │▀│
-┃▀▀│    + -  wheel  zoom in / out                           Esc  close the panel                 │▀│
-┃▀▀│  drag ⇧arrows  pan                                                                          │ │
-┃▀▀│      overview  click / drag: jump                        ?  this help                       │ │
-┃▀▀│          0  f  fit · centre on cursor               Ctrl-L  redraw the screen               │ │
-┃▀▀│                                                  q  Ctrl-C  quit                            │ │
+┃▀▀│          x  X  hide this pane / show all       .bval .bvec  gradients strip (DWI)           │▀│
+┃▀▀│             #  crosshair on / off                                                           │▀│
+┃▀▀│                                              Panels                                         │▀│
+┃▀▀│ Zoom                                               i  j  L  header / sidecar / layers panel │▀│
+┃▀▀│      z  Enter  zoom view on / off              click a tab  switch panel                    │▀│
+┃▀▀│    + -  wheel  zoom in / out                  ↑↓ PgUp PgDn  scroll (layers: select)         │▀│
+┃▀▀│  drag ⇧arrows  pan                                     Esc  close the panel                 │ │
+┃▀▀│      overview  click / drag: jump                                                           │ │
+┃▀▀│          0  f  fit · centre on cursor                    ?  this help                       │ │
+┃▀▀│                                                     Ctrl-L  redraw the screen               │ │
+┃  │                                                  q  Ctrl-C  quit                            │ │
 ┃  │ drawing with half blocks (no terminal image support detected)                               │ │
-┃  │ any key closes                                                                              │ │
-┗━━╰─────────────────────────────────────────────────────────────────────────────────────────────╯─╯
- vox 11 14 13  mm 3.0 3.5 3.2  value 911          Tab pane ↑↓ slice z + zoom i header ? help q quit
+┗━━│ any key closes                                                                              │─╯
+ vo╰─────────────────────────────────────────────────────────────────────────────────────────────╯t

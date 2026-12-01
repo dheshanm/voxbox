@@ -13,7 +13,7 @@ reproduce a bug, so a report doesn't need to include the image itself.
 ```sh
 cargo test                                               # reader/orientation tests + insta frame snapshots
 cargo clippy --all-targets
-cargo run --release --example synth -- scratch           # phantom_t1, phantom_bold (4D) + phantom_bold.json
+cargo run --release --example synth -- scratch           # phantom_t1, phantom_bold (4D) + .json, phantom_dwi + .bval .bvec
 cargo run -- scratch/phantom_t1.nii.gz                   # the TUI on the phantom
 cargo run -- --dump scratch/phantom_t1.nii.gz            # what voxbox read, as text
 ```
@@ -158,12 +158,12 @@ patch version instead.
 
 | Path | What |
 |---|---|
-| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
 | `src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
 | `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
 | `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
 | `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
-| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), theme |
+| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), theme |
 | `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `src/dump.rs` | `--dump` output, as text and as JSON (`--json`) |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |

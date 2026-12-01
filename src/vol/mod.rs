@@ -3,6 +3,7 @@
 //! Voxels stay in their stored datatype; values are decoded (and scaled by `scl_slope`/`scl_inter`) one at a time
 //! when a slice is drawn, so a long 4D series costs its on-disk size in memory, not 4 bytes per voxel.
 
+pub mod gradients;
 pub mod mgh;
 pub mod nifti;
 pub mod orient;
@@ -42,6 +43,8 @@ pub struct Volume {
     pub minmax: (f32, f32),
     /// JSON sidecar(s) next to (or inherited by) the image.
     pub sidecar: Option<sidecar::Sidecar>,
+    /// Diffusion gradient table (`.bval` / `.bvec` next to the image).
+    pub gradients: Option<gradients::Gradients>,
 }
 
 impl Volume {
@@ -50,6 +53,7 @@ impl Volume {
         let (hdr, data) = nifti::read(path, counter)?;
         let mut v = Self::from_parts(path.to_path_buf(), hdr, data)?;
         v.sidecar = sidecar::find(path);
+        v.gradients = gradients::find(path, v.nt);
         Ok(v)
     }
 
@@ -76,6 +80,7 @@ impl Volume {
             range: (0.0, 1.0),
             minmax: (0.0, 1.0),
             sidecar: None,
+            gradients: None,
         };
         let (minmax, range) = v.stats(0);
         v.minmax = minmax;
@@ -117,6 +122,22 @@ impl Volume {
     /// Value at canonical position `c` in volume `t`.
     pub fn at(&self, c: [usize; 3], t: usize) -> f32 {
         self.value(self.canon.index(c, t))
+    }
+
+    /// Colour of volume `t`'s diffusion direction in the displayed (RAS) axes: red = left–right, green =
+    /// anterior–posterior, blue = superior–inferior. None for b0 volumes and without directions. The file's vectors
+    /// are in the voxel frame, so they are permuted like the image; signs don't matter for the colour.
+    pub fn direction_rgb(&self, t: usize) -> Option<[u8; 3]> {
+        let g = self.gradients.as_ref()?;
+        if g.has_bvals() && g.is_b0(t) {
+            return None;
+        }
+        let v = g.bvecs.as_ref()?.get(t)?;
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if n.is_nan() || n <= 1e-6 {
+            return None;
+        }
+        Some(std::array::from_fn(|c| ((v[self.canon.src[c]].abs() / n).min(1.0) * 255.0).round() as u8))
     }
 
     /// Values at canonical position `c` in every volume (the voxel's time series).

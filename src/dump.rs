@@ -76,6 +76,22 @@ pub fn dump(v: &Volume) -> String {
     let q = v.percentiles(0, &PCTS, true);
     let q: Vec<String> = PCTS.iter().zip(&q).map(|(p, x)| format!("{}={x}", pct_name(*p))).collect();
     let _ = writeln!(s, "vol 0 ≠0    {}", q.join(" "));
+    if let Some(g) = &v.gradients {
+        let files: Vec<String> = g.sources.iter().map(|p| p.display().to_string()).collect();
+        let dirs = if g.bvecs.is_some() { ", with directions" } else { "" };
+        let _ = writeln!(s);
+        if g.has_bvals() {
+            let _ = writeln!(s, "gradients   {} shells: {}{dirs}", g.shells.len(), g.shells_label());
+        } else {
+            let _ = writeln!(s, "gradients   no b-values{dirs}");
+        }
+        for f in files {
+            let _ = writeln!(s, "            {f}");
+        }
+        for e in &g.errors {
+            let _ = writeln!(s, "            error: {e}");
+        }
+    }
     s
 }
 
@@ -90,6 +106,15 @@ pub fn json(v: &Volume) -> Value {
             "sources": sc.sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             "fields": sc.fields,
             "errors": sc.errors,
+        })
+    });
+    let gradients = v.gradients.as_ref().map(|g| {
+        json!({
+            "sources": g.sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            "shells": g.shells.iter().map(|(b, n)| json!({ "b": b, "volumes": n })).collect::<Vec<_>>(),
+            "bvals": g.bvals,
+            "bvecs": g.bvecs,
+            "errors": g.errors,
         })
     });
     json!({
@@ -136,5 +161,6 @@ pub fn json(v: &Volume) -> Value {
             "percentiles": pcts,
         },
         "sidecar": sidecar,
+        "gradients": gradients,
     })
 }

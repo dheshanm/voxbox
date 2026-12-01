@@ -101,3 +101,25 @@ fn binary_dump_without_files_fails() {
     assert_eq!((out.as_str(), code), ("", 1));
     assert!(err.contains("--dump needs files"), "{err}");
 }
+
+#[test]
+fn gradient_tables_are_dumped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t1, bold) = phantoms(dir.path());
+    assert_eq!(voxbox::dump::json(&open(&t1))["gradients"], Value::Null);
+    assert!(!voxbox::dump::dump(&open(&bold)).contains("gradients"));
+    std::fs::write(dir.path().join("bold.bval"), "5 1000 995 2000 2005").unwrap();
+    std::fs::write(dir.path().join("bold.bvec"), "0 1 0 0\n0 0 1 0\n0 0 0 1\n").unwrap();
+    let v = open(&bold);
+    let j = voxbox::dump::json(&v);
+    let g = &j["gradients"];
+    assert_eq!(g["bvals"], serde_json::json!([5.0, 1000.0, 995.0, 2000.0, 2005.0]));
+    assert_eq!(g["shells"][1], serde_json::json!({ "b": 1000, "volumes": 2 }));
+    assert_eq!(g["bvecs"], Value::Null, "four directions for five volumes");
+    assert_eq!(g["errors"], serde_json::json!(["bold.bvec: 4 directions for 5 volumes"]));
+    assert!(g["sources"][0].as_str().unwrap().ends_with("bold.bval"));
+    let text = voxbox::dump::dump(&v);
+    assert!(text.contains("gradients   3 shells: b0×1 · 1000×2 · 2000×2\n"), "{text}");
+    assert!(text.contains("error: bold.bvec: 4 directions for 5 volumes"), "{text}");
+    assert!(text.contains("volumes     5\n"), "the existing lines are unchanged: {text}");
+}

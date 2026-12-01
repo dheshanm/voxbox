@@ -36,17 +36,27 @@ pub fn marker_col(graph: Rect, t: usize, nt: usize) -> u16 {
     graph.x + ((px / 2.0) as u16).min(graph.width.saturating_sub(1))
 }
 
-/// The label on the current-volume marker: number, time (with a known TR) and the value there.
+/// The label on the current-volume marker: number, time (with a known TR), the value there and, for diffusion
+/// files, the volume's b-value and direction.
 pub fn marker_label(vol: &Volume, t: usize, value: Option<f32>) -> String {
+    label_with(vol, t, value, super::gradients::volume_label(vol, t))
+}
+
+/// The marker label with `extra` (the diffusion part, if any) after the value.
+fn label_with(vol: &Volume, t: usize, value: Option<f32>, extra: Option<String>) -> String {
     let mut s = format!(" vol {t}");
     if let Some(tr) = vol.tr_seconds() {
         s += &format!(" · {} s", num(tr * t as f64));
     }
     match value {
-        Some(v) if v.is_finite() => s += &format!(" · {} ", num(v as f64)),
-        Some(v) => s += &format!(" · {v} "),
-        None => s.push(' '),
+        Some(v) if v.is_finite() => s += &format!(" · {}", num(v as f64)),
+        Some(v) => s += &format!(" · {v}"),
+        None => {}
     }
+    if let Some(g) = extra {
+        s += &format!(" · {g}");
+    }
+    s.push(' ');
     s
 }
 
@@ -126,9 +136,16 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     f.render_widget(chart, r);
     // the current volume, written next to the top of its marker
     if graph.width > 0 && graph.height > 0 {
-        let label = marker_label(vol, app.t, series.get(app.t).copied());
+        let value = series.get(app.t).copied();
         let col = marker_col(graph, app.t, nt);
-        if let Some(x) = label_x(graph, col, label.chars().count() as u16) {
+        // the diffusion part makes the label long: on a narrow plot drop the direction, then the b-value, rather
+        // than the whole label
+        let extras = [super::gradients::volume_label(vol, app.t), super::gradients::b_label(vol, app.t), None];
+        let fits = extras.into_iter().find_map(|e| {
+            let label = label_with(vol, app.t, value, e);
+            label_x(graph, col, label.chars().count() as u16).map(|x| (x, label))
+        });
+        if let Some((x, label)) = fits {
             let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
             f.buffer_mut().set_string(x, graph.y, label, st);
         }

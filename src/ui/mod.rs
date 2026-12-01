@@ -1,5 +1,6 @@
 //! Drawing: header line, pane grid (or loading / error screen), footer, help overlay.
 
+pub mod gradients;
 pub mod layers;
 pub mod meta;
 pub mod panes;
@@ -47,19 +48,12 @@ pub fn draw(f: &mut Frame, app: &App) {
                 h.panel_tabs.clear();
                 h.layer_rows.clear();
                 h.ts = None;
+                h.grad = None;
             }
             if app.meta == Some(crate::app::Meta::Layers) && body.width >= 60 {
                 // the layers panel: a slim column only as tall as its content, beside the images; the time series
                 // runs under both
-                let top = if app.ts_shown(v, body) {
-                    let [top, plot] =
-                        Layout::vertical([Constraint::Min(1), Constraint::Length(timeseries::height(body.height))])
-                            .areas(body);
-                    timeseries::draw(f, app, v, plot);
-                    top
-                } else {
-                    body
-                };
+                let top = plots_draw(f, app, v, body);
                 // three planes in a 2×2 grid leave a cell spare: the panel takes it (instead of the info box), so the
                 // images keep the whole width. Taken whenever the grid would show beside a slim column too: across
                 // the whole width its cells are only bigger. Otherwise a slim column beside the images.
@@ -151,15 +145,28 @@ pub fn draw(f: &mut Frame, app: &App) {
 
 /// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it.
 fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
-    let r = if app.ts_shown(v, r) {
-        let [img, plot] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(timeseries::height(r.height))]).areas(r);
-        timeseries::draw(f, app, v, plot);
-        img
-    } else {
-        r
-    };
+    let r = plots_draw(f, app, v, r);
     images_draw(f, app, v, r);
+}
+
+/// Draw what goes under the images of area `r` (4D files: the time-series plot; diffusion files: the gradients strip
+/// under that, on the same columns) and return the area left for the images.
+fn plots_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) -> Rect {
+    if !app.ts_shown(v, r) {
+        return r;
+    }
+    let strip = if app.grad_shown(v, r) { gradients::height(v) } else { 0 };
+    let [img, plot, grad] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(timeseries::height(r.height)),
+        Constraint::Length(strip),
+    ])
+    .areas(r);
+    timeseries::draw(f, app, v, plot);
+    if strip > 0 {
+        gradients::draw(f, app, v, grad);
+    }
+    img
 }
 
 /// The zoom view, or the pane grid.
@@ -414,7 +421,10 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("v  V", "show / hide layer, all layers"),
         ],
     ),
-    ("Time series (4D)", &[("t", "plot on / off"), ("click, drag", "go to that volume")]),
+    (
+        "Time series (4D)",
+        &[("t", "plot on / off"), ("click, drag", "go to that volume"), (".bval .bvec", "gradients strip (DWI)")],
+    ),
     (
         "Panels",
         &[

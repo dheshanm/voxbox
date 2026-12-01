@@ -154,6 +154,30 @@ The title gives the voxel's mean, standard deviation (n − 1) and **tSNR** (mea
 edge gives the volume range, the TR and run length (from the sidecar's `RepetitionTime`, else `pixdim[4]` when its unit
 is a time), and the plotted range. NaN and infinite values are left out of the line and the statistics.
 
+### Diffusion: b-values and directions
+
+When the image has a gradient table next to it (`sub-01_dwi.bval` and `sub-01_dwi.bvec` for `sub-01_dwi.nii.gz`, the
+FSL text format that dcm2niix and BIDS use), a **gradients** strip sits under the plot, on the same columns:
+
+- a **b-value bar** for every volume, coloured by shell. Shells group the stored values: up to 50 is b0, anything else
+  goes to the nearest 100 (so 1485 … 1505 are all the 1500 shell). The title lists the shells and how many volumes
+  each has, in the bars' colours;
+- a row of **direction colours**: red for left–right, green for anterior–posterior, blue for superior–inferior, in
+  the displayed (RAS) axes. A direction between axes gets the mix of their colours in proportion (the usual
+  direction-encoded colour of diffusion maps): halfway between L–R and A–P is yellow, between L–R and S–I magenta,
+  between A–P and S–I cyan. b0 volumes show a dot;
+- the current volume highlighted, with its b-value and direction (as written in the file, i.e. in the image's voxel
+  axes) on the bottom edge, next to a swatch of its colour, and in the plot's marker label.
+
+The strip's bottom edge carries the key to both rows (what the bars are and which axis each colour stands for) when
+there is room for it.
+
+Click, drag or scroll on the strip as on the plot. With more volumes than columns, each column shows the volume a
+click there would go to. The strip hides with the plot (`t`) and is the first thing dropped on a short terminal (under
+26 rows for the image area). A `.bval` alone gives the bars without directions. A table whose length doesn't match
+the number of volumes is not drawn; the strip says what is wrong. `--dump` lists the shells, `--dump --json` the whole
+table.
+
 ## Metadata panels
 
 `i` and `j` open a panel on the right; click its tabs to switch between them. While it has focus,

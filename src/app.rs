@@ -100,6 +100,8 @@ pub struct Hits {
     pub panel_max: usize,
     /// The time-series plot, if drawn.
     pub ts: Option<TsHit>,
+    /// The gradients strip under it, if drawn (the same columns as the plot).
+    pub grad: Option<TsHit>,
     /// Rows of the layers panel: (layer selection, screen row).
     pub layer_rows: Vec<(usize, u16)>,
 }
@@ -125,6 +127,8 @@ impl TsHit {
 
 /// Smallest image area (rows) that gets a time-series plot under it.
 pub const TS_MIN_AREA: u16 = 20;
+/// Smallest image area (rows) that also gets the gradients strip under the plot.
+pub const GRAD_MIN_AREA: u16 = 26;
 
 /// A mouse drag in progress.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1037,6 +1041,11 @@ impl App {
         self.show_ts && v.nt > 1 && area.height >= TS_MIN_AREA
     }
 
+    /// Whether the gradients strip (diffusion files) goes under the time-series plot of an image area of this size.
+    pub fn grad_shown(&self, v: &Volume, area: Rect) -> bool {
+        self.ts_shown(v, area) && v.gradients.is_some() && area.height >= GRAD_MIN_AREA
+    }
+
     /// Planes drawn right now, in display order.
     pub fn shown(&self) -> Vec<Plane> {
         match self.zoom {
@@ -1619,7 +1628,11 @@ impl App {
         }
         let (col, row) = (m.column, m.row);
         let in_panel = self.hits.borrow().panel.is_some_and(|r| r.contains((col, row).into()));
-        let ts = self.hits.borrow().ts.filter(|h| h.panel.contains((col, row).into()));
+        // the plot or the gradients strip under it: both pick the volume
+        let ts = {
+            let h = self.hits.borrow();
+            [h.ts, h.grad].into_iter().flatten().find(|h| h.panel.contains((col, row).into()))
+        };
         if !in_panel && ts.is_none() && self.drag != Some(Drag::Volume) && self.zoom.is_some() && self.zoom_mouse(m) {
             return;
         }

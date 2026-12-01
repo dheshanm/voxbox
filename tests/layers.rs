@@ -1259,3 +1259,30 @@ fn panel_names_keep_both_ends_and_folders_are_absolute() {
     let last = cwd.file_name().unwrap().to_string_lossy().to_string();
     assert!(text.contains(&format!("{last}/data")), "{text}");
 }
+
+#[test]
+fn the_gradients_strip_belongs_to_the_base_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = series(dir.path(), "dwi1.nii", 5, 0.0, 0.0);
+    std::fs::write(dir.path().join("dwi1.bval"), "0 1000 1000 2000 2000").unwrap();
+    let other = series(dir.path(), "dwi2.nii", 4, 1.0, 10_000.0);
+    std::fs::write(dir.path().join("dwi2.bval"), "0 700 700 700").unwrap();
+    let mut a = app_on(&base);
+    load_layer(&mut a, LayerSpec::new(other, Kind::Scalar), false);
+    press(&mut a, "L");
+    let text = draw(&a, 240, 60);
+    assert!(text.contains("gradients · 3 shells · b0×1 · 1000×2 · 2000×2"), "{text}");
+    let (ts, g) = {
+        let h = a.hits.borrow();
+        (h.ts.unwrap(), h.grad.unwrap())
+    };
+    // under the plot, across the images and the panel
+    assert_eq!((g.panel.x, g.panel.width, g.panel.y), (0, 240, ts.panel.bottom()));
+    assert_eq!(g.nt, 5);
+    // the layer's table comes along when it becomes the base
+    a.sel = 1;
+    press(&mut a, "m");
+    let text = draw(&a, 240, 60);
+    assert!(text.contains("gradients · 2 shells · b0×1 · 700×3"), "{text}");
+    assert_eq!(a.hits.borrow().grad.unwrap().nt, 4);
+}

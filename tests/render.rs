@@ -1199,3 +1199,180 @@ fn switching_between_the_header_and_layers_tabs_redraws_the_moved_images() {
     let cells = draw(&a);
     assert_eq!((cells.len(), erases(&cells)), (3, 3), "L → i by click");
 }
+
+/// The gradients strip's title.
+const STRIP: &str = "gradients ·";
+
+/// The 4D phantom (8 volumes) with a gradient table next to it: two b0s and two shells, with directions unless
+/// `bvec` is None.
+fn app_dwi(bval: &str, bvec: Option<&str>) -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([24, 28, 26, 8], DType::I16, synth::diag([24, 28, 26], [-6.0, 7.0, 6.5]));
+    let p = synth::write_phantom(&dir.path().join("phantom_dwi.nii"), &s).unwrap();
+    std::fs::write(dir.path().join("phantom_dwi.bval"), bval).unwrap();
+    if let Some(b) = bvec {
+        std::fs::write(dir.path().join("phantom_dwi.bvec"), b).unwrap();
+    }
+    let mut v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    v.path = "data/phantom_dwi.nii".into();
+    let mut a = App::new("phantom_dwi.nii".into(), ColorMode::TrueColor, 2.0);
+    a.start = Startup { at: Some(At::Mm([0.0, -62.0, 8.0])), ..Startup::default() };
+    a.set_volume(Box::new(v));
+    a
+}
+
+const BVAL: &str = "5 1000 1005 995 5 2000 1990 2010";
+const BVEC: &str = "0 1 0 0 0 0.6 0 0.7\n0 0 1 0 0 0 0.6 0.7\n0 0 0 1 0 0.8 -0.8 0.1\n";
+
+#[test]
+fn snapshot_gradients_strip() {
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    press(&mut a, "Right Right Right Right Right");
+    insta::assert_snapshot!(frame(&a, 140, 44));
+}
+
+#[test]
+fn gradients_strip_sits_under_the_plot_on_the_same_columns() {
+    let a = app_dwi(BVAL, Some(BVEC));
+    let f = frame(&a, 140, 44);
+    assert!(f.contains(PLOT), "{f}");
+    assert!(f.contains("gradients · 3 shells · b0×2 · 1000×3 · 2000×3"), "{f}");
+    assert!(f.contains(".bval + .bvec"), "{f}");
+    // the key to the rows is on the bottom edge
+    assert!(f.contains("· bars b-value · colour direction █ L–R █ A–P █ S–I ███ in between (mixed) · · b0"), "{f}");
+    let (ts, g) = (a.hits.borrow().ts.unwrap(), a.hits.borrow().grad.unwrap());
+    assert_eq!(g.panel.y, ts.panel.bottom(), "directly under the plot");
+    assert_eq!((g.graph.x, g.graph.width, g.nt), (ts.graph.x, ts.graph.width, ts.nt), "the plot's columns");
+    assert_eq!(g.graph.height, 3, "two rows of bars and one of directions");
+    // bars: a sliver for b0, half height for b = 1000, full for the largest
+    let cell = |t: usize, dy: u16| {
+        let col = voxbox::ui::timeseries::marker_col(g.graph, t, 8);
+        row(&f, g.graph.y + dy).chars().nth(col as usize).unwrap()
+    };
+    assert_eq!((cell(4, 0), cell(4, 1), cell(4, 2)), (' ', '▁', '·'), "b0: a sliver and no direction");
+    assert_eq!((cell(1, 0), cell(1, 1), cell(1, 2)), (' ', '█', '█'), "b = 1000 of 2010");
+    assert_eq!((cell(7, 0), cell(7, 1)), ('█', '█'), "the largest b-value fills the bar");
+    assert!(!frame(&a, 70, 44).contains("colour direction"), "left out when it doesn't fit");
+}
+
+#[test]
+fn gradients_strip_colours_shells_and_directions() {
+    use ratatui::style::Color;
+    let a = app_dwi(BVAL, Some(BVEC));
+    let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
+    let g = a.hits.borrow().grad.unwrap();
+    let buf = term.backend().buffer();
+    let fg = |t: usize, dy: u16| buf[(voxbox::ui::timeseries::marker_col(g.graph, t, 8), g.graph.y + dy)].fg;
+    // volumes of one shell share a colour, shells differ, b0 is dim
+    assert_eq!(fg(1, 1), fg(3, 1));
+    assert_eq!(fg(5, 1), fg(7, 1));
+    assert_ne!(fg(1, 1), fg(5, 1));
+    assert_eq!(fg(4, 1), voxbox::ui::theme::DIM);
+    // the phantom is stored LAS: voxel x is left–right (red), y anterior–posterior (green), z blue
+    assert_eq!(fg(1, 2), Color::Rgb(255, 0, 0));
+    assert_eq!(fg(2, 2), Color::Rgb(0, 255, 0));
+    assert_eq!(fg(3, 2), Color::Rgb(0, 0, 255));
+    assert_eq!(fg(5, 2), Color::Rgb(153, 0, 204));
+    // the current volume (0) is highlighted
+    assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 0, 8), g.graph.y + 1)].bg, voxbox::ui::theme::FAINT);
+    assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 1, 8), g.graph.y + 1)].bg, Color::Reset);
+}
+
+#[test]
+fn gradients_label_the_current_volume() {
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    let f = frame(&a, 140, 44);
+    let h = a.hits.borrow().ts.unwrap();
+    assert!(row(&f, h.graph.y).contains("· b=5 "), "b0: the b-value alone: {}", row(&f, h.graph.y));
+    assert!(!row(&f, h.graph.y).contains("g=("));
+    press(&mut a, "] Left Left");
+    assert_eq!(a.t, 5);
+    let f = frame(&a, 140, 44);
+    assert!(row(&f, h.graph.y).contains("· b=2000 g=(0.60 0.00 0.80) "), "{}", row(&f, h.graph.y));
+    let g = a.hits.borrow().grad.unwrap();
+    assert!(
+        row(&f, g.panel.bottom() - 1).contains(" vol 5 · b=2000 g=(0.60 0.00 0.80) "),
+        "on the strip's bottom edge"
+    );
+}
+
+#[test]
+fn gradients_strip_hides_with_the_plot_and_drops_first_when_short() {
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    // 22 rows of image area: room for the plot, not for the strip
+    let f = frame(&a, 140, 24);
+    assert!(f.contains(PLOT) && !f.contains(STRIP), "{f}");
+    assert!(a.hits.borrow().grad.is_none());
+    assert!(row(&f, a.hits.borrow().ts.unwrap().graph.y).contains("· b=5 "), "the label still has the b-value");
+    assert!(frame(&a, 140, 44).contains(STRIP));
+    press(&mut a, "t");
+    let f = frame(&a, 140, 44);
+    assert!(!f.contains(PLOT) && !f.contains(STRIP), "{f}");
+    assert!(a.hits.borrow().grad.is_none());
+    // images without a table have no strip
+    let b = app_4d_blob();
+    assert!(!frame(&b, 140, 44).contains(STRIP));
+    assert!(b.hits.borrow().grad.is_none());
+}
+
+#[test]
+fn gradients_strip_click_drag_and_wheel_set_the_volume() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    draw_once(&a, 140, 44);
+    let g = a.hits.borrow().grad.unwrap().graph;
+    mouse(&mut a, K::Down(MouseButton::Left), g.right() - 1, g.y + 1);
+    assert_eq!(a.t, 7);
+    mouse(&mut a, K::Drag(MouseButton::Left), g.x + (g.width as f64 * 2.5 / 8.0) as u16, g.y + 2);
+    assert_eq!(a.t, 2);
+    mouse(&mut a, K::Up(MouseButton::Left), g.x, g.y);
+    mouse(&mut a, K::ScrollUp, g.x + 3, g.y);
+    assert_eq!(a.t, 3, "wheel steps the volume");
+    assert_eq!(a.cursor, app_dwi(BVAL, Some(BVEC)).cursor, "the cursor never moved");
+}
+
+#[test]
+fn gradients_without_directions_or_with_a_bad_table() {
+    let a = app_dwi(BVAL, None);
+    let f = frame(&a, 140, 44);
+    let g = a.hits.borrow().grad.unwrap();
+    assert_eq!(g.graph.height, 2, "bars only");
+    assert!(f.contains("gradients · 3 shells") && f.contains(" .bval ") && !f.contains(".bvec"), "{f}");
+    assert!(f.contains("· bars b-value") && !f.contains("colour direction"), "{f}");
+    // a table of the wrong length is not drawn: the strip says why
+    let a = app_dwi("0 1000 2000", Some(BVEC));
+    let f = frame(&a, 140, 44);
+    let g = a.hits.borrow().grad.unwrap();
+    assert!(f.contains("gradients · directions only"), "{f}");
+    assert!(f.contains("phantom_dwi.bval: 3 b-values for 8 volumes"), "{f}");
+    assert_eq!(g.graph.height, 1);
+    let a = app_dwi("0 1000 2000", None);
+    let f = frame(&a, 140, 44);
+    assert!(f.contains("gradient table not usable") && f.contains("3 b-values for 8 volumes"), "{f}");
+    assert!(f.contains(PLOT));
+}
+
+#[test]
+fn gradients_shorten_the_marker_label_on_narrow_plots() {
+    // in the middle of a narrow plot the full label fits neither side of the marker: the direction goes first
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    press(&mut a, "Right Right Right");
+    let top = |a: &App, cols: u16| {
+        let f = frame(a, cols, 44);
+        let y = a.hits.borrow().ts.unwrap().graph.y;
+        row(&f, y).to_string()
+    };
+    let wide = top(&a, 140);
+    assert!(wide.contains(" · b=995 g=(0.00 0.00 1.00) "), "{wide}");
+    let narrow = top(&a, 80);
+    assert!(narrow.contains(" vol 3 · 6 s · ") && narrow.contains(" · b=995 ") && !narrow.contains("g=("), "{narrow}");
+    // beside the header panel the plot only has the left column
+    press(&mut a, "i");
+    let beside = top(&a, 100);
+    assert!(beside.contains(" vol 3 · 6 s · "), "{beside}");
+    // with no room for the b-value either, the plain label stays
+    press(&mut a, "i");
+    let tiny = top(&a, 44);
+    assert!(tiny.contains(" vol 3 · 6 s · ") && !tiny.contains("b="), "{tiny}");
+}

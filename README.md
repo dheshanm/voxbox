@@ -14,7 +14,8 @@ without X11 forwarding or a desktop session.
 - **Three orthogonal panes** (axial, coronal, sagittal) through one shared cursor, in RAS+ with correct voxel
   proportions and oblique scans flagged. Step through slices and through the volumes of a 4D series.
 - **Time series at the cursor** for 4D files: the voxel's signal across volumes, with mean, SD and tSNR; click the
-  plot to jump to a volume.
+  plot to jump to a volume. Diffusion files show their gradient table (`.bval` / `.bvec`) under it: b-value and
+  direction of every volume, by shell.
 - **Full resolution** in terminals with image support (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code);
   half-block characters everywhere else, including plain ssh and tmux.
 - **Zoom** into any plane with an overview inset, down to individual voxels shown crisp for QC.
