@@ -98,7 +98,7 @@ voxbox --detect                             # what your terminal supports
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window. Start-up
-options: `--at X,Y,Z`, `--vol N`, `--window LO,HI`, `--cmap`, `--smooth`, `--graphics`, `--no-mouse`
+options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--smooth`, `--graphics`, `--no-mouse`
 (`voxbox --help` for all).
 
 **[User guide →](docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,

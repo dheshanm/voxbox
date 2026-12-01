@@ -147,11 +147,20 @@ pub struct Picker {
     pub note: Option<(String, bool)>,
 }
 
+/// A start-up cursor position (`--at`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum At {
+    /// World position in mm (scanner/template space).
+    Mm([f64; 3]),
+    /// Voxel (slice) indices i, j, k as stored in the file, as the status bar's `vox` shows them.
+    Vox([usize; 3]),
+}
+
 /// Where to start once the volume has loaded (command-line options); unset fields keep the defaults.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Startup {
-    /// Cursor at this world position (mm), moved to the nearest voxel inside the volume.
-    pub at: Option<[f64; 3]>,
+    /// Cursor at this position, moved to the nearest voxel inside the volume.
+    pub at: Option<At>,
     /// Volume index (0-based), clamped to the last volume.
     pub vol: Option<usize>,
     /// Display window instead of the automatic range.
@@ -271,12 +280,15 @@ impl App {
     pub fn set_volume(&mut self, v: Box<Volume>) {
         let st = self.start;
         let (at, vol) = match self.carry {
-            Some((mm, t)) => (Some(mm), Some(t)),
+            Some((mm, t)) => (Some(At::Mm(mm)), Some(t)),
             None => (st.at, st.vol),
         };
-        self.cursor = at
-            .and_then(|mm| v.canon.from_world(mm))
-            .map_or_else(|| v.canon.dims.map(|d| d / 2), |c| v.canon.nearest(c));
+        self.cursor = match at {
+            Some(At::Vox(ijk)) => Some(v.canon.from_voxel(ijk)),
+            Some(At::Mm(mm)) => v.canon.from_world(mm).map(|c| v.canon.nearest(c)),
+            None => None,
+        }
+        .unwrap_or_else(|| v.canon.dims.map(|d| d / 2));
         self.t = vol.unwrap_or(0).min(v.nt.saturating_sub(1));
         self.window = match st.window {
             Some((lo, hi)) => Window { lo, hi },

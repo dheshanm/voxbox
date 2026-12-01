@@ -192,6 +192,15 @@ impl Canon {
         v
     }
 
+    /// Canonical position of original voxel indices `v` (i, j, k as stored): the inverse of `voxel`. Indices past
+    /// the end of an axis are clamped to its last voxel.
+    pub fn from_voxel(&self, v: [usize; 3]) -> [usize; 3] {
+        std::array::from_fn(|a| {
+            let x = v[self.src[a]].min(self.dims[a] - 1);
+            if self.flip[a] { self.dims[a] - 1 - x } else { x }
+        })
+    }
+
     /// World (scanner/template mm) coordinates of canonical position `c`.
     pub fn world(&self, c: [usize; 3]) -> [f64; 3] {
         let v = self.voxel(c).map(|x| x as f64);

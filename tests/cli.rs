@@ -1,6 +1,7 @@
 //! Command-line parsing of the start-up options.
 
 use clap::Parser;
+use voxbox::app::At;
 use voxbox::cli::Args;
 use voxbox::render::cmap::Colormap;
 
@@ -12,7 +13,7 @@ fn parse(args: &[&str]) -> Result<Args, clap::Error> {
 fn start_up_options() {
     let a =
         parse(&["--at", "-42,-20.5,10", "--vol", "3", "--window", "-5,1200", "--cmap", "cool-warm", "f.nii"]).unwrap();
-    assert_eq!(a.at, Some([-42.0, -20.5, 10.0]));
+    assert_eq!(a.at, Some(At::Mm([-42.0, -20.5, 10.0])));
     assert_eq!(a.vol, Some(3));
     assert_eq!(a.window, Some((-5.0, 1200.0)));
     assert_eq!(a.cmap, Colormap::CoolWarm);
@@ -23,7 +24,11 @@ fn start_up_options() {
     assert!(parse(&["--detect"]).is_ok());
 
     let a = parse(&["--at=-1,2,3", "f.nii"]).unwrap();
-    assert_eq!(a.at, Some([-1.0, 2.0, 3.0]));
+    assert_eq!(a.at, Some(At::Mm([-1.0, 2.0, 3.0])));
+    let a = parse(&["--at", "vox:90, 108,0", "f.nii"]).unwrap();
+    assert_eq!(a.at, Some(At::Vox([90, 108, 0])));
+    let a = parse(&["--at=vox:1,2,3", "f.nii"]).unwrap();
+    assert_eq!(a.at, Some(At::Vox([1, 2, 3])));
     let a = parse(&["f.nii"]).unwrap();
     assert_eq!((a.at, a.vol, a.window, a.cmap), (None, None, None, Colormap::Gray));
 }
@@ -34,6 +39,10 @@ fn bad_start_up_options_are_rejected() {
         &["--at", "1,2", "f.nii"][..],
         &["--at", "1,2,x", "f.nii"],
         &["--at", "1,2,inf", "f.nii"],
+        &["--at", "vox:1,2", "f.nii"],
+        &["--at", "vox:1,2,-3", "f.nii"],
+        &["--at", "vox:1,2,3.5", "f.nii"],
+        &["--at", "vox:", "f.nii"],
         &["--window", "5,1", "f.nii"],
         &["--window", "5,5", "f.nii"],
         &["--vol", "-1", "f.nii"],

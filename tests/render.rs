@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use voxbox::app::{App, Startup};
+use voxbox::app::{App, At, Startup};
 use voxbox::load::{Loading, Msg};
 use voxbox::render::Plane;
 use voxbox::render::cmap::ColorMode;
@@ -817,7 +817,7 @@ fn start_up_options_apply_when_the_volume_loads() {
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     let v = phantom(5);
     let target = [3, 20, 7];
-    a.start = Startup { at: Some(v.canon.world(target)), vol: Some(2), window: Some((-10.0, 50.0)) };
+    a.start = Startup { at: Some(At::Mm(v.canon.world(target))), vol: Some(2), window: Some((-10.0, 50.0)) };
     a.set_volume(v);
     assert_eq!(a.cursor, target);
     assert_eq!(a.t, 2);
@@ -827,12 +827,27 @@ fn start_up_options_apply_when_the_volume_loads() {
 
     // out of range: nearest voxel, last volume
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
-    a.start = Startup { at: Some([1e5, 1e5, 1e5]), vol: Some(99), window: None };
+    a.start = Startup { at: Some(At::Mm([1e5, 1e5, 1e5])), vol: Some(99), window: None };
     let v = phantom(5);
     let far = v.canon.dims.map(|d| d - 1);
     a.set_volume(v);
     assert_eq!(a.cursor, far);
     assert_eq!(a.t, 4);
+
+    // voxel (slice) indices as stored in the file: the cursor's `vox` is what was asked for
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    let v = phantom(1);
+    let ijk = v.canon.voxel(target);
+    a.start = Startup { at: Some(At::Vox(ijk)), ..Startup::default() };
+    a.set_volume(v);
+    assert_eq!(a.cursor, target);
+    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.cursor), ijk);
+
+    // past the end of an axis: its last slice
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    a.start = Startup { at: Some(At::Vox([999, 999, 999])), ..Startup::default() };
+    a.set_volume(phantom(1));
+    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.cursor), [23, 27, 25], "the phantom is 24×28×26");
 }
 
 fn files(n: usize) -> Vec<std::path::PathBuf> {
@@ -1023,7 +1038,7 @@ const PLOT: &str = "time series · vox";
 /// A 4D phantom with the cursor in the blob at the back, which pulses with t.
 fn app_4d_blob() -> App {
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
-    a.start = Startup { at: Some([0.0, -62.0, 8.0]), ..Startup::default() };
+    a.start = Startup { at: Some(At::Mm([0.0, -62.0, 8.0])), ..Startup::default() };
     a.set_volume(phantom(8));
     a
 }
@@ -1110,4 +1125,55 @@ fn timeseries_labels_the_current_volume_at_its_marker() {
     let label = format!(" vol 7 · 14 s · {} ", voxbox::ui::panes::num(a.vol.as_ref().unwrap().at(a.cursor, 7) as f64));
     let n = label.chars().count();
     assert_eq!(at(top, &label), Some(col - n), "label ends just left of the marker: {top}");
+}
+
+/// Which of the footer's (vox, mm) numbers are drawn in the accent colour.
+fn footer_highlight(a: &App) -> (Option<usize>, Option<usize>) {
+    let (cols, rows) = (160, 40);
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer();
+    let y = rows - 1;
+    // whitespace-separated words of the footer with the style of their first cell, up to "value"
+    let mut words: Vec<(String, bool)> = Vec::new();
+    let mut prev_blank = true;
+    for x in 0..cols {
+        let c = &buf[(x, y)];
+        let blank = c.symbol() == " ";
+        if !blank {
+            if prev_blank {
+                words.push((String::new(), c.fg == ratatui::style::Color::Indexed(110)));
+            }
+            words.last_mut().unwrap().0.push_str(c.symbol());
+        }
+        prev_blank = blank;
+    }
+    let at = |label: &str| {
+        let i = words.iter().position(|(w, _)| w == label).unwrap();
+        words[i + 1..i + 4].iter().position(|(_, hi)| *hi)
+    };
+    (at("vox"), at("mm"))
+}
+
+#[test]
+fn footer_highlights_the_coordinate_that_slicing_steps() {
+    // voxel axes 0, 1, 2 run towards S, R, A: canonical R/A/S are fed by voxel axes 1, 2, 0
+    let dir = tempfile::tempdir().unwrap();
+    let aff = [[0.0, 2.0, 0.0, -20.0], [0.0, 0.0, 2.0, -20.0], [2.0, 0.0, 0.0, -20.0]];
+    let s = Spec::new([20, 22, 24, 1], DType::I16, aff);
+    let p = synth::write_phantom(&dir.path().join("perm.nii"), &s).unwrap();
+    let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    let mut a = App::new("perm.nii".into(), ColorMode::TrueColor, 2.0);
+    a.set_volume(Box::new(v));
+
+    press(&mut a, "1");
+    assert_eq!(a.active, Plane::Axial);
+    assert_eq!(footer_highlight(&a), (Some(0), Some(2)));
+    press(&mut a, "2");
+    assert_eq!(footer_highlight(&a), (Some(2), Some(1)));
+    press(&mut a, "3");
+    assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
+    // the zoom view steps its own plane
+    press(&mut a, "z");
+    assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
 }

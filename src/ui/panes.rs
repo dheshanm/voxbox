@@ -226,20 +226,36 @@ pub fn num(v: f64) -> String {
     }
 }
 
-/// Value, voxel and world coordinates at the cursor.
+/// Value, voxel and world coordinates at the cursor. The coordinate that ↑↓ steps (the active plane's normal) is
+/// drawn in the active pane's accent colour, so it's clear which number scrolling changes.
 pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
     let v = vol.canon.voxel(app.cursor);
     let w = vol.canon.world(app.cursor);
     let val = vol.at(app.cursor, app.t);
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
-    vec![
-        k(" vox "),
-        Span::raw(format!("{} {} {}", v[0], v[1], v[2])),
-        k("  mm "),
-        Span::raw(format!("{:.1} {:.1} {:.1}", w[0], w[1], w[2])),
-        k("  value "),
-        Span::styled(num(val as f64), theme::bold()),
-    ]
+    // canonical axis n runs towards R/A/S, i.e. along world x/y/z (nearest, if oblique); it's fed by voxel axis src[n]
+    let (vi, wi) = if app.meta_focus {
+        (None, None)
+    } else {
+        let n = app.active.normal();
+        (Some(vol.canon.src[n]), Some(n))
+    };
+    let triple = |xs: [String; 3], hi: Option<usize>| {
+        let mut out = Vec::with_capacity(5);
+        for (i, x) in xs.into_iter().enumerate() {
+            if i > 0 {
+                out.push(Span::raw(" "));
+            }
+            out.push(if hi == Some(i) { Span::styled(x, theme::key()) } else { Span::raw(x) });
+        }
+        out
+    };
+    let mut spans = vec![k(" vox ")];
+    spans.extend(triple(v.map(|x| x.to_string()), vi));
+    spans.push(k("  mm "));
+    spans.extend(triple(w.map(|x| format!("{x:.1}")), wi));
+    spans.extend([k("  value "), Span::styled(num(val as f64), theme::bold())]);
+    spans
 }
 
 pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {

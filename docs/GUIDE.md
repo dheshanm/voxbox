@@ -39,6 +39,7 @@ Open the viewer where you want to look, instead of stepping there:
 | Option | Effect |
 |---|---|
 | `--at X,Y,Z` | cursor at this world position in mm (the sform/qform space). Outside the image, the nearest voxel. |
+| `--at vox:I,J,K` | cursor at these voxel (slice) indices, as stored in the file and counting from 0 — the status bar's `vox`. Past the end of an axis, its last slice. |
 | `--vol N` | start at volume `N` of a 4D series, counting from 0 like the header (`vol 12 of 40`); clamped to the last |
 | `--window LO,HI` | display window in scaled values instead of the automatic range (`r` still resets to automatic) |
 | `--cmap MAP` | `gray` (default), `hot`, `inferno`, `viridis` or `cool-warm` |

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::{CommandFactory, Parser, ValueEnum};
 use clap_complete::Shell;
 
-use crate::app::Startup;
+use crate::app::{At, Startup};
 use crate::render::cmap::Colormap;
 use crate::render::gfx::Choice;
 
@@ -24,10 +24,11 @@ pub struct Args {
     )]
     pub files: Vec<PathBuf>,
 
-    /// Start with the cursor at this world position in mm (scanner/template space), e.g. `--at -42,-20,10`.
-    /// Positions outside the image are moved to the nearest voxel.
-    #[arg(long, value_name = "X,Y,Z", allow_hyphen_values = true, value_parser = parse_at)]
-    pub at: Option<[f64; 3]>,
+    /// Start with the cursor at this world position in mm (scanner/template space), e.g. `--at -42,-20,10`,
+    /// or at these voxel (slice) indices as stored in the file, counting from 0 (what the status bar shows as
+    /// `vox`), e.g. `--at vox:90,108,90`. Positions outside the image are moved to the nearest voxel.
+    #[arg(long, value_name = "X,Y,Z|vox:I,J,K", allow_hyphen_values = true, value_parser = parse_at)]
+    pub at: Option<At>,
 
     /// Start at this volume of a 4D series, counting from 0 (the last volume if N is too large).
     #[arg(long = "vol", value_name = "N")]
@@ -119,6 +120,7 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
         ("voxbox sub-01_T1w.nii.gz", "View one image."),
         ("voxbox sub-*/anat/*T1w.nii.gz", "Step through several files with n and p; o picks one."),
         ("voxbox --at -42,-20,10 --cmap hot zstat1.nii.gz", "Start at a world position (mm) with a colour map."),
+        ("voxbox --at vox:90,108,90 sub-01_T1w.nii.gz", "Start at voxel (slice) indices i, j, k."),
         ("voxbox --dump --json bids/ | jq .orientation", "Header and orientation of every image, as JSON Lines."),
     ] {
         r.control("TP", []);
@@ -180,10 +182,23 @@ fn numbers(s: &str, n: usize) -> Result<Vec<f64>, String> {
     Ok(v)
 }
 
-/// `X,Y,Z` in mm.
-pub fn parse_at(s: &str) -> Result<[f64; 3], String> {
+/// `X,Y,Z` in mm, or `vox:I,J,K` voxel indices.
+pub fn parse_at(s: &str) -> Result<At, String> {
+    if let Some(ijk) = s.strip_prefix("vox:") {
+        let v: Vec<usize> = ijk
+            .split(',')
+            .map(|x| {
+                let x = x.trim();
+                x.parse::<usize>().map_err(|_| format!("`{x}` is not a voxel index (a whole number, 0 or more)"))
+            })
+            .collect::<Result<_, _>>()?;
+        if v.len() != 3 {
+            return Err(format!("expected 3 comma-separated voxel indices after `vox:`, got {}", v.len()));
+        }
+        return Ok(At::Vox([v[0], v[1], v[2]]));
+    }
     let v = numbers(s, 3)?;
-    Ok([v[0], v[1], v[2]])
+    Ok(At::Mm([v[0], v[1], v[2]]))
 }
 
 /// `LO,HI` with LO < HI.
