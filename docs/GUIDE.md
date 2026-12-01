@@ -82,6 +82,7 @@ its on-disk (uncompressed) size in memory.
 | `↑` `↓` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
+| `:` | go to a voxel: type `i j k`, or `i j k t` for a 4D image, then `Enter` (see below) |
 | `n` / `p` | next / previous file |
 | `o` | file picker: filter the files, browse folders (`Tab`), or enter a path or glob |
 | `x` / `X` | hide the active pane / show all panes |
@@ -114,6 +115,14 @@ its on-disk (uncompressed) size in memory.
 | click / wheel in the panel | focus / scroll it |
 
 Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` to keep it.
+
+### Go to a voxel
+
+`:` opens a prompt in the status line. Type three voxel (slice) indices, `i j k`, separated by spaces or commas, and
+press `Enter`: the cursor jumps there. The numbers are the ones the status line shows after `vox` (indices as stored
+in the file, counted from 0), the same as `--at vox:I,J,K`. For a 4D image a fourth number picks the volume, also
+from 0 (`48 60 32 12`); it applies to the selected layer when that is 4D, as `←` `→` do. Numbers past the end of an
+axis go to its last slice or volume. `Esc` cancels.
 
 ## Zoom
 

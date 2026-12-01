@@ -45,4 +45,4 @@ expression: "frame(&a, 140, 44)"
 │▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁████████████████████████████████████████████████████▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁████████████████████████████████████████████████████│
 │·················████████████████████████████████████████████████████·················████████████████████████████████████████████████████│
 ╰ .bval + .bvec · bars b-value · colour direction █ L–R █ A–P █ S–I ███ in between (mixed) · · b0 ──── vol 5 · b=2000 g=(0.60 0.00 0.80) █ ╯
- vox 11 5 14  mm 3.0 -59.5 9.8  value 935      Tab pane ↑↓ slice ←→ volume t time series z + zoom i header j sidecar c colors ? help q quit
+ vox 11 5 14  mm 3.0 -59.5 9.8  value 935       Tab pane ↑↓ slice : go to ←→ volume t time series z + zoom i header j sidecar ? help q quit

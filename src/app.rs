@@ -162,6 +162,29 @@ pub struct Picker {
     pub browse: Browser,
 }
 
+/// The go-to prompt (`:`): voxel indices typed in the footer row.
+#[derive(Debug, Clone, Default)]
+pub struct Goto {
+    pub query: String,
+    /// Why the last Enter was refused, shown beside the input.
+    pub note: Option<String>,
+}
+
+/// `I J K` or `I J K T` for the go-to prompt: whole numbers separated by commas or spaces. I, J, K are voxel
+/// (slice) indices as stored in the file, T a volume index, all counted from 0.
+pub fn parse_goto(s: &str) -> Result<([usize; 3], Option<usize>), String> {
+    let v: Vec<usize> = s
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|x| !x.is_empty())
+        .map(|x| x.parse::<usize>().map_err(|_| format!("`{x}` is not a whole number, 0 or more")))
+        .collect::<Result<_, _>>()?;
+    match v[..] {
+        [i, j, k] => Ok(([i, j, k], None)),
+        [i, j, k, t] => Ok(([i, j, k], Some(t))),
+        _ => Err(format!("expected i j k or i j k t, got {} numbers", v.len())),
+    }
+}
+
 /// Which list the picker shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -295,6 +318,8 @@ pub struct App {
     carry: Option<([f64; 3], usize)>,
     /// The file picker, if open.
     pub picker: Option<Picker>,
+    /// The go-to prompt, if open.
+    pub goto: Option<Goto>,
     /// A path, directory or glob typed in the picker, for the main loop to expand (`files::expand`), which then
     /// calls `on_expanded`.
     pub expand: Option<String>,
@@ -356,6 +381,7 @@ impl App {
             load_id: 0,
             carry: None,
             picker: None,
+            goto: None,
             expand: None,
             want_listing: None,
             next_list_id: 0,
@@ -811,6 +837,72 @@ impl App {
                 p.sel = 0;
             }
         }
+    }
+
+    /// The number of volumes a typed T indexes: the selected layer's when it is 4D, else the base's (as ←→ step).
+    pub fn goto_nt(&self) -> usize {
+        match self.sel_4d_layer().and_then(|i| self.layers.get(i)) {
+            Some(l) => l.vol.nt,
+            None => self.vol.as_ref().map_or(1, |v| v.nt),
+        }
+    }
+
+    fn goto_key(&mut self, k: KeyEvent) {
+        let Some(g) = self.goto.as_mut() else { return };
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        match k.code {
+            KeyCode::Esc => self.goto = None,
+            KeyCode::Enter => self.goto_submit(),
+            KeyCode::Char('u') if ctrl => {
+                g.query.clear();
+                g.note = None;
+            }
+            KeyCode::Backspace => {
+                g.query.pop();
+                g.note = None;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                g.query.push(c);
+                g.note = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Enter in the go-to prompt: move the cursor (and the volume, if a T was typed), or say what is wrong and
+    /// leave everything where it was. An empty prompt just closes.
+    fn goto_submit(&mut self) {
+        let Some(g) = self.goto.as_mut() else { return };
+        if g.query.trim().is_empty() {
+            self.goto = None;
+            return;
+        }
+        let (ijk, t) = match parse_goto(&g.query) {
+            Ok(x) => x,
+            Err(e) => {
+                g.note = Some(e);
+                return;
+            }
+        };
+        let nt = self.goto_nt();
+        if t.is_some() && nt < 2 {
+            if let Some(g) = self.goto.as_mut() {
+                g.note = Some("this image has one volume: give i j k only".into());
+            }
+            return;
+        }
+        let Some(v) = &self.vol else { return };
+        self.cursor = v.canon.from_voxel(ijk);
+        if let Some(t) = t.map(|t| t.min(nt - 1)) {
+            match self.sel_4d_layer().and_then(|i| self.layers.get_mut(i)) {
+                Some(l) => l.t = LayerT::Fixed(t),
+                None => self.t = t,
+            }
+        }
+        if let Some(p) = self.zoom {
+            self.center_on_cursor(p);
+        }
+        self.goto = None;
     }
 
     fn close_picker(&mut self) {
@@ -1372,6 +1464,10 @@ impl App {
             self.quit = true;
             return;
         }
+        if self.goto.is_some() {
+            self.goto_key(k);
+            return;
+        }
         if self.picker.is_some() {
             self.picker_key(k);
             return;
@@ -1427,6 +1523,7 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = true,
             KeyCode::Char('o') => self.open_picker(Purpose::Open),
+            KeyCode::Char(':') if self.vol.is_some() => self.goto = Some(Goto::default()),
             KeyCode::Char('n') => self.step_file(1),
             KeyCode::Char('p') => self.step_file(-1),
             KeyCode::Tab => self.cycle(false),
@@ -1610,6 +1707,9 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, m: MouseEvent) {
+        if self.goto.is_some() {
+            return;
+        }
         if self.picker.is_some() {
             let d = match m.kind {
                 MouseEventKind::ScrollUp => KeyCode::Up,

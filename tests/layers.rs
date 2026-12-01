@@ -1041,6 +1041,24 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
 }
 
 #[test]
+fn a_volume_typed_in_the_go_to_prompt_goes_to_the_selected_4d_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 8, 0.0, 10_000.0), Kind::Scalar), true);
+    assert_eq!(a.sel, 1);
+    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    // the layer is selected: it is pinned at the typed volume (within its own 8), the base stays
+    press(&mut a, ": 1 , 2 , 3 , 6 Enter");
+    assert_eq!(vox(&a), [1, 2, 3]);
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
+    // the base is selected: its volume moves (clamped to its own 5), the layer stays pinned
+    a.sel = 0;
+    press(&mut a, ": 4 , 5 , 6 , 9 Enter");
+    assert_eq!(vox(&a), [4, 5, 6]);
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (4, LayerT::Fixed(6)));
+}
+
+#[test]
 fn layers_with_other_volume_counts_step_within_their_own() {
     let dir = tempfile::tempdir().unwrap();
     // a 4D layer over a 3D base: following, it is stuck on its first volume

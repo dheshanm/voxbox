@@ -47,6 +47,7 @@ fn press(a: &mut App, keys: &str) {
             "End" => KeyCode::End,
             "Enter" => KeyCode::Enter,
             "Esc" => KeyCode::Esc,
+            "Backspace" => KeyCode::Backspace,
             s => KeyCode::Char(s.chars().next().unwrap()),
         };
         a.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -849,6 +850,65 @@ fn start_up_options_apply_when_the_volume_loads() {
     a.start = Startup { at: Some(At::Vox([999, 999, 999])), ..Startup::default() };
     a.set_volume(phantom(1));
     assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.cursor), [23, 27, 25], "the phantom is 24×28×26");
+}
+
+#[test]
+fn the_go_to_prompt_moves_the_cursor_to_typed_voxel_indices() {
+    let mut a = app(5);
+    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    type_text(&mut a, ":3 4 5");
+    assert!(a.goto.is_some());
+    press(&mut a, "Enter");
+    assert!(a.goto.is_none());
+    assert_eq!((vox(&a), a.t), ([3, 4, 5], 0), "three numbers leave the volume alone");
+    // commas work too, and a fourth number is the volume
+    type_text(&mut a, ":7,8, 9,2");
+    press(&mut a, "Enter");
+    assert_eq!((vox(&a), a.t), ([7, 8, 9], 2));
+    // past the end: the last slice and volume
+    type_text(&mut a, ":999 999 999 99");
+    press(&mut a, "Enter");
+    assert_eq!((vox(&a), a.t), ([23, 27, 25], 4), "the phantom is 24×28×26×5");
+}
+
+#[test]
+fn the_go_to_prompt_refuses_bad_input_and_keeps_its_keys_to_itself() {
+    let mut a = app(1);
+    let start = a.cursor;
+    // a volume index for a 3D image: nothing moves, the prompt says why
+    type_text(&mut a, ":1 2 3 4");
+    press(&mut a, "Enter");
+    assert_eq!(a.cursor, start);
+    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("one volume"));
+    assert!(frame(&a, 120, 30).lines().last().unwrap().contains("one volume"));
+    // typing clears the note; too few numbers and non-numbers are refused as well
+    press(&mut a, "Backspace Backspace Backspace Backspace");
+    assert!(a.goto.as_ref().unwrap().note.is_none());
+    press(&mut a, "Enter");
+    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("got 2 numbers"));
+    a.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    type_text(&mut a, "1 q -3");
+    press(&mut a, "Enter");
+    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("`q` is not a whole number"));
+    // q was typed, not obeyed; Esc closes the prompt and nothing else
+    assert!(!a.quit);
+    press(&mut a, "Esc");
+    assert!(a.goto.is_none() && !a.quit);
+    assert_eq!(a.cursor, start);
+    // an empty prompt closes on Enter, without zooming
+    press(&mut a, ": Enter");
+    assert!(a.goto.is_none() && a.zoom.is_none());
+    // no volume, no prompt
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    press(&mut a, ":");
+    assert!(a.goto.is_none());
+}
+
+#[test]
+fn snapshot_go_to_prompt() {
+    let mut a = app(5);
+    type_text(&mut a, ":3 4 5");
+    insta::assert_snapshot!(frame(&a, 100, 30).lines().last().unwrap().to_string());
 }
 
 fn files(n: usize) -> Vec<std::path::PathBuf> {

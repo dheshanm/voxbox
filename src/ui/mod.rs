@@ -294,7 +294,41 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
 }
 
+/// The go-to prompt, in the footer's row (so it covers no image): what was typed, then the ranges or the error.
+fn goto_line(app: &App, g: &crate::app::Goto) -> Line<'static> {
+    let mut spans = vec![
+        Span::styled(" : ", theme::key()),
+        Span::raw(g.query.clone()),
+        Span::styled("▏", Style::new().fg(theme::ACCENT)),
+        Span::raw("  "),
+    ];
+    if let Some(e) = &g.note {
+        spans.push(Span::styled(e.clone(), Style::new().fg(theme::CRIT)));
+        return Line::from(spans);
+    }
+    let nt = app.goto_nt();
+    let mut hint = String::from(if nt > 1 { "go to voxel i j k [t]" } else { "go to voxel i j k" });
+    if let Some(v) = &app.vol {
+        // ranges in the file's own axis order, as typed: voxel axis src[n] runs along canonical axis n
+        let mut n = [0usize; 3];
+        for (c, &s) in v.canon.src.iter().enumerate() {
+            n[s] = v.canon.dims[c];
+        }
+        hint += &format!(" · 0–{} 0–{} 0–{}", n[0] - 1, n[1] - 1, n[2] - 1);
+        if nt > 1 {
+            hint += &format!(" · t 0–{}", nt - 1);
+        }
+    }
+    hint += " · Enter go · Esc cancel";
+    spans.push(Span::styled(hint, theme::dim()));
+    Line::from(spans)
+}
+
 fn footer(f: &mut Frame, app: &App, r: Rect) {
+    if let Some(g) = &app.goto {
+        f.render_widget(Paragraph::new(goto_line(app, g)), r);
+        return;
+    }
     let mut left = match &app.vol {
         Some(v) => panes::cursor_spans(app, v),
         None => vec![],
@@ -323,7 +357,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     } else if app.vol.is_none() {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
-        let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
+        let mut h = vec![("Tab", "pane"), ("↑↓", "slice"), (":", "go to")];
         let base_4d = app.vol.as_ref().is_some_and(|v| v.nt > 1);
         if base_4d || app.selected().is_some_and(|l| l.vol.nt > 1) {
             h.push(("←→", "volume"));
@@ -390,6 +424,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Home End", "first / last slice"),
             ("← →  h l", "volume (selected layer, 4D)"),
             ("[ ]", "±10 volumes"),
+            (":", "go to voxel i j k [t]"),
             ("n p", "next / previous file"),
             ("o", "pick a file, or browse"),
             ("click, drag", "put the cursor there"),

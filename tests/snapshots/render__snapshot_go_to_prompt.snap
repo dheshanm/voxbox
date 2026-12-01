@@ -1,0 +1,5 @@
+---
+source: tests/render.rs
+expression: "frame(&a, 100, 30).lines().last().unwrap().to_string()"
+---
+ : 3 4 5▏  go to voxel i j k [t] · 0–23 0–27 0–25 · t 0–4 · Enter go · Esc cancel

@@ -105,6 +105,7 @@ voxbox --detect                             # what your terminal supports
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
+| `:` | go to voxel: type `i j k` (and `t` for 4D) | | |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window. Start-up
 options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--graphics`, `--no-mouse`
