@@ -2,6 +2,7 @@
 //! renderer encodes it, the half-block renderer packs it two pixels per cell.
 
 use super::cmap::{Colormap, Window};
+use super::layer::{Overlay, colorize, sample_canvas};
 use super::resample::resample_region;
 use super::slice::Slice;
 use super::view::Region;
@@ -44,6 +45,49 @@ impl Raster {
             }
         }
         Raster { cw, ch, px, region, w: s.w, h: s.h }
+    }
+
+    /// Draw the visible layers over the slice, bottom first, blended by their opacity. Only pixels on the slice
+    /// are touched: outside it stays background. `th` is the label outline thickness in pixels.
+    pub fn composite(&mut self, o: &Overlay, th: i64) {
+        let bs = o.base_style;
+        let below = bs.below.min(o.layers.len());
+        if bs.is_plain() {
+            self.blend_layers(o, o.layers, th);
+            return;
+        }
+        // the base is hidden, translucent or has layers under it: start from black, draw the layers under it, the
+        // base at its opacity, then the layers over it
+        let base: Vec<Option<[u8; 3]>> = self.px.clone();
+        for p in self.px.iter_mut().flatten() {
+            *p = [0, 0, 0];
+        }
+        self.blend_layers(o, &o.layers[..below], th);
+        let a = bs.alpha();
+        if a > 0.0 {
+            for (p, b) in self.px.iter_mut().zip(base) {
+                if let (Some(p), Some(b)) = (p.as_mut(), b) {
+                    *p = blend(*p, b, a);
+                }
+            }
+        }
+        self.blend_layers(o, &o.layers[below..], th);
+    }
+
+    fn blend_layers(&mut self, o: &Overlay, layers: &[crate::render::layer::Layer], th: i64) {
+        for layer in layers.iter().filter(|l| l.visible) {
+            let a = layer.style.opacity();
+            if a <= 0.0 {
+                continue;
+            }
+            let vals = sample_canvas(o, layer, self.region, self.cw, self.ch);
+            let cols = colorize(layer, &vals, self.cw, self.ch, th);
+            for (p, c) in self.px.iter_mut().zip(cols) {
+                if let (Some(p), Some(c)) = (p.as_mut(), c) {
+                    *p = blend(*p, c, a);
+                }
+            }
+        }
     }
 
     /// Canvas pixels whose centres lie on the slice (the same rule `new` colours by), clamped to the canvas:
@@ -136,4 +180,10 @@ impl Raster {
             }
         }
     }
+}
+
+/// `c` over `p` at opacity `a`.
+#[inline]
+fn blend(p: [u8; 3], c: [u8; 3], a: f32) -> [u8; 3] {
+    if a >= 1.0 { c } else { std::array::from_fn(|i| (p[i] as f32 * (1.0 - a) + c[i] as f32 * a).round() as u8) }
 }

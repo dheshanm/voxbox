@@ -93,6 +93,18 @@ fn run(args: Args) -> Result<()> {
         }
     };
     start_load(&mut app);
+    // layers load alongside (overlays below labels, each kind in command-line order)
+    for spec in args.overlay.iter().chain(&args.labels) {
+        app.add_layer(spec.clone(), false);
+    }
+    let start_layers = |app: &mut App| {
+        for (path, id) in app.begin_layer_loads() {
+            tracing::info!("opening layer {}", path.display());
+            let l = voxbox::load::start_layer(path, id, tx.clone());
+            app.layer_started(id, l);
+        }
+    };
+    start_layers(&mut app);
 
     let mut terminal = ratatui::init();
     // the graphics query reads the terminal's answers from stdin, so it must finish before the input thread starts
@@ -142,7 +154,7 @@ fn run(args: Args) -> Result<()> {
                 tracing::debug!("frame (full redraw: {})", app.clear);
                 voxbox::ui::frame(&mut terminal, &mut app)?;
             }
-            let ptick = if app.loading.is_some() { &progress } else { &no_tick };
+            let ptick = if app.loading.is_some() || !app.layer_loads.is_empty() { &progress } else { &no_tick };
             let wake = settle.wait(Instant::now()).map_or_else(never, after);
             select! {
                 recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
@@ -164,6 +176,8 @@ fn run(args: Args) -> Result<()> {
             }
             // `n` / `p` / the picker, or a finished load that had been superseded: start the file that is waiting
             start_load(&mut app);
+            // layers added from the panel
+            start_layers(&mut app);
         }
     })();
     if !args.no_mouse {

@@ -3,7 +3,7 @@ source: tests/render.rs
 expression: "frame(&a, 140, 40)"
 ---
  voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-blocks
-╭ 1 Axial · Superior · 14/26 ────────────╮╭ 2 Coronal · Anterior · 15/28 ──────────╮┏  i header   j sidecar  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+╭ 1 Axial · Superior · 14/26 ────────────╮╭ 2 Coronal · Anterior · 15/28 ──────────╮┏  i header   j sidecar   L layers  ━━━━━━━━━━━━━━━━━━━┓
 │        ▀▀▀▀▀▀▀▀▀▀▀▀A▀▀▀▀▀▀▀▀▀▀▀        ││      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀S▀▀▀▀▀▀▀▀▀▀▀▀▀      │┃ Image                                               █┃
 │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀        ││      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │┃ format        NIfTI-1 (n+1), little endian          █┃
 │        ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀        ││      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀      │┃ dim           3D: 24 × 28 × 26                      █┃

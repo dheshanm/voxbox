@@ -94,3 +94,34 @@ fn man_page_has_options_keys_and_examples() {
     assert!(parse(&["--man"]).unwrap().man);
     assert!(parse(&["--man", "f.nii"]).is_err());
 }
+
+#[test]
+fn layer_options_in_any_order() {
+    use std::path::{Path, PathBuf};
+    // after or before the files: the files list does not swallow layer paths, nor the reverse
+    for args in [
+        &["t1.nii", "--overlay", "z.nii:lo=-2,hi=5", "--labels", "aseg.nii:outline"][..],
+        &["--overlay", "z.nii:lo=-2,hi=5", "t1.nii", "--labels", "aseg.nii:outline"],
+        &["--labels", "aseg.nii:outline", "--overlay=z.nii:lo=-2,hi=5", "t1.nii"],
+    ] {
+        let a = parse(args).unwrap();
+        assert_eq!(a.files, [PathBuf::from("t1.nii")], "{args:?}");
+        assert_eq!(a.overlay.len(), 1);
+        assert_eq!(a.overlay[0].path, Path::new("z.nii"));
+        assert_eq!(a.overlay[0].window, Some((-2.0, 5.0)));
+        assert_eq!(a.labels.len(), 1);
+        assert!(a.labels[0].outline);
+    }
+    let a = parse(&["t1.nii", "--overlay", "a.nii", "--overlay", "b.nii"]).unwrap();
+    assert_eq!(a.overlay.len(), 2);
+    // a path that starts with a hyphen: with `=`
+    assert_eq!(parse(&["t1.nii", "--overlay=-odd.nii"]).unwrap().overlay[0].path, Path::new("-odd.nii"));
+    // an option without its file is an error, not a layer named after the next option
+    let e = parse(&["T1.mgz", "--overlay", "--labels", "aparc+aseg.mgz"]).unwrap_err().to_string();
+    assert!(e.contains("--overlay"), "{e}");
+    assert!(parse(&["T1.mgz", "--labels"]).is_err());
+    // layers are for the viewer, not --dump; and typos are errors
+    assert!(parse(&["--dump", "t1.nii", "--overlay", "z.nii"]).is_err());
+    assert!(parse(&["t1.nii", "--overlay", "z.nii:cmap=jet"]).is_err());
+    assert!(parse(&["t1.nii", "--labels", "a.nii:lo=3"]).is_err());
+}

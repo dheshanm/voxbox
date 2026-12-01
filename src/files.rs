@@ -12,7 +12,7 @@ pub const MAX_FILES: usize = 20_000;
 /// `.hdr` pair. A file named directly is always opened, whatever its name.)
 pub fn is_image(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    [".nii", ".nii.gz", ".hdr", ".hdr.gz"].iter().any(|e| name.ends_with(e))
+    [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh"].iter().any(|e| name.ends_with(e))
 }
 
 /// `true` if `s` uses glob syntax.

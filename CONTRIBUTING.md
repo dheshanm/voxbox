@@ -31,7 +31,9 @@ to the identical RAS volume, with the left marker on the correct side of the scr
 `tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin layout, titles,
 labels and status lines; image content is covered by `tests/vol.rs`). UI changes show up as insta snapshot diffs:
 review them with `cargo insta review` (or accept the `.snap.new` files once you have checked them).
-`tests/sidecar.rs` covers sidecar discovery and BIDS inheritance.
+`tests/sidecar.rs` covers sidecar discovery and BIDS inheritance. `tests/layers.rs` covers layers: a copy of the base
+drawn as a layer must reproduce it pixel for pixel, off-grid layers are checked against world coordinates in every
+plane and both conventions, plus label tables, the layers panel keys, loading and MGH / MGZ reading.
 
 ## Testing against real data
 
@@ -156,12 +158,12 @@ patch version instead.
 
 | Path | What |
 |---|---|
-| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
 | `src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
 | `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
-| `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
+| `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
 | `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
-| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), file picker (`picker.rs`), theme |
+| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), theme |
 | `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `src/dump.rs` | `--dump` output, as text and as JSON (`--json`) |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |

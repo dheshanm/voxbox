@@ -7,6 +7,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
 use super::cmap::{self, ColorMode, Colormap, Window};
+use super::layer::Overlay;
 use super::raster::Raster;
 use super::slice::Slice;
 use super::view::Region;
@@ -24,6 +25,8 @@ pub struct SliceView<'a> {
     pub crosshair: Option<(usize, usize)>,
     /// On an overview: the region the zoomed view shows, outlined (the rest dimmed).
     pub overview: Option<Region>,
+    /// Layers drawn over the slice.
+    pub overlay: Option<Overlay<'a>>,
 }
 
 impl SliceView<'_> {
@@ -31,6 +34,9 @@ impl SliceView<'_> {
     pub fn canvas(&self, cols: usize, rows: usize) -> Vec<Option<Color>> {
         let (cw, ch) = (cols, rows * 2);
         let mut r = Raster::new(self.slice, self.region, cw, ch, self.window, self.cmap, self.smooth);
+        if let Some(o) = &self.overlay {
+            r.composite(o, 1);
+        }
         if let Some(b) = self.overview {
             r.overview_box(b, self.cmap.box_color(), 1);
         }

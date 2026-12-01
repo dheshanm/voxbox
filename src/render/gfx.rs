@@ -17,6 +17,7 @@ use ratatui_image::{Image, Resize};
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
+use super::layer::{BaseStyle, Layer, Overlay};
 use super::raster::Raster;
 use super::slice::{self, Slice};
 use super::view::Region;
@@ -231,6 +232,8 @@ struct Key {
     radiological: bool,
     crosshair: bool,
     smooth: bool,
+    /// `Layers::generation`: any change to the layers redraws.
+    layers: u64,
 }
 
 struct Cached {
@@ -283,6 +286,21 @@ pub fn place(area: Rect, font: (u16, u16), w: usize, h: usize, sx: f64, sy: f64)
     Some(Placement { rect, cw, ch, dw, dh, ox: (cw - dw) / 2, oy: (ch - dh) / 2 })
 }
 
+/// How the base slice is coloured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub window: Window,
+    pub cmap: Colormap,
+    pub smooth: bool,
+}
+
+/// What is drawn on top: the crosshair at `cursor` (slice voxel coordinates) and the overview box.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Marks {
+    pub cursor: Option<(usize, usize)>,
+    pub overview: Option<Region>,
+}
+
 /// Draw `region` of a slice into a `cw`×`ch` RGB canvas: resampled and coloured, then the overview box and the
 /// crosshair at `cursor` (slice voxel coordinates). Outside the slice is black.
 #[allow(clippy::too_many_arguments)]
@@ -297,9 +315,27 @@ pub fn paint(
     overview: Option<Region>,
     font_w: u16,
 ) -> RgbImage {
+    paint_with(s, canvas, region, Look { window, cmap, smooth }, Marks { cursor, overview }, None, font_w)
+}
+
+/// `paint`, with layers drawn over the slice (under the overview box and crosshair).
+pub fn paint_with(
+    s: &Slice,
+    canvas: (usize, usize),
+    region: Region,
+    look: Look,
+    marks: Marks,
+    overlay: Option<&Overlay>,
+    font_w: u16,
+) -> RgbImage {
+    let Look { window, cmap, smooth } = look;
+    let Marks { cursor, overview } = marks;
     let (cw, ch) = canvas;
     let mut r = Raster::new(s, region, cw, ch, window, cmap, smooth);
     let th = (font_w as i64 / 8).max(1); // ~1 px at 1×, 2 px on HiDPI
+    if let Some(o) = overlay {
+        r.composite(o, th);
+    }
     if let Some(b) = overview {
         r.overview_box(b, cmap.box_color(), (th * 2).max(2));
     }
@@ -332,6 +368,10 @@ pub struct Job<'a> {
     pub radiological: bool,
     pub crosshair: bool,
     pub smooth: bool,
+    /// Layers over the base, and their `Layers::generation`.
+    pub layers: &'a [Layer],
+    pub layers_gen: u64,
+    pub base_style: BaseStyle,
 }
 
 impl Gfx {
@@ -367,6 +407,7 @@ impl Gfx {
             radiological: j.radiological,
             crosshair: j.crosshair,
             smooth: j.smooth,
+            layers: j.layers_gen,
         }
     }
 
@@ -376,7 +417,19 @@ impl Gfx {
         let fs = picker.font_size();
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
-        let img = paint(&s, j.canvas, j.region, j.window, j.cmap, j.smooth, cur, j.overview, fs.width);
+        let overlay = (!j.layers.is_empty() || !j.base_style.is_plain()).then_some(Overlay {
+            base: j.vol,
+            layers: j.layers,
+            base_style: j.base_style,
+            plane: j.plane,
+            cursor: j.cursor,
+            t: j.t,
+            radiological: j.radiological,
+            smooth: j.smooth,
+        });
+        let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
+        let marks = Marks { cursor: cur, overview: j.overview };
+        let img = paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), fs.width);
         let size = Size::new(j.rect.width, j.rect.height);
         let proto = if picker.protocol_type() == ProtocolType::Iterm2 {
             iterm2_in_cells(&img, size, picker.tmux_detected(), !in_place)

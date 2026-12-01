@@ -26,6 +26,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     let tabs = [
         (Meta::Header, tab("i", "header", m == Meta::Header)),
         (Meta::Sidecar, tab("j", "sidecar", m == Meta::Sidecar)),
+        (Meta::Layers, tab("L", "layers", m == Meta::Layers)),
     ];
     // the title sits on the top border just after the corner; remember where each tab lands, for the mouse
     let mut spans = vec![Span::raw(" ")];
@@ -43,9 +44,11 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     f.render_widget(block, r);
     let text = inner.inner(Margin { horizontal: 1, vertical: 0 });
     let width = text.width.saturating_sub(1) as usize; // room for the scrollbar
+    let mut rows = Vec::new();
     let lines = match m {
         Meta::Header => header_lines(vol, width),
         Meta::Sidecar => sidecar_lines(vol, width),
+        Meta::Layers => super::layers::lines(app, vol, width, &mut rows),
     };
     let max = lines.len().saturating_sub(text.height as usize);
     let scroll = app.meta_scroll[m as usize].min(max);
@@ -54,6 +57,12 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         hits.panel = Some(r);
         hits.panel_max = max;
         hits.panel_tabs = tab_hits;
+        // layer rows on screen, for clicks
+        hits.layer_rows = rows
+            .into_iter()
+            .filter(|(_, line)| *line >= scroll && *line - scroll < text.height as usize)
+            .map(|(sel, line)| (sel, text.y + (line - scroll) as u16))
+            .collect();
     }
     f.render_widget(Paragraph::new(lines.clone()).scroll((scroll as u16, 0)), text);
     if max > 0 {
@@ -246,8 +255,8 @@ pub fn header_lines(vol: &Volume, width: usize) -> Vec<Line<'static>> {
 
     l.section("Image");
     let fmt = match h.version {
-        0 => "Analyze 7.5".to_string(),
-        v => format!("NIfTI-{v} ({})", h.magic),
+        v if v > 0 && !h.mgh => format!("NIfTI-{v} ({})", h.magic),
+        _ => h.format_name(),
     };
     l.kv(0, "format", &format!("{fmt}, {} endian", if h.big_endian { "big" } else { "little" }), plain, "");
     let nd = h.ndim();

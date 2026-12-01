@@ -126,6 +126,8 @@ pub struct Extension {
 pub struct Header {
     /// 1 or 2; 0 for an Analyze 7.5 header without a NIfTI magic.
     pub version: u8,
+    /// Read from a FreeSurfer MGH / MGZ file (see `mgh`): the fields are derived from its header.
+    pub mgh: bool,
     pub big_endian: bool,
     pub sizeof_hdr: i32,
     pub magic: String,
@@ -162,6 +164,15 @@ impl Header {
     /// Is this a `.hdr`/`.img` pair (magic `ni1`/`ni2`, or Analyze)?
     pub fn is_pair(&self) -> bool {
         self.version == 0 || self.magic.starts_with("ni")
+    }
+
+    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5" or "MGH" (FreeSurfer).
+    pub fn format_name(&self) -> String {
+        match (self.mgh, self.version) {
+            (true, _) => "MGH".into(),
+            (false, 0) => "Analyze 7.5".into(),
+            (false, v) => format!("NIfTI-{v}"),
+        }
     }
 
     pub fn ndim(&self) -> usize {
@@ -444,8 +455,11 @@ pub fn read(path: &Path, counter: &Arc<AtomicU64>) -> Result<(Header, Vec<u8>), 
     let mut r = open(&hdr_path, counter)?;
     let mut first = [0u8; 4];
     r.read_exact(&mut first).map_err(ctx)?;
+    if sniff(first).is_none() && img_path.is_none() && super::mgh::sniff(first) {
+        return super::mgh::read(first, &mut r).map_err(|e| format!("{}: {e}", hdr_path.display()));
+    }
     let (size, _) = sniff(first).ok_or_else(|| {
-        format!("{}: not a NIfTI or Analyze file (sizeof_hdr is neither 348 nor 540)", hdr_path.display())
+        format!("{}: not a NIfTI, Analyze or MGH file (sizeof_hdr is neither 348 nor 540)", hdr_path.display())
     })?;
     let mut block = vec![0u8; size as usize];
     block[..4].copy_from_slice(&first);

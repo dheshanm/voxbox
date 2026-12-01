@@ -10,6 +10,7 @@ use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Colormap, Window};
 use crate::render::gfx::Gfx;
+use crate::render::layer::{Kind, Layer, LayerSpec, Layers, Style};
 use crate::render::view::{Frame, Region};
 use crate::vol::Volume;
 
@@ -18,6 +19,7 @@ use crate::vol::Volume;
 pub enum Meta {
     Header,
     Sidecar,
+    Layers,
 }
 
 impl Meta {
@@ -98,6 +100,8 @@ pub struct Hits {
     pub panel_max: usize,
     /// The time-series plot, if drawn.
     pub ts: Option<TsHit>,
+    /// Rows of the layers panel: (layer selection, screen row).
+    pub layer_rows: Vec<(usize, u16)>,
 }
 
 /// Where the time-series plot's graph sits: volume `t` is drawn at column `x + (t + 0.5) / nt * width`.
@@ -145,6 +149,30 @@ pub struct Picker {
     pub sel: usize,
     /// The outcome of the last path / glob (`true`: an error), shown under the input.
     pub note: Option<(String, bool)>,
+    pub purpose: Purpose,
+    /// `AddLayer`: the files a typed directory or glob found (None: the session's files). The session's own list
+    /// is never changed from here.
+    pub list: Option<Vec<PathBuf>>,
+}
+
+/// What the picker's choice is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Purpose {
+    /// Show this file (`o`).
+    #[default]
+    Open,
+    /// Add it as a layer over the current image (`a` in the layers panel).
+    AddLayer,
+}
+
+/// A layer being loaded.
+pub struct LayerLoad {
+    pub id: u64,
+    pub spec: LayerSpec,
+    /// Select the layer once loaded (layers added from the panel are; command-line ones are not).
+    pub select: bool,
+    /// Set by the main loop once the load has started.
+    pub loading: Option<Loading>,
 }
 
 /// A start-up cursor position (`--at`).
@@ -208,7 +236,7 @@ pub struct App {
     /// Keys go to the metadata panel (scrolling) rather than the panes.
     pub meta_focus: bool,
     /// Scroll offset per panel tab (lines); clamped when drawn.
-    pub meta_scroll: [usize; 2],
+    pub meta_scroll: [usize; 3],
     /// Screen regions from the last frame (set while drawing).
     pub hits: RefCell<Hits>,
     /// Applied by `set_volume`.
@@ -230,6 +258,16 @@ pub struct App {
     /// Time-series plot under the image for 4D files (`t` toggles).
     pub show_ts: bool,
     drag: Option<Drag>,
+    /// Layers over the base image, bottom first. They stay when another file is shown.
+    pub layers: Layers,
+    /// Selected layer: 0 is the base image, i is `layers[i - 1]`. The display keys (w b c r, right-drag) act on it.
+    pub sel: usize,
+    /// Layers waiting for the main loop to start loading them (`begin_layer_loads`), and those loading.
+    pub want_layers: Vec<(LayerSpec, bool)>,
+    pub layer_loads: Vec<LayerLoad>,
+    next_layer_id: u64,
+    /// The last layer that could not be loaded (header and layers panel).
+    pub layer_error: Option<String>,
 }
 
 impl App {
@@ -260,7 +298,7 @@ impl App {
             clear: false,
             meta: None,
             meta_focus: false,
-            meta_scroll: [0; 2],
+            meta_scroll: [0; 3],
             hits: RefCell::new(Hits::default()),
             start: Startup::default(),
             files: Vec::new(),
@@ -272,6 +310,12 @@ impl App {
             expand: None,
             show_ts: true,
             drag: None,
+            layers: Layers::default(),
+            sel: 0,
+            want_layers: Vec::new(),
+            layer_loads: Vec::new(),
+            next_layer_id: 0,
+            layer_error: None,
         }
     }
 
@@ -302,8 +346,11 @@ impl App {
     /// A load finished. Results of superseded loads, or of a load the user has already moved past (another file is
     /// waiting in `want`), are dropped.
     pub fn on_msg(&mut self, m: Msg) {
-        let id = match &m {
-            Msg::Loaded(id, _) | Msg::Failed(id, _) => *id,
+        // layers first: their ids are separate, and they must not touch the base file's load state
+        let id = match m {
+            Msg::LayerLoaded(id, v) => return self.on_layer(id, Ok(v)),
+            Msg::LayerFailed(id, e) => return self.on_layer(id, Err(e)),
+            Msg::Loaded(id, _) | Msg::Failed(id, _) => id,
         };
         if id != self.load_id {
             return;
@@ -315,6 +362,178 @@ impl App {
         match m {
             Msg::Loaded(_, v) => self.set_volume(v),
             Msg::Failed(_, e) => self.error = Some(e),
+            Msg::LayerLoaded(..) | Msg::LayerFailed(..) => {}
+        }
+    }
+
+    /// Queue a layer; the main loop starts loading it (`begin_layer_loads`). `select`: select it once loaded.
+    pub fn add_layer(&mut self, spec: LayerSpec, select: bool) {
+        self.want_layers.push((spec, select));
+    }
+
+    /// Hand out ids for the queued layers; the caller starts each load and passes its progress to
+    /// `layer_started`.
+    pub fn begin_layer_loads(&mut self) -> Vec<(PathBuf, u64)> {
+        std::mem::take(&mut self.want_layers)
+            .into_iter()
+            .map(|(spec, select)| {
+                self.next_layer_id += 1;
+                let id = self.next_layer_id;
+                let path = spec.path.clone();
+                self.layer_loads.push(LayerLoad { id, spec, select, loading: None });
+                (path, id)
+            })
+            .collect()
+    }
+
+    pub fn layer_started(&mut self, id: u64, l: Loading) {
+        if let Some(ll) = self.layer_loads.iter_mut().find(|ll| ll.id == id) {
+            ll.loading = Some(l);
+        }
+    }
+
+    fn on_layer(&mut self, id: u64, r: Result<Box<Volume>, String>) {
+        let Some(i) = self.layer_loads.iter().position(|ll| ll.id == id) else { return };
+        let ll = self.layer_loads.remove(i);
+        match r.and_then(|v| ll.spec.build(v)) {
+            Ok(layer) => {
+                self.layers.push(layer);
+                if ll.select {
+                    self.sel = self.layers.len();
+                }
+                self.layer_error = None;
+            }
+            Err(e) => self.layer_error = Some(e),
+        }
+    }
+
+    /// The selected layer (None: the base image is selected).
+    pub fn selected(&self) -> Option<&Layer> {
+        self.sel.checked_sub(1).and_then(|i| self.layers.get(i))
+    }
+
+    /// The window the display keys change: the base's, or the selected scalar layer's (None for labels).
+    pub fn sel_window(&self) -> Option<Window> {
+        match self.selected() {
+            None => Some(self.window),
+            Some(Layer { style: Style::Scalar { window, .. }, .. }) => Some(*window),
+            Some(_) => None,
+        }
+    }
+
+    /// The colour map the display keys change (None for labels).
+    pub fn sel_cmap(&self) -> Option<Colormap> {
+        match self.selected() {
+            None => Some(self.cmap),
+            Some(Layer { style: Style::Scalar { cmap, .. }, .. }) => Some(*cmap),
+            Some(_) => None,
+        }
+    }
+
+    fn put_window(&mut self, w: Window) {
+        match self.sel {
+            0 => self.window = w,
+            i => {
+                if let Some(Layer { style: Style::Scalar { window, .. }, .. }) = self.layers.get_mut(i - 1) {
+                    *window = w;
+                }
+            }
+        }
+    }
+
+    fn cycle_cmap(&mut self, back: bool) {
+        let step = |c: Colormap| if back { c.prev() } else { c.next() };
+        match self.sel {
+            0 => self.cmap = step(self.cmap),
+            i => {
+                if let Some(Layer { style: Style::Scalar { cmap, .. }, .. }) = self.layers.get_mut(i - 1) {
+                    *cmap = step(*cmap);
+                }
+            }
+        }
+    }
+
+    /// The selected layer's image (the base's when it is selected).
+    fn sel_volume(&self) -> Option<&Volume> {
+        match self.selected() {
+            Some(l) => Some(&l.vol),
+            None => self.vol.as_deref(),
+        }
+    }
+
+    /// Show or hide one overlay (`i` into `layers`), or all of them (`None`: hide all if any is shown).
+    fn toggle_visible(&mut self, i: Option<usize>) {
+        match i {
+            Some(i) => {
+                if let Some(l) = self.layers.get_mut(i) {
+                    l.visible = !l.visible;
+                }
+            }
+            None => {
+                let show = !self.layers.list().iter().any(|l| l.visible);
+                self.layers.iter_mut().for_each(|l| l.visible = show);
+            }
+        }
+    }
+
+    /// Keys for the focused layers panel; false for keys it doesn't take.
+    fn layers_key(&mut self, k: KeyEvent) -> bool {
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let overlay = self.sel.checked_sub(1).filter(|&i| i < self.layers.len());
+        let row = self.layers.row_of(self.sel);
+        let last = self.layers.rows() - 1;
+        match k.code {
+            // rows are listed bottom of the stack first: ⇧↑ moves the selection down the stack, ⇧↓ up
+            KeyCode::Up if shift => self.sel = self.layers.shift(self.sel, true),
+            KeyCode::Down if shift => self.sel = self.layers.shift(self.sel, false),
+            KeyCode::Up => self.sel = self.layers.sel_at(row.saturating_sub(1)),
+            KeyCode::Down => self.sel = self.layers.sel_at((row + 1).min(last)),
+            KeyCode::Home => self.sel = self.layers.sel_at(0),
+            KeyCode::End => self.sel = self.layers.sel_at(last),
+            KeyCode::Char(' ') => self.toggle_selected(),
+            KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('-') => {
+                let d = if k.code == KeyCode::Char('-') { -0.1 } else { 0.1 };
+                let step = |o: f32| (((o + d) * 10.0).round() / 10.0).clamp(0.0, 1.0);
+                match overlay {
+                    Some(i) => {
+                        if let Some(l) = self.layers.get_mut(i) {
+                            l.style.set_opacity(step(l.style.opacity()));
+                        }
+                    }
+                    None => {
+                        let b = self.layers.base_mut();
+                        b.opacity = step(b.opacity);
+                    }
+                }
+            }
+            KeyCode::Char('e') => {
+                if let Some(Layer { style: Style::Labels { outline, .. }, .. }) =
+                    overlay.and_then(|i| self.layers.get_mut(i))
+                {
+                    *outline = !*outline;
+                }
+            }
+            KeyCode::Char('a') => self.open_picker(Purpose::AddLayer),
+            KeyCode::Char('d') | KeyCode::Delete => {
+                // the base can't be removed (it is the image being viewed)
+                if let Some(i) = overlay {
+                    self.layers.remove(i);
+                    self.sel = self.layers.sel_at(row.min(self.layers.rows() - 1));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Show or hide the selected image: a layer, or the base itself (the panes keep its grid, drawn black).
+    fn toggle_selected(&mut self) {
+        match self.sel.checked_sub(1) {
+            Some(i) => self.toggle_visible(Some(i)),
+            None => {
+                let b = self.layers.base_mut();
+                b.visible = !b.visible;
+            }
         }
     }
 
@@ -343,16 +562,23 @@ impl App {
     pub fn picker_matches(&self) -> Vec<usize> {
         let q = self.picker.as_ref().map(|p| p.query.to_lowercase()).unwrap_or_default();
         let words: Vec<&str> = q.split_whitespace().collect();
-        (0..self.files.len())
+        let files = self.picker_files();
+        (0..files.len())
             .filter(|&i| {
-                let path = self.files[i].to_string_lossy().to_lowercase();
+                let path = files[i].to_string_lossy().to_lowercase();
                 words.iter().all(|w| path.contains(w))
             })
             .collect()
     }
 
-    fn open_picker(&mut self) {
-        self.picker = Some(Picker { sel: self.file_idx, ..Picker::default() });
+    /// The files the picker lists: its own (adding a layer from a typed directory / glob) or the session's.
+    pub fn picker_files(&self) -> &[PathBuf] {
+        self.picker.as_ref().and_then(|p| p.list.as_deref()).unwrap_or(&self.files)
+    }
+
+    fn open_picker(&mut self, purpose: Purpose) {
+        let sel = if purpose == Purpose::Open { self.file_idx } else { 0 };
+        self.picker = Some(Picker { sel, purpose, ..Picker::default() });
     }
 
     fn close_picker(&mut self) {
@@ -394,10 +620,27 @@ impl App {
     }
 
     /// Enter: open the selected file; or, for a glob or a query no file matches, ask for that path to be expanded.
+    /// Adding a layer, a typed file is added as it is.
     fn picker_submit(&mut self) {
         let matches = self.picker_matches();
         let Some(p) = &self.picker else { return };
         let q = p.query.trim();
+        if p.purpose == Purpose::AddLayer {
+            let path = PathBuf::from(q);
+            let chosen = if !q.is_empty() && path.is_file() {
+                Some(path)
+            } else if !q.is_empty() && (crate::files::is_glob(q) || matches.is_empty()) {
+                self.expand = Some(q.to_string());
+                return;
+            } else {
+                matches.get(p.sel).map(|&i| self.picker_files()[i].clone())
+            };
+            if let Some(path) = chosen {
+                self.add_layer(LayerSpec::new(path, Kind::Auto), true);
+                self.close_picker();
+            }
+            return;
+        }
         if !q.is_empty() && (crate::files::is_glob(q) || matches.is_empty()) {
             self.expand = Some(q.to_string());
             return;
@@ -412,6 +655,20 @@ impl App {
     /// if it is among them; otherwise the first one opens. The picker stays open to choose from the new list.
     pub fn on_expanded(&mut self, r: Result<Vec<PathBuf>, String>) {
         let Some(p) = self.picker.as_mut() else { return };
+        if p.purpose == Purpose::AddLayer {
+            // the picker's own list: the session's files are left alone
+            match r {
+                Err(e) => p.note = Some((e, true)),
+                Ok(list) => {
+                    let n = list.len();
+                    p.note = Some((format!("{n} file{}", if n == 1 { "" } else { "s" }), false));
+                    p.query.clear();
+                    p.sel = 0;
+                    p.list = Some(list);
+                }
+            }
+            return;
+        }
         match r {
             Err(e) => p.note = Some((e, true)),
             Ok(list) => {
@@ -453,7 +710,7 @@ impl App {
         self.file_idx = i;
         self.file = self.files[i].display().to_string();
         self.zooms = [Zoom::default(); 3];
-        self.meta_scroll = [0; 2];
+        self.meta_scroll = [0; 3];
         self.clear = true;
         self.load_id += 1;
         Some((self.files[i].clone(), self.load_id))
@@ -564,31 +821,40 @@ impl App {
         }
     }
 
-    /// Smallest window width worth allowing (relative to the data range).
+    /// Smallest window width worth allowing (relative to the selected image's data range).
     fn min_width(&self) -> f32 {
-        self.vol.as_ref().map_or(1e-6, |v| ((v.minmax.1 - v.minmax.0).abs() * 1e-5).max(1e-6))
+        self.sel_volume().map_or(1e-6, |v| ((v.minmax.1 - v.minmax.0).abs() * 1e-5).max(1e-6))
     }
 
+    /// Set the selected layer's window (nothing for a label layer).
     fn set_window(&mut self, center: f32, width: f32) {
         let w = width.max(self.min_width());
-        self.window = Window { lo: center - w / 2.0, hi: center + w / 2.0 };
+        self.put_window(Window { lo: center - w / 2.0, hi: center + w / 2.0 });
     }
 
     /// Scale the window width around its centre (`f` < 1: more contrast).
     fn contrast(&mut self, f: f32) {
-        let (c, w) = (self.window.center(), self.window.width());
-        self.set_window(c, w * f);
+        let Some(win) = self.sel_window() else { return };
+        self.set_window(win.center(), win.width() * f);
     }
 
     /// Shift the window centre by a fraction of its width (negative: brighter).
     fn level(&mut self, frac: f32) {
-        let (c, w) = (self.window.center(), self.window.width());
-        self.set_window(c + frac * w, w);
+        let Some(win) = self.sel_window() else { return };
+        self.set_window(win.center() + frac * win.width(), win.width());
     }
 
     fn reset_window(&mut self) {
-        if let Some(v) = &self.vol {
-            self.window = Window { lo: v.range.0, hi: v.range.1 };
+        let w = match (self.selected(), &self.vol) {
+            (None, Some(v)) => Some((v.range.0, v.range.1)),
+            (Some(l), base) if !l.style.is_labels() => {
+                let t = l.volume_index(self.t, base.as_ref().map_or(1, |b| b.nt));
+                Some(l.vol.overlay_range(t))
+            }
+            _ => None,
+        };
+        if let Some((lo, hi)) = w {
+            self.put_window(Window { lo, hi });
         }
     }
 
@@ -709,6 +975,9 @@ impl App {
             }
             return;
         }
+        if self.meta_focus && self.meta == Some(Meta::Layers) && self.layers_key(k) {
+            return;
+        }
         if self.meta_focus && self.meta.is_some() {
             let handled = match k.code {
                 KeyCode::Up => Some(-1),
@@ -747,7 +1016,7 @@ impl App {
             KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('?') => self.show_help = true,
-            KeyCode::Char('o') => self.open_picker(),
+            KeyCode::Char('o') => self.open_picker(Purpose::Open),
             KeyCode::Char('n') => self.step_file(1),
             KeyCode::Char('p') => self.step_file(-1),
             KeyCode::Tab => self.cycle(false),
@@ -794,8 +1063,12 @@ impl App {
             KeyCode::Char('s') => self.smooth = !self.smooth,
             KeyCode::Char('i') => self.toggle_meta(Meta::Header),
             KeyCode::Char('j') => self.toggle_meta(Meta::Sidecar),
-            KeyCode::Char('c') => self.cmap = self.cmap.next(),
-            KeyCode::Char('C') => self.cmap = self.cmap.prev(),
+            KeyCode::Char('L') => self.toggle_meta(Meta::Layers),
+            // the selected image (the base too); V: every layer over it
+            KeyCode::Char('v') => self.toggle_selected(),
+            KeyCode::Char('V') => self.toggle_visible(None),
+            KeyCode::Char('c') => self.cycle_cmap(false),
+            KeyCode::Char('C') => self.cycle_cmap(true),
             KeyCode::Char('w') => self.contrast(0.85),
             KeyCode::Char('W') => self.contrast(1.0 / 0.85),
             KeyCode::Char('b') => self.level(-0.05),
@@ -968,6 +1241,11 @@ impl App {
                         self.hits.borrow().panel_tabs.iter().find(|(_, r)| r.contains((col, row).into())).map(|t| t.0);
                     if let Some(t) = tab {
                         self.meta = Some(t);
+                    } else if self.meta == Some(Meta::Layers) {
+                        let hit = self.hits.borrow().layer_rows.iter().find(|(_, y)| *y == row).map(|r| r.0);
+                        if let Some(sel) = hit {
+                            self.sel = sel;
+                        }
                     }
                     self.meta_focus = true;
                 } else if let Some((p, g)) = self.pane_at(col, row) {
@@ -986,7 +1264,9 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Right) if !in_panel && self.pane_at(col, row).is_some() => {
-                self.drag = Some(Drag::Window { col, row, start: self.window });
+                if let Some(start) = self.sel_window() {
+                    self.drag = Some(Drag::Window { col, row, start });
+                }
             }
             MouseEventKind::Drag(MouseButton::Right) => {
                 if let Some(Drag::Window { col: c0, row: r0, start }) = self.drag {

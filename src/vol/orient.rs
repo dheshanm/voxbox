@@ -1,8 +1,9 @@
 //! Voxel-to-world affine and the closest canonical (RAS+) view of the voxel grid.
 //!
-//! voxbox never resamples: it permutes and flips voxel axes so canonical axis 0 runs towards Right, 1 towards
-//! Anterior and 2 towards Superior (like nibabel's `as_closest_canonical`). Oblique acquisitions are shown in that
-//! nearest orientation and flagged.
+//! The image shown (the base) is never resampled: voxbox permutes and flips voxel axes so canonical axis 0 runs
+//! towards Right, 1 towards Anterior and 2 towards Superior (like nibabel's `as_closest_canonical`). Oblique
+//! acquisitions are shown in that nearest orientation and flagged. Layers drawn over it are looked up through world
+//! coordinates (`canon_to_world`, see `render::layer`), so they may be on any grid.
 
 use super::nifti::Header;
 
@@ -223,26 +224,83 @@ impl Canon {
     /// Continuous canonical position of a world (mm) point: the inverse of `world_f`. `None` if the affine is
     /// singular. The result may lie outside the volume; see `nearest`.
     pub fn from_world(&self, w: [f64; 3]) -> Option<[f64; 3]> {
-        let m = &self.affine;
-        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        if !det.is_finite() || det.abs() < 1e-12 {
-            return None;
-        }
-        // inverse of the 3×3 part by cofactors: inv[i][j] = cofactor[j][i] / det
-        let cof = |r: usize, c: usize| {
-            let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
-            let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
-            m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
-        };
-        let d = [w[0] - m[0][3], w[1] - m[1][3], w[2] - m[2][3]];
-        let v: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| cof(j, i) * d[j]).sum::<f64>() / det);
-        Some(std::array::from_fn(|a| {
-            let x = v[self.src[a]];
-            if self.flip[a] { (self.dims[a] - 1) as f64 - x } else { x }
-        }))
+        let inv = invert(&self.canon_to_world())?;
+        Some(apply(&inv, w))
     }
 
+    /// The affine from continuous canonical positions (`0.0` = centre of voxel 0, as in `world_f`) to world mm.
+    pub fn canon_to_world(&self) -> Affine {
+        let m = &self.affine;
+        let mut out = [[0.0; 4]; 3];
+        for r in 0..3 {
+            out[r][3] = m[r][3];
+            for a in 0..3 {
+                let col = m[r][self.src[a]];
+                if self.flip[a] {
+                    out[r][a] = -col;
+                    out[r][3] += col * (self.dims[a] - 1) as f64;
+                } else {
+                    out[r][a] = col;
+                }
+            }
+        }
+        out
+    }
+
+    /// Same canonical grid as `other`: equal dimensions and canonical affines within a thousandth of a voxel, so
+    /// canonical position `c` is the same place in both (whatever order the voxels are stored in).
+    pub fn same_grid(&self, other: &Canon) -> bool {
+        if self.dims != other.dims {
+            return false;
+        }
+        let tol = 1e-3 * self.spacing.iter().chain(&other.spacing).copied().fold(f64::INFINITY, f64::min);
+        let (a, b) = (self.canon_to_world(), other.canon_to_world());
+        a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= tol)
+    }
+}
+
+/// `m` applied to point `p`.
+pub fn apply(m: &Affine, p: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
+}
+
+/// The 3×3 part of `m` applied to vector `v` (no translation).
+pub fn apply_vec(m: &Affine, v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+
+/// `a ∘ b`: first `b`, then `a`.
+pub fn compose(a: &Affine, b: &Affine) -> Affine {
+    std::array::from_fn(|r| {
+        std::array::from_fn(|c| {
+            let lin = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+            if c == 3 { lin + a[r][3] } else { lin }
+        })
+    })
+}
+
+/// Inverse affine; `None` if singular or not finite.
+pub fn invert(m: &Affine) -> Option<Affine> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    // inverse of the 3×3 part by cofactors: inv[i][j] = cofactor[j][i] / det
+    let cof = |r: usize, c: usize| {
+        let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
+        let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
+        m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+    };
+    let lin: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| cof(j, i) / det));
+    let out = std::array::from_fn(|i| {
+        let t = -(lin[i][0] * m[0][3] + lin[i][1] * m[1][3] + lin[i][2] * m[2][3]);
+        [lin[i][0], lin[i][1], lin[i][2], t]
+    });
+    Some(out)
+}
+
+impl Canon {
     /// The canonical voxel nearest to a continuous canonical position (rounded, clamped into the volume).
     pub fn nearest(&self, c: [f64; 3]) -> [usize; 3] {
         std::array::from_fn(|a| c[a].round().clamp(0.0, (self.dims[a] - 1) as f64) as usize)

@@ -1,5 +1,6 @@
 //! Drawing: header line, pane grid (or loading / error screen), footer, help overlay.
 
+pub mod layers;
 pub mod meta;
 pub mod panes;
 pub mod picker;
@@ -44,6 +45,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 let mut h = app.hits.borrow_mut();
                 h.panel = None;
                 h.panel_tabs.clear();
+                h.layer_rows.clear();
                 h.ts = None;
             }
             if app.meta.is_some() && body.width >= 60 {
@@ -175,12 +177,19 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
     }
     if let Some(v) = &app.vol {
         spans.push(sep());
-        spans.push(Span::raw(format!(
-            "{} {} … {}",
-            app.cmap.name(),
-            panes::num(app.window.lo as f64),
-            panes::num(app.window.hi as f64)
-        )));
+        // what w / b / c change: the base, or the selected layer (named, so the target is never hidden)
+        match app.selected() {
+            None => spans.push(Span::raw(format!(
+                "{} {} … {}",
+                app.cmap.name(),
+                panes::num(app.window.lo as f64),
+                panes::num(app.window.hi as f64)
+            ))),
+            Some(l) => {
+                spans.push(Span::styled(format!("‹{}› ", l.name()), Style::new().fg(theme::ACCENT)));
+                spans.push(Span::raw(layers::style_summary(l)));
+            }
+        }
         // say plainly when the display is interpolated rather than the raw voxels
         if app.smooth {
             spans.push(Span::styled(" bilinear", Style::new().fg(theme::WARN)));
@@ -193,6 +202,22 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         if let Some(sc) = &v.sidecar {
             spans.push(sep());
             spans.push(Span::raw(format!("json {}", sc.fields.len())));
+        }
+        if !app.layers.is_empty() || !app.layer_loads.is_empty() {
+            spans.push(sep());
+            let shown = app.layers.list().iter().filter(|l| l.visible).count();
+            let n = app.layers.len();
+            let mut t = format!("layers {shown}/{n}");
+            if !app.layer_loads.is_empty() {
+                t.push_str(&format!(" +{} loading", app.layer_loads.len()));
+            }
+            spans.push(Span::raw(t));
+        }
+        if !app.layers.base().visible {
+            spans.push(Span::styled(" base hidden (v)", Style::new().fg(theme::WARN)));
+        }
+        if app.layer_error.is_some() {
+            spans.push(Span::styled(" layer error (L)", Style::new().fg(theme::CRIT)));
         }
     }
     if app.vol.is_some() {
@@ -208,7 +233,14 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         None => vec![],
     };
     // in priority order: hints are dropped from the end until the line fits ("? help" always stays)
-    let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta.is_some() {
+    let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
+        let mut h = vec![("↑↓", "select"), ("Space", "show"), ("+ -", "opacity")];
+        if app.selected().is_some_and(|l| l.style.is_labels()) {
+            h.push(("e", "outline"));
+        }
+        h.extend([("a", "add"), ("d", "remove"), ("Tab", "panes"), ("Esc", "close")]);
+        h
+    } else if app.meta_focus && app.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i j", "header / sidecar"), ("Esc", "close")]
     } else if app.zoom.is_some() {
         vec![
@@ -229,6 +261,9 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         }
         if app.files.len() > 1 {
             h.push(("n p o", "file"));
+        }
+        if !app.layers.is_empty() {
+            h.push(("L v", "layers"));
         }
         h.extend([
             ("z +", "zoom"),
@@ -298,7 +333,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "Display",
+        "Display (selected layer)",
         &[
             ("c  C", "next / previous colormap"),
             ("w  W", "more / less contrast"),
@@ -308,16 +343,16 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("R", "radiological / neurological"),
             ("g", "images ↔ half blocks"),
             ("s", "crisp voxels ↔ bilinear"),
+            ("v  V", "show / hide layer, all layers"),
         ],
     ),
     ("Time series (4D)", &[("t", "plot on / off"), ("click, drag", "go to that volume")]),
     (
-        "Metadata",
+        "Panels",
         &[
-            ("i", "NIfTI header panel"),
-            ("j", "JSON sidecar panel"),
+            ("i  j  L", "header / sidecar / layers panel"),
             ("click a tab", "switch panel"),
-            ("↑↓ PgUp PgDn", "scroll the focused panel"),
+            ("↑↓ PgUp PgDn", "scroll (layers: select)"),
             ("Esc", "close the panel"),
         ],
     ),

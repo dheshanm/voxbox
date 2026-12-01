@@ -326,7 +326,8 @@ fn metadata_panel_focus_scroll_and_close() {
     mouse(&mut a, K::Down(MouseButton::Left), s.x + s.width - 1, s.y);
     assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
     // a click on the border past the tabs leaves the tab alone
-    mouse(&mut a, K::Down(MouseButton::Left), s.x + s.width + 3, s.y);
+    let last = at(voxbox::app::Meta::Layers);
+    mouse(&mut a, K::Down(MouseButton::Left), last.x + last.width + 3, last.y);
     assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
     // Esc closes the panel instead of quitting
     press(&mut a, "Esc");

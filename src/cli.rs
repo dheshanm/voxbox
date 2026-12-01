@@ -8,6 +8,7 @@ use clap_complete::Shell;
 use crate::app::{At, Startup};
 use crate::render::cmap::Colormap;
 use crate::render::gfx::Choice;
+use crate::render::layer::{Kind, LayerSpec};
 
 /// View a NIfTI volume in the terminal: axial, coronal and sagittal panes through one cursor; step slices and
 /// volumes, show/hide/maximise panes. Reads .nii, .nii.gz and .hdr/.img (NIfTI-1, NIfTI-2, Analyze).
@@ -55,6 +56,32 @@ pub struct Args {
     /// Font cell height / width. 2.0 suits most fonts; adjust if images look squashed or stretched.
     #[arg(long, default_value_t = 2.0)]
     pub cell_aspect: f64,
+
+    /// Draw this image over the others with a colour map (repeatable): a statistical map, mask or probability
+    /// map, on any grid (it is looked up through world mm). Options after a colon, e.g.
+    /// `zstat1.nii.gz:cmap=hot,lo=3.1,hi=8,opacity=0.7` (`vol=N` picks a volume of a 4D file). Zero and values
+    /// below `lo` are transparent.
+    #[arg(
+        long,
+        value_name = "FILE[:OPTS]",
+        value_parser = parse_overlay,
+        conflicts_with = "dump",
+        value_hint = clap::ValueHint::FilePath
+    )]
+    pub overlay: Vec<LayerSpec>,
+
+    /// Draw this label image (segmentation, parcellation, atlas) over the others (repeatable), coloured and named
+    /// by a lookup table: `aseg.nii.gz:lut=FreeSurferColorLUT.txt,outline,opacity=0.5`. FreeSurfer and FSLeyes
+    /// (.lut) tables are read; without one, FreeSurfer-named images use $FREESURFER_HOME's table, others get
+    /// generated colours.
+    #[arg(
+        long,
+        value_name = "FILE[:OPTS]",
+        value_parser = parse_labels,
+        conflicts_with = "dump",
+        value_hint = clap::ValueHint::FilePath
+    )]
+    pub labels: Vec<LayerSpec>,
 
     /// Interpolate (bilinear) when enlarging instead of showing crisp voxels (`s` switches while running).
     #[arg(long)]
@@ -121,6 +148,14 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
         ("voxbox sub-*/anat/*T1w.nii.gz", "Step through several files with n and p; o picks one."),
         ("voxbox --at -42,-20,10 --cmap hot zstat1.nii.gz", "Start at a world position (mm) with a colour map."),
         ("voxbox --at vox:90,108,90 sub-01_T1w.nii.gz", "Start at voxel (slice) indices i, j, k."),
+        (
+            "voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1,hi=8",
+            "A statistical map over an anatomical image, thresholded at 3.1.",
+        ),
+        (
+            "voxbox T1w.nii.gz --labels aparc+aseg.nii.gz:lut=FreeSurferColorLUT.txt,outline",
+            "Segmentation outlines, with each label's name at the cursor.",
+        ),
         ("voxbox --dump --json bids/ | jq .orientation", "Header and orientation of every image, as JSON Lines."),
     ] {
         r.control("TP", []);
@@ -202,6 +237,14 @@ pub fn parse_at(s: &str) -> Result<At, String> {
 }
 
 /// `LO,HI` with LO < HI.
+pub fn parse_overlay(s: &str) -> Result<LayerSpec, String> {
+    LayerSpec::parse(s, Kind::Scalar)
+}
+
+pub fn parse_labels(s: &str) -> Result<LayerSpec, String> {
+    LayerSpec::parse(s, Kind::Labels)
+}
+
 pub fn parse_window(s: &str) -> Result<(f32, f32), String> {
     let v = numbers(s, 2)?;
     if v[0] >= v[1] {

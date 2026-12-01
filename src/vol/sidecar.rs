@@ -25,12 +25,15 @@ pub struct Sidecar {
     pub errors: Vec<String>,
 }
 
-/// File name without the image extension (`.nii`, `.nii.gz`, `.hdr`, `.img`, any case).
+/// File name without the image extension (`.nii`, `.nii.gz`, `.hdr`, `.img`, `.mgz`, `.mgh`, any case).
 pub fn stem(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_string();
     let lower = name.to_lowercase();
     let lower = lower.strip_suffix(".gz").unwrap_or(&lower);
-    [".nii", ".hdr", ".img"].iter().find(|e| lower.ends_with(*e)).map(|e| name[..lower.len() - e.len()].to_string())
+    [".nii", ".hdr", ".img", ".mgz", ".mgh"]
+        .iter()
+        .find(|e| lower.ends_with(*e))
+        .map(|e| name[..lower.len() - e.len()].to_string())
 }
 
 /// BIDS entities (`key-value` parts) and the suffix (last part) of a file stem.

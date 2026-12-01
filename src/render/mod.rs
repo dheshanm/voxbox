@@ -4,6 +4,7 @@ pub mod cmap;
 pub mod fit;
 pub mod gfx;
 pub mod halfblock;
+pub mod layer;
 pub mod raster;
 pub mod resample;
 pub mod slice;

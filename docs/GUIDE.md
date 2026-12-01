@@ -7,6 +7,7 @@ panels, working through many files, and scripting.
 - [Keys and mouse](#keys-and-mouse)
 - [Zoom](#zoom)
 - [Metadata panels](#metadata-panels)
+- [Layers: overlays and label maps](#layers-overlays-and-label-maps)
 - [How the image is shown](#how-the-image-is-shown)
 - [Terminals and image quality](#terminals-and-image-quality)
 - [Scripting with `--dump --json`](#scripting-with---dump---json)
@@ -19,7 +20,7 @@ panels, working through many files, and scripting.
 voxbox sub-01_T1w.nii.gz                 # one image
 voxbox sub-*/anat/*T1w.nii.gz            # several: the shell expands the glob
 voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
-voxbox ~/data/bids                       # a directory: every .nii, .nii.gz and .hdr below it
+voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hdr and .mgz below it
 ```
 
 - `n` / `p` open the next / previous file. The cursor stays at the same world position (mm) and the same volume
@@ -43,6 +44,8 @@ Open the viewer where you want to look, instead of stepping there:
 | `--vol N` | start at volume `N` of a 4D series, counting from 0 like the header (`vol 12 of 40`); clamped to the last |
 | `--window LO,HI` | display window in scaled values instead of the automatic range (`r` still resets to automatic) |
 | `--cmap MAP` | `gray` (default), `hot`, `inferno`, `viridis` or `cool-warm` |
+| `--overlay FILE[:OPTS]` | draw a statistical map, mask or probability map over the image (repeatable; see [Layers](#layers-overlays-and-label-maps)) |
+| `--labels FILE[:OPTS]` | draw a segmentation, parcellation or atlas over the image, coloured and named by a lookup table (repeatable) |
 | `--smooth` | bilinear interpolation instead of crisp voxels (`s` while running) |
 | `--graphics MODE` | `auto` (default), `kitty`, `sixel`, `iterm2` or `off` (half blocks) |
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
@@ -52,7 +55,8 @@ Open the viewer where you want to look, instead of stepping there:
 
 ### Formats
 
-`.nii` and `.hdr`/`.img` pairs (NIfTI-1, NIfTI-2, Analyze 7.5), either endianness, any of them gzipped. All the usual
+`.nii` and `.hdr`/`.img` pairs (NIfTI-1, NIfTI-2, Analyze 7.5), either endianness, any of them gzipped, and
+FreeSurfer's `.mgz` / `.mgh` (uint8, int16, int32 and float32; the vox2ras becomes the sform). All the usual NIfTI
 datatypes: integers from 8 to 64 bits, `float32` and `float64`, complex (shown as magnitude) and RGB (shown as
 luminance). Dimensions 5–7 are flattened into the volume axis. Voxels stay in their stored type, so a 4D series takes
 its on-disk (uncompressed) size in memory.
@@ -75,13 +79,15 @@ its on-disk (uncompressed) size in memory.
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
 | `#` | toggle the crosshair |
 | `t` | time-series plot on / off (4D) |
-| `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm |
-| `w` / `W` | more / less contrast (narrower / wider window) |
+| `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm (of the selected layer) |
+| `w` / `W` | more / less contrast (narrower / wider window) of the selected layer |
 | `b` / `B` | brighter / darker |
 | `r` | reset the window to the automatic range |
 | `R` | radiological ↔ neurological convention |
 | `i` | NIfTI header panel |
 | `j` | JSON sidecar panel |
+| `L` | layers panel |
+| `v` / `V` | show / hide the selected layer (the base too) / all layers over the base |
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `?` | help |
@@ -162,10 +168,69 @@ is a time), and the plotted range. NaN and infinite values are left out of the l
   `dataset_description.json` above the image) it also applies inherited sidecars, such as `task-rest_bold.json` at
   the root. More specific files override general ones, and each inherited key shows the file it came from.
 
+## Layers: overlays and label maps
+
+Layers are further images drawn over the one you opened (the **base**): a statistical map or mask over an anatomical
+image, a segmentation over a T1, an atlas over a normalised scan. Each is looked up through world (mm) coordinates,
+so it can be on any grid: a 2 mm z-map over a 0.8 mm T1, a 1 mm `aseg` over a 2 mm EPI. The base is never resampled.
+
+```sh
+voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1,hi=8
+voxbox T1w.nii.gz --labels aparc+aseg.mgz:lut=$FREESURFER_HOME/FreeSurferColorLUT.txt,outline
+voxbox sub-*/anat/*MNI*T1w.nii.gz --labels atlas.nii.gz:lut=atlas.lut   # the same atlas over every subject
+```
+
+- **Overlays** (`--overlay FILE[:OPTS]`) are coloured through a colour map: `hot` by default, over the image's own
+  positive range (a signed map's negative tail is left out). **Zero and values below the window's low end are
+  transparent**, so `lo` is the threshold. Options:
+  `cmap=`, `lo=`, `hi=`, `opacity=` (0–1 or a percentage), `vol=N` (a volume of a 4D file).
+- **Label maps** (`--labels FILE[:OPTS]`) colour each integer label from a lookup table; 0 is transparent. Options:
+  `lut=` (FreeSurfer `FreeSurferColorLUT.txt` style, or an FSLeyes `.lut`), `outline` (boundaries only),
+  `opacity=` (60% by default), `vol=N`. Without `lut=`, images with FreeSurfer names (`aseg`, `aparc`, `wmparc`,
+  `synthseg`) use `$FREESURFER_HOME/FreeSurferColorLUT.txt` when it is set; others get generated colours and show
+  label numbers (`#17`). Labels may be stored as integers or floats (`17.0`).
+- **4D layers** follow the base's volume when they have as many volumes; otherwise they show their first (or
+  `vol=N`).
+- **The status line** shows the selected layer's value at the cursor; with the base selected, the label under the
+  cursor of the topmost visible label map (`aseg 17 Left-Hippocampus`).
+- Layers stay when you switch files with `n` / `p`, so one atlas or mask can be checked over many subjects. Overlays
+  are drawn under label maps; each kind in command-line order.
+
+**The layers panel** (`L`, a tab beside header and sidecar) lists the stack, bottom first, with the selected one's
+file, grid (`same grid as the base`, or how it is resampled), volume, lookup table, value at the cursor, and
+warnings: a layer that **does not overlap** the base, or is in a **different space** (e.g. MNI over a scan in scanner
+space, from the sform / qform codes; scanner and aligned count as the same).
+
+| Key (panel focused) | Action |
+|---|---|
+| `↑` `↓`, click | select a row (the base is one of them) |
+| `Space` | show / hide it |
+| `+` `-` | opacity ±10% |
+| `Shift-↑` `Shift-↓` | move it down / up the stack (the base too) |
+| `e` | outline on / off (label maps) |
+| `a` | add a layer: the picker lists the session's files; type a path, directory or glob to choose from elsewhere |
+| `d` / `Delete` | remove it |
+
+**The display keys act on the selected layer.** `w` `b` `c` `r` and right-drag change the base's window and colour
+map while the base is selected (the default), and an overlay's once you select it; the header then names it
+(`‹zstat1.nii.gz› hot 3.1…8`). They do nothing on a label map. Outside the panel, `v` shows / hides the selected image
+and `V` every layer over the base, for a quick before / after.
+
+**The base is a row like the others,** except that it can't be removed: it is the image you opened, and it sets the
+grid the panes show (slices, cursor, zoom), whatever its place in the stack. You can hide it (`Space`, or `v` with it
+selected: the slice is drawn black and the header says `base hidden`), fade it (`+` `-`), and move it up the stack so
+that layers are drawn under it, e.g. a label map seen through a 50% T1. The status line, time-series plot and header
+panels still describe it while hidden.
+
+Overlays are nearest-neighbour (trilinear with `s`) and label maps always nearest-neighbour, sampled at screen
+resolution, so a fine label map stays sharp over a coarse base. A layer on exactly the base's grid is sampled the way
+the base is.
+
 ## How the image is shown
 
 - **Orientation.** The volume is shown in RAS+ space. It uses the sform if set, else the qform, else pixdim. The
-  voxel axes are permuted and flipped to the nearest canonical axes, with no resampling.
+  voxel axes are permuted and flipped to the nearest canonical axes: the base image is never resampled. (Layers are
+  looked up through world coordinates; see [Layers](#layers-overlays-and-label-maps).)
   - Oblique acquisitions are flagged in the header with their tilt (e.g. `oblique 12°`).
   - Axial is seen from Superior (anterior up), coronal from Anterior, and sagittal from the Right (nose to the
     right).
@@ -254,4 +319,6 @@ mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbo
 
 - **Sidecar search.** Filter keys by name in the sidecar panel.
 - **Cine.** Play through the volumes of a 4D series.
-- **More.** Overlays and label maps, and `--snapshot` (print a static ortho view and exit).
+- **Layers.** Two-sided overlays (a negative tail for signed maps), and per-subject layers when stepping through
+  files (e.g. each subject's own mask).
+- **More.** `--snapshot` (print a static ortho view and exit).

@@ -12,6 +12,7 @@ use crate::render::Plane;
 use crate::render::fit::Fit;
 use crate::render::gfx::{Job, place, slot};
 use crate::render::halfblock::SliceView;
+use crate::render::layer::Overlay;
 use crate::render::slice;
 use crate::render::view::{Frame as ViewFrame, Region};
 use crate::vol::Volume;
@@ -115,7 +116,7 @@ pub struct Drawn {
 #[allow(clippy::too_many_arguments)]
 pub fn draw_view<'a>(
     f: &mut Frame,
-    app: &App,
+    app: &'a App,
     vol: &'a Volume,
     p: Plane,
     r: Rect,
@@ -182,6 +183,9 @@ pub fn draw_view<'a>(
             radiological: app.radiological,
             crosshair: app.crosshair,
             smooth: app.smooth,
+            layers: app.layers.list(),
+            layers_gen: app.layers.generation(),
+            base_style: app.layers.base(),
         });
     } else {
         let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
@@ -195,6 +199,16 @@ pub fn draw_view<'a>(
             smooth: app.smooth,
             crosshair,
             overview,
+            overlay: (!app.layers.is_empty() || !app.layers.base().is_plain()).then_some(Overlay {
+                base: vol,
+                layers: app.layers.list(),
+                base_style: app.layers.base(),
+                plane: p,
+                cursor: app.cursor,
+                t: app.t,
+                radiological: app.radiological,
+                smooth: app.smooth,
+            }),
         };
         f.render_widget(view, rect);
     }
@@ -255,6 +269,17 @@ pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
     spans.push(k("  mm "));
     spans.extend(triple(w.map(|x| format!("{x:.1}")), wi));
     spans.extend([k("  value "), Span::styled(num(val as f64), theme::bold())]);
+    // the selected layer's value; with the base selected, the topmost visible label layer's label
+    let shown = match app.selected() {
+        Some(l) => Some(l),
+        None => app.layers.list().iter().rev().find(|l| l.visible && l.style.is_labels()),
+    };
+    if let Some(l) = shown {
+        let name = l.name();
+        let short = name.split('.').next().unwrap_or(&name).to_string();
+        let text = super::layers::value_text(app, vol, l).unwrap_or_else(|| "—".into());
+        spans.extend([k(&format!("  {short} ")), Span::styled(text, theme::bold())]);
+    }
     spans
 }
 
@@ -267,8 +292,8 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
     let unit = h.space_unit();
     let pix = (1..=3).map(|i| num(h.pixdim[i])).collect::<Vec<_>>().join("×");
     let fmt = match h.version {
-        0 => "Analyze 7.5".to_string(),
-        v => format!("NIfTI-{v}{}", if h.is_pair() { " pair" } else { "" }),
+        v if v > 0 && !h.mgh => format!("NIfTI-{v}{}", if h.is_pair() { " pair" } else { "" }),
+        _ => h.format_name(),
     };
     let mut orient = vec![k("orient"), Span::raw(format!("{} ({})", c.code(), c.source.name()))];
     if c.oblique {

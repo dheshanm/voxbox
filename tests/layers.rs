@@ -1,0 +1,884 @@
+//! Layers over the base image: sampling through world coordinates, compositing, labels, and the app around them.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use voxbox::app::{App, Meta, Purpose};
+use voxbox::load::{Loading, Msg};
+use voxbox::render::Plane;
+use voxbox::render::cmap::{ColorMode, Colormap, Window};
+use voxbox::render::gfx::{Look, Marks, paint, paint_with};
+use voxbox::render::layer::{BaseStyle, Kind, Layer, LayerSpec, Layers, Lut, Overlay, Style, label_id, sample_at};
+use voxbox::render::slice;
+use voxbox::render::view::Region;
+use voxbox::vol::orient::Affine;
+use voxbox::vol::synth::{self, Spec};
+use voxbox::vol::{DType, Volume};
+
+fn open(p: &Path) -> Box<Volume> {
+    Box::new(Volume::open(p, &Arc::new(AtomicU64::new(0))).unwrap())
+}
+
+fn write(
+    dir: &Path,
+    name: &str,
+    dims: [usize; 3],
+    dt: DType,
+    a: Affine,
+    f: impl Fn(usize, usize, usize) -> f64,
+) -> Box<Volume> {
+    let s = Spec::new([dims[0], dims[1], dims[2], 1], dt, a);
+    open(&synth::write(&dir.join(name), &s, |x, y, z, _| f(x, y, z)).unwrap())
+}
+
+/// The test phantom (as in tests/render.rs), x stored right-to-left.
+fn phantom(dir: &Path, name: &str, sx: f64) -> Box<Volume> {
+    let s = Spec::new([24, 28, 26, 1], DType::I16, synth::diag([24, 28, 26], [sx, 7.0, 6.5]));
+    open(&synth::write_phantom(&dir.join(name), &s).unwrap())
+}
+
+/// A label value for voxel (i, j, k): blocks of 4 voxels, labels 1..=6, and 0 (background) where i < 2.
+fn block_label(i: usize, j: usize, k: usize) -> f64 {
+    if i < 2 { 0.0 } else { (1 + (i / 4 + 2 * (j / 4) + 3 * (k / 4)) % 6) as f64 }
+}
+
+fn overlay<'a>(
+    base: &'a Volume,
+    layers: &'a [Layer],
+    plane: Plane,
+    cursor: [usize; 3],
+    rad: bool,
+    smooth: bool,
+) -> Overlay<'a> {
+    Overlay { base, layers, base_style: BaseStyle::default(), plane, cursor, t: 0, radiological: rad, smooth }
+}
+
+/// The base slice painted alone and with `layers` over it, over `region` on a `cw`×`ch` canvas.
+#[allow(clippy::too_many_arguments)]
+fn both(
+    base: &Volume,
+    layers: &[Layer],
+    plane: Plane,
+    cursor: [usize; 3],
+    rad: bool,
+    smooth: bool,
+    region: Region,
+    canvas: (usize, usize),
+) -> (image::RgbImage, image::RgbImage) {
+    let s = slice::extract(base, plane, cursor, 0, rad);
+    let win = Window { lo: base.range.0, hi: base.range.1 };
+    let plain = paint(&s, canvas, region, win, Colormap::Gray, smooth, None, None, 10);
+    let o = overlay(base, layers, plane, cursor, rad, smooth);
+    let look = Look { window: win, cmap: Colormap::Gray, smooth };
+    let layered = paint_with(&s, canvas, region, look, Marks::default(), Some(&o), 10);
+    (plain, layered)
+}
+
+fn whole(base: &Volume, plane: Plane) -> Region {
+    let (ax, ay) = plane.axes();
+    Region { x0: 0.0, x1: base.canon.dims[ax] as f64, y0: 0.0, y1: base.canon.dims[ay] as f64 }
+}
+
+#[test]
+fn a_copy_of_the_base_as_a_layer_reproduces_it_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = phantom(dir.path(), "base.nii", -6.0);
+    // the same image, and the same anatomy stored the other way along x: both the same canonical grid
+    for (name, sx) in [("copy.nii", -6.0), ("flipped.nii", 6.0)] {
+        let lv = phantom(dir.path(), name, sx);
+        assert!(lv.canon.same_grid(&base.canon), "{name}");
+        let mut layer = Layer::scalar(lv);
+        layer.style =
+            Style::Scalar { window: Window { lo: base.range.0, hi: base.range.1 }, cmap: Colormap::Gray, opacity: 1.0 };
+        let layers = [layer];
+        let cursor = [11, 14, 13];
+        for plane in Plane::ALL {
+            let w = whole(&base, plane);
+            // whole slice enlarged 3×, a shrunk view, and a zoomed view at a fractional offset
+            let zoom = Region { x0: 2.3, x1: 9.7, y0: 1.1, y1: 8.4 };
+            for (region, canvas) in
+                [(w, ((w.x1 * 3.0) as usize, (w.y1 * 3.0) as usize)), (w, (13, 11)), (zoom, (61, 47))]
+            {
+                for rad in [false, true] {
+                    for smooth in [false, true] {
+                        let (plain, layered) = both(&base, &layers, plane, cursor, rad, smooth, region, canvas);
+                        assert!(plain == layered, "{name} {plane:?} rad {rad} smooth {smooth} {region:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn label_layers_on_the_same_grid_colour_each_voxel_by_its_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([20, 20, 20], [-2.0, 2.0, 2.0]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, a, |i, j, k| (i + j + k) as f64);
+    let lab = write(dir.path(), "seg.nii", [20, 20, 20], DType::I16, a, block_label);
+    let lut = Lut::default();
+    let mut layer = Layer::labels(lab, lut.clone());
+    layer.style.set_opacity(1.0);
+    let layers = [layer];
+    let cursor = [7, 9, 11];
+    for plane in Plane::ALL {
+        for rad in [false, true] {
+            let (ax, ay) = plane.axes();
+            let (w, h) = (20, 20);
+            let (plain, layered) = both(&base, &layers, plane, cursor, rad, false, whole(&base, plane), (w * 3, h * 3));
+            for y in 0..h {
+                for x in 0..w {
+                    let c = plane.from_xy(base.canon.dims, cursor, x, y, rad);
+                    let v = layers[0].vol.at(c, 0);
+                    let (px, py) = (3 * x as u32 + 1, 3 * y as u32 + 1);
+                    let want = match label_id(v) {
+                        Some(id) => lut.color(id),
+                        None => plain.get_pixel(px, py).0,
+                    };
+                    assert_eq!(layered.get_pixel(px, py).0, want, "{plane:?} rad {rad} ({x}, {y}) axes {ax} {ay}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_layer_shifted_by_one_voxel_shows_shifted_by_one_voxel() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([20, 20, 20], [2.0, 2.0, 2.0]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, a, |i, j, k| (i + j + k) as f64);
+    let mut shifted = a;
+    shifted[0][3] += 2.0; // one voxel towards Right
+    let lab = write(dir.path(), "seg.nii", [20, 20, 20], DType::I16, shifted, block_label);
+    assert!(!lab.canon.same_grid(&base.canon));
+    let layer = Layer::labels(lab, Lut::default());
+    for c in [[0, 3, 4], [1, 3, 4], [5, 3, 4], [19, 3, 4], [10, 17, 2]] {
+        let got = sample_at(&base, &layer, c, 0);
+        if c[0] == 0 {
+            assert!(got.is_nan(), "left of the layer");
+        } else {
+            assert_eq!(got as f64, block_label(c[0] - 1, c[1], c[2]), "{c:?}");
+        }
+    }
+    // and drawn the same way: axial, 3 px per voxel, pixel at each voxel centre
+    let layers = [layer];
+    let cursor = [0, 0, 4];
+    let (plain, layered) =
+        both(&base, &layers, Plane::Axial, cursor, false, false, whole(&base, Plane::Axial), (60, 60));
+    for x in 0..20 {
+        let c = Plane::Axial.from_xy(base.canon.dims, cursor, x, 16, false);
+        let (px, py) = (3 * x as u32 + 1, 3 * 16 + 1);
+        let blended = layered.get_pixel(px, py).0 != plain.get_pixel(px, py).0;
+        let has_label = x >= 1 && block_label(c[0] - 1, c[1], c[2]) > 0.0;
+        assert_eq!(blended, has_label, "x {x}");
+    }
+}
+
+#[test]
+fn a_coarser_layer_is_looked_up_through_world_coordinates() {
+    let dir = tempfile::tempdir().unwrap();
+    let base =
+        write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, synth::diag([20, 20, 20], [2.0; 3]), |i, _, _| i as f64);
+    // 10³ voxels of 4 mm over the same field of view (centres at −18..18 mm vs −19..19)
+    let coarse = synth::diag([10, 10, 10], [4.0; 3]);
+    let lab = write(dir.path(), "seg.nii", [10, 10, 10], DType::U8, coarse, |i, j, k| {
+        (1 + i + 10 * j + 100 * (k % 2)) as f64
+    });
+    let layer = Layer::labels(lab, Lut::default());
+    for c in [[0, 0, 0], [1, 2, 3], [9, 10, 11], [19, 19, 19], [4, 15, 7]] {
+        let w = base.canon.world(c);
+        // independently: the 4 mm voxel whose cell contains w
+        let idx = w.map(|x| ((x + 18.0) / 4.0 + 0.5).floor() as usize);
+        let want = (1 + idx[0] + 10 * idx[1] + 100 * (idx[2] % 2)) as f32;
+        assert_eq!(sample_at(&base, &layer, c, 0), want, "{c:?} at {w:?}");
+    }
+}
+
+#[test]
+fn nothing_is_drawn_outside_the_layer_or_the_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, synth::diag([20, 20, 20], [2.0; 3]), |i, j, k| {
+        (i + j + k) as f64
+    });
+    // a small all-label layer in the middle: voxel centres −4..4 mm
+    let lab = write(dir.path(), "seg.nii", [5, 5, 5], DType::U8, synth::diag([5, 5, 5], [2.0; 3]), |_, _, _| 3.0);
+    let mut layer = Layer::labels(lab, Lut::default());
+    layer.style.set_opacity(1.0);
+    let layers = [layer];
+    let cursor = [10, 10, 10];
+    // letterboxed: the canvas is wider than the slice; 4 px per voxel keeps pixel centres off voxel edges
+    let region = Region { x0: -5.0, x1: 25.0, y0: 0.0, y1: 20.0 };
+    let (plain, layered) = both(&base, &layers, Plane::Axial, cursor, false, false, region, (120, 80));
+    let mut changed = 0;
+    for y in 0..80 {
+        for x in 0..120 {
+            let (sx, sy) = (region.x0 + (x as f64 + 0.5) / 4.0, (y as f64 + 0.5) / 4.0);
+            // base voxel → world: inside the layer's cells only for display x, y in 7.5..12.5
+            let inside = (7.5..12.5).contains(&sx) && (7.5..12.5).contains(&sy);
+            let differs = plain.get_pixel(x, y) != layered.get_pixel(x, y);
+            assert_eq!(differs, inside, "({x}, {y}) slice ({sx:.2}, {sy:.2})");
+            changed += differs as usize;
+        }
+    }
+    assert!(changed > 0);
+}
+
+#[test]
+fn a_default_overlay_leaves_the_base_alone_where_it_is_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = phantom(dir.path(), "base.nii", -6.0);
+    // a positive blob on a zero background, as statistical maps and masks are
+    let blob = write(dir.path(), "zstat.nii", [24, 28, 26], DType::F32, base.canon.affine, |i, j, _| {
+        if (8..14).contains(&i) && (10..16).contains(&j) { 4.0 + i as f64 } else { 0.0 }
+    });
+    let layer = Layer::scalar(blob);
+    let Style::Scalar { window, .. } = layer.style else { panic!() };
+    assert!(window.lo > 0.0, "the default window starts at the data, not at 0: {window:?}");
+    let layers = [layer];
+    let cursor = [11, 12, 13];
+    let (plain, layered) =
+        both(&base, &layers, Plane::Axial, cursor, false, false, whole(&base, Plane::Axial), (72, 84));
+    for y in 0..28 {
+        for x in 0..24 {
+            let c = Plane::Axial.from_xy(base.canon.dims, cursor, x, y, false);
+            let v = sample_at(&base, &layers[0], c, 0);
+            let (px, py) = (3 * x as u32 + 1, 3 * y as u32 + 1);
+            let same = plain.get_pixel(px, py) == layered.get_pixel(px, py);
+            if v == 0.0 {
+                assert!(same, "zero background must stay transparent at ({x}, {y})");
+            } else if v > window.lo {
+                assert!(!same, "the blob is drawn at ({x}, {y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn float_stored_labels_draw_like_integer_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([20, 20, 20], [2.0; 3]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, a, |i, j, k| (i * j + k) as f64);
+    let int = Layer::labels(write(dir.path(), "a.nii", [20, 20, 20], DType::I16, a, block_label), Lut::default());
+    let float = Layer::labels(write(dir.path(), "b.nii", [20, 20, 20], DType::F32, a, block_label), Lut::default());
+    let region = whole(&base, Plane::Coronal);
+    let (_, x) = both(&base, &[int], Plane::Coronal, [5, 6, 7], false, false, region, (40, 40));
+    let (_, y) = both(&base, &[float], Plane::Coronal, [5, 6, 7], false, false, region, (40, 40));
+    assert!(x == y);
+}
+
+#[test]
+fn outlines_leave_label_interiors_transparent() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([20, 20, 20], [2.0; 3]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, a, |i, j, k| (i + j + k) as f64);
+    let lab = write(dir.path(), "seg.nii", [20, 20, 20], DType::U8, a, |i, j, _| {
+        if (5..15).contains(&i) && (5..15).contains(&j) { 7.0 } else { 0.0 }
+    });
+    let mut layer = Layer::labels(lab, Lut::default());
+    if let Style::Labels { outline, opacity, .. } = &mut layer.style {
+        *outline = true;
+        *opacity = 1.0;
+    }
+    let layers = [layer];
+    let (plain, layered) =
+        both(&base, &layers, Plane::Axial, [10, 10, 10], false, false, whole(&base, Plane::Axial), (60, 60));
+    let c = Lut::default().color(7);
+    // display x 5..15 ↔ pixels 15..45; y 5..15 ↔ canonical 14..4: also pixels 15..45
+    assert_eq!(layered.get_pixel(15, 30).0, c, "left edge");
+    assert_eq!(layered.get_pixel(30, 30), plain.get_pixel(30, 30), "interior");
+    assert_eq!(layered.get_pixel(5, 5), plain.get_pixel(5, 5), "background");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The app around layers
+
+fn app_with(dir: &Path) -> App {
+    let mut a = App::new("base.nii".into(), ColorMode::TrueColor, 2.0);
+    let mut base = phantom(dir, "base.nii", -6.0);
+    base.path = "data/base.nii".into();
+    a.set_volume(base);
+    a
+}
+
+fn key(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+    a.handle_key(KeyEvent::new(code, mods));
+}
+
+fn press(a: &mut App, keys: &str) {
+    for k in keys.split_whitespace() {
+        let code = match k {
+            "Up" => KeyCode::Up,
+            "Down" => KeyCode::Down,
+            "Space" => KeyCode::Char(' '),
+            "Esc" => KeyCode::Esc,
+            "Enter" => KeyCode::Enter,
+            s => KeyCode::Char(s.chars().next().unwrap()),
+        };
+        key(a, code, KeyModifiers::NONE);
+    }
+}
+
+/// Load `spec` the way the main loop does, synchronously.
+fn load_layer(a: &mut App, spec: LayerSpec, select: bool) {
+    a.add_layer(spec, select);
+    for (path, id) in a.begin_layer_loads() {
+        let v = Volume::open(&path, &Arc::new(AtomicU64::new(0))).map(Box::new);
+        a.on_msg(match v {
+            Ok(v) => Msg::LayerLoaded(id, v),
+            Err(e) => Msg::LayerFailed(id, e),
+        });
+    }
+}
+
+fn draw(a: &App, cols: u16, rows: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer();
+    (0..rows)
+        .map(|y| (0..cols).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn layer_loads_do_not_disturb_the_base_file_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let seg = synth::write(
+        &dir.path().join("seg.nii"),
+        &Spec::new([24, 28, 26, 1], DType::U8, a.vol.as_ref().unwrap().canon.affine),
+        |i, _, _, _| (i % 3) as f64,
+    )
+    .unwrap();
+    // a base file is loading (n / p) while a layer finishes
+    a.set_files(vec!["data/base.nii".into(), "data/other.nii".into()]);
+    a.loading = Some(Loading { read: Default::default(), total: 1, started: std::time::Instant::now() });
+    a.want = Some(1);
+    a.add_layer(LayerSpec::new(seg, Kind::Labels), false);
+    let started = a.begin_layer_loads();
+    assert_eq!(started.len(), 1);
+    let (path, id) = &started[0];
+    a.on_msg(Msg::LayerLoaded(*id, open(path)));
+    assert!(a.loading.is_some(), "the base load is still running");
+    assert_eq!(a.want, Some(1), "the requested file is still waiting");
+    assert_eq!(a.layers.len(), 1);
+    assert_eq!(a.sel, 0, "command-line layers leave the base selected");
+    // a failed layer is reported, not shown as the base's error
+    a.add_layer(LayerSpec::new("missing.nii".into(), Kind::Scalar), false);
+    let (_, id) = a.begin_layer_loads()[0].clone();
+    a.on_msg(Msg::LayerFailed(id, "missing.nii: not found".into()));
+    assert!(a.error.is_none() && a.layer_error.is_some());
+    // switching files keeps the layers
+    a.loading = None;
+    let (_, base_id) = a.begin_load().unwrap();
+    assert!(a.vol.is_none());
+    a.on_msg(Msg::Loaded(base_id, phantom(dir.path(), "other.nii", 6.0)));
+    assert!(a.vol.is_some());
+    assert_eq!(a.layers.len(), 1);
+}
+
+#[test]
+fn footer_label_matches_what_is_drawn_under_the_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let lut_path = dir.path().join("lut.txt");
+    std::fs::write(&lut_path, "0 Unknown 0 0 0 0\n1 Left-Thing 255 0 0 0\n2 Right-Thing 0 255 0 0\n").unwrap();
+    // on a coarser, shifted grid
+    let aff = synth::diag([12, 14, 13], [12.0, 14.0, 13.0]);
+    let seg = synth::write(&dir.path().join("aseg.nii"), &Spec::new([12, 14, 13, 1], DType::U8, aff), |i, j, _, _| {
+        ((i + j) % 4) as f64
+    })
+    .unwrap();
+    let mut spec = LayerSpec::new(seg, Kind::Labels);
+    spec.lut = Some(lut_path);
+    load_layer(&mut a, spec, false);
+    assert!(a.layer_error.is_none(), "{:?}", a.layer_error);
+    let base = a.vol.as_ref().unwrap();
+    let l = &a.layers.list()[0];
+    let mut seen = std::collections::BTreeSet::new();
+    for c in [[2, 3, 4], [11, 14, 13], [20, 5, 9], [5, 20, 20], [23, 27, 25]] {
+        a.cursor = c;
+        let v = sample_at(base, l, c, 0);
+        let footer = draw(&a, 200, 40).lines().last().unwrap().to_string();
+        let want = match label_id(v) {
+            Some(1) => "aseg 1 Left-Thing".to_string(),
+            Some(2) => "aseg 2 Right-Thing".to_string(),
+            Some(id) => format!("aseg #{id}"),
+            None => "aseg —".to_string(),
+        };
+        assert!(footer.contains(&want), "{c:?}: {footer}");
+        seen.insert(want);
+        // and the pixel drawn at that voxel's centre has that label's colour (or none)
+        let plane = Plane::Axial;
+        let s = slice::extract(base, plane, c, 0, false);
+        let o = Overlay {
+            base,
+            layers: a.layers.list(),
+            base_style: a.layers.base(),
+            plane,
+            cursor: c,
+            t: 0,
+            radiological: false,
+            smooth: false,
+        };
+        let (cx, cy) = plane.cursor_xy(base.canon.dims, c, false);
+        let w = Window { lo: base.range.0, hi: base.range.1 };
+        let look = Look { window: w, cmap: Colormap::Gray, smooth: false };
+        let reg = whole(base, plane);
+        let canvas = (s.w * 3, s.h * 3);
+        let img = paint_with(&s, canvas, reg, look, Marks::default(), Some(&o), 10);
+        let plain = paint(&s, canvas, reg, w, Colormap::Gray, false, None, None, 10);
+        let (px, py) = (3 * cx as u32 + 1, 3 * cy as u32 + 1);
+        assert_eq!(img.get_pixel(px, py) != plain.get_pixel(px, py), label_id(v).is_some(), "{c:?}");
+    }
+    assert!(seen.len() >= 2, "{seen:?}");
+}
+
+#[test]
+fn display_keys_act_on_the_selected_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let z = synth::write(&dir.path().join("zstat.nii"), &Spec::new([24, 28, 26, 1], DType::F32, aff), |i, _, _, _| {
+        i as f64
+    })
+    .unwrap();
+    let seg = synth::write(&dir.path().join("seg.nii"), &Spec::new([24, 28, 26, 1], DType::U8, aff), |i, _, _, _| {
+        (i % 3) as f64
+    })
+    .unwrap();
+    load_layer(&mut a, LayerSpec::parse(&format!("{}:lo=2,hi=10", z.display()), Kind::Scalar).unwrap(), false);
+    load_layer(&mut a, LayerSpec::new(seg, Kind::Auto), false);
+    assert!(a.layers.list()[1].style.is_labels(), "integer image named seg: labels");
+    let base_win = a.window;
+    // base selected: w changes the base
+    press(&mut a, "w");
+    assert_ne!(a.window, base_win);
+    let base_win = a.window;
+    // L opens the panel focused; ↓ selects the overlay; w and c now change it, not the base
+    press(&mut a, "L");
+    assert_eq!(a.meta, Some(Meta::Layers));
+    press(&mut a, "Down");
+    assert_eq!(a.sel, 1);
+    let generation = a.layers.generation();
+    press(&mut a, "w c");
+    assert_eq!(a.window, base_win);
+    assert_eq!(a.cmap, Colormap::Gray);
+    let Style::Scalar { window, cmap, .. } = a.layers.list()[0].style else { panic!() };
+    assert!(window.width() < 8.0 && cmap != Colormap::Hot, "{window:?} {cmap:?}");
+    assert!(a.layers.generation() > generation, "changes redraw");
+    assert!(draw(&a, 200, 40).lines().next().unwrap().contains("‹zstat.nii›"));
+    press(&mut a, "r");
+    let Style::Scalar { window, .. } = a.layers.list()[0].style else { panic!() };
+    assert_eq!((window.lo, window.hi), a.layers.list()[0].vol.overlay_range(0));
+    // a label layer: w / c do nothing; e toggles the outline; + - opacity
+    press(&mut a, "Down");
+    assert_eq!(a.sel, 2);
+    press(&mut a, "w c e -");
+    let Style::Labels { outline, opacity, .. } = a.layers.list()[1].style else { panic!() };
+    assert!(outline);
+    assert!((opacity - 0.5).abs() < 1e-6);
+    // Space and v hide it; V shows/hides all
+    press(&mut a, "Space");
+    assert!(!a.layers.list()[1].visible);
+    press(&mut a, "v");
+    assert!(a.layers.list()[1].visible);
+    press(&mut a, "V");
+    assert!(a.layers.list().iter().all(|l| !l.visible));
+    press(&mut a, "V");
+    assert!(a.layers.list().iter().all(|l| l.visible));
+    // ⇧↑ moves it under the scalar layer; d removes it
+    key(&mut a, KeyCode::Up, KeyModifiers::SHIFT);
+    assert_eq!(a.sel, 1);
+    assert!(a.layers.list()[0].style.is_labels());
+    press(&mut a, "d");
+    assert_eq!(a.layers.len(), 1);
+    assert!(!a.layers.list()[0].style.is_labels());
+    // the panel lists base and layers
+    let text = draw(&a, 200, 40);
+    assert!(text.contains("base") && text.contains("zstat.nii"), "{text}");
+}
+
+#[test]
+fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    std::fs::create_dir_all(dir.path().join("masks")).unwrap();
+    for n in ["m1.nii", "m2.nii"] {
+        let spec = Spec::new([24, 28, 26, 1], DType::U8, aff);
+        synth::write(&dir.path().join("masks").join(n), &spec, |i, _, _, _| (i > 10) as u8 as f64).unwrap();
+    }
+    a.set_files(vec!["data/base.nii".into(), "data/b.nii".into()]);
+    a.want = None;
+    let files = a.files.clone();
+    press(&mut a, "L a");
+    assert_eq!(a.picker.as_ref().unwrap().purpose, Purpose::AddLayer);
+    // a directory: listed in the picker only
+    for c in dir.path().join("masks").display().to_string().chars() {
+        key(&mut a, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    press(&mut a, "Enter");
+    let q = a.expand.take().unwrap();
+    a.on_expanded(voxbox::files::expand(&q));
+    assert_eq!(a.files, files);
+    assert_eq!((a.file_idx, a.want), (0, None));
+    assert_eq!(a.picker_files().len(), 2);
+    // Enter adds the selected one as a layer (and selects it once loaded)
+    press(&mut a, "Enter");
+    assert!(a.picker.is_none());
+    assert_eq!(a.files, files);
+    assert_eq!(a.want, None);
+    for (path, id) in a.begin_layer_loads() {
+        a.on_msg(Msg::LayerLoaded(id, open(&path)));
+    }
+    assert_eq!(a.layers.len(), 1);
+    assert_eq!(a.sel, 1);
+}
+
+#[test]
+fn toggling_a_layer_redraws_the_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+    a.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let seg = synth::write(&dir.path().join("seg.nii"), &Spec::new([24, 28, 26, 1], DType::U8, aff), |i, j, _, _| {
+        ((i / 3 + j / 3) % 4) as f64
+    })
+    .unwrap();
+    let images = |a: &App| -> Vec<String> {
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+        let buf = term.backend().buffer();
+        let mut v = Vec::new();
+        for y in 0..40 {
+            for x in 0..120 {
+                let s = buf[(x, y)].symbol();
+                if s.contains("]1337;File=") {
+                    v.push(s.to_string());
+                }
+            }
+        }
+        v
+    };
+    let before = images(&a);
+    load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
+    let with = images(&a);
+    assert_eq!(with.len(), 3);
+    assert_ne!(before, with, "the layer is drawn");
+    assert_eq!(images(&a), with, "an unchanged frame draws the same images");
+    // (images redrawn in place carry no erase prefix, so compare with in-place frames only)
+    press(&mut a, "V");
+    let hidden = images(&a);
+    assert_ne!(hidden, with, "layer hidden");
+    press(&mut a, "V");
+    assert_eq!(images(&a), with, "shown again");
+    // v with the base selected hides the base itself (the layer stays)
+    press(&mut a, "v");
+    assert!(!a.layers.base().visible);
+    let base_hidden = images(&a);
+    assert_ne!(base_hidden, with);
+    assert_ne!(base_hidden, hidden);
+    press(&mut a, "v");
+    assert_eq!(images(&a), with);
+}
+
+#[test]
+fn layer_specs_parse_options() {
+    let s = LayerSpec::parse("z.nii.gz:cmap=viridis,lo=-2,hi=8,opacity=70,vol=3", Kind::Scalar).unwrap();
+    assert_eq!(s.path, Path::new("z.nii.gz"));
+    assert_eq!(s.cmap, Some(Colormap::Viridis));
+    assert_eq!(s.window, Some((-2.0, 8.0)));
+    assert_eq!(s.opacity, Some(0.7));
+    assert_eq!(s.vol, Some(3));
+    let l = LayerSpec::parse("aseg.nii:lut=/x/FreeSurferColorLUT.txt,outline", Kind::Labels).unwrap();
+    assert!(l.outline);
+    assert_eq!(l.lut.as_deref(), Some(Path::new("/x/FreeSurferColorLUT.txt")));
+    // no options: the whole thing is the path, colons and all
+    assert_eq!(LayerSpec::parse("C:/data/z.nii", Kind::Scalar).unwrap().path, Path::new("C:/data/z.nii"));
+    assert_eq!(LayerSpec::parse("z.nii", Kind::Scalar).unwrap(), LayerSpec::new("z.nii".into(), Kind::Scalar));
+    // typos are errors, not file names
+    assert!(LayerSpec::parse("z.nii:cmap=nope", Kind::Scalar).is_err());
+    assert!(LayerSpec::parse("z.nii:lut=x.txt", Kind::Scalar).is_err());
+    assert!(LayerSpec::parse("z.nii:opacity=lots", Kind::Labels).is_err());
+}
+
+/// An MGH file: `dims` (x, y, z, frames), MGH type `ty`, LIA 1 mm geometry centred at `c_ras`, values `f(i)`.
+fn mgh_bytes(dims: [i32; 4], ty: i32, c_ras: [f32; 3], f: impl Fn(usize) -> f64) -> Vec<u8> {
+    let mut b = Vec::new();
+    for v in [1, dims[0], dims[1], dims[2], dims[3], ty, 0] {
+        b.extend(i32::to_be_bytes(v));
+    }
+    b.extend(1i16.to_be_bytes());
+    // sizes, then direction cosines of the x, y, z voxel axes (LIA), then c_ras
+    for v in [1.0f32, 1.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0] {
+        b.extend(v.to_be_bytes());
+    }
+    for v in c_ras {
+        b.extend(v.to_be_bytes());
+    }
+    b.resize(284, 0);
+    let n: usize = dims.iter().map(|&d| d as usize).product();
+    for i in 0..n {
+        match ty {
+            0 => b.push(f(i) as u8),
+            3 => b.extend((f(i) as f32).to_be_bytes()),
+            4 => b.extend((f(i) as i16).to_be_bytes()),
+            _ => b.extend((f(i) as i32).to_be_bytes()),
+        }
+    }
+    // a tail (TR, flip angle, TE, TI, FoV): ignored
+    b.extend([0u8; 20]);
+    b
+}
+
+#[test]
+fn freesurfer_mgz_and_mgh_files_open() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let raw = mgh_bytes([4, 5, 6, 1], 0, [10.0, 20.0, 30.0], |i| (i % 7) as f64);
+    let p = dir.path().join("aseg.mgz");
+    let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(&p).unwrap(), flate2::Compression::fast());
+    gz.write_all(&raw).unwrap();
+    gz.finish().unwrap();
+    let v = open(&p);
+    assert!(v.hdr.mgh);
+    assert_eq!(v.hdr.format_name(), "MGH");
+    assert_eq!(v.canon.code(), "LIA");
+    assert_eq!(v.canon.spacing, [1.0; 3]);
+    // vox2ras puts voxel dims/2 = (2, 2.5, 3) at c_ras: voxel 0 is at c_ras − M·(2, 2.5, 3) = (12, 17, 32.5)
+    let c0 = v.canon.from_voxel([0, 0, 0]);
+    assert_eq!(v.canon.world(c0), [12.0, 17.0, 32.5]);
+    for (i, j, k) in [(0, 0, 0), (3, 4, 5), (1, 2, 3)] {
+        let idx = i + 4 * (j + 5 * k);
+        assert_eq!(v.at(v.canon.from_voxel([i, j, k]), 0), (idx % 7) as f32);
+    }
+    assert!(voxbox::files::is_image(&p));
+    assert_eq!(voxbox::vol::sidecar::stem(&p).as_deref(), Some("aseg"));
+    // plain .mgh, 4D float32
+    let p = dir.path().join("bold.mgh");
+    std::fs::write(&p, mgh_bytes([3, 3, 3, 4], 3, [0.0; 3], |i| i as f64 * 0.5)).unwrap();
+    let v = open(&p);
+    assert_eq!((v.nt, v.dtype), (4, DType::F32));
+    assert_eq!(v.at(v.canon.from_voxel([2, 2, 2]), 3), (26 + 27 * 3) as f32 * 0.5);
+    // truncated data is an error, not a crash
+    let p = dir.path().join("short.mgh");
+    std::fs::write(&p, &mgh_bytes([3, 3, 3, 1], 4, [0.0; 3], |i| i as f64)[..300]).unwrap();
+    assert!(Volume::open(&p, &Arc::new(AtomicU64::new(0))).is_err());
+}
+
+#[test]
+fn off_grid_layers_are_not_mirrored_in_any_plane_or_convention() {
+    let dir = tempfile::tempdir().unwrap();
+    // base stored right-to-left (flipped x), layer shifted by one voxel and asymmetric left/right (0 where i < 2)
+    let a = synth::diag([20, 18, 16], [-2.0, 2.0, 2.0]);
+    let base = write(dir.path(), "t1.nii", [20, 18, 16], DType::I16, a, |i, j, k| (100 + i + j + k) as f64);
+    let mut shifted = synth::diag([20, 18, 16], [2.0, 2.0, 2.0]);
+    shifted[0][3] += 2.0;
+    let lab = write(dir.path(), "seg.nii", [20, 18, 16], DType::U8, shifted, block_label);
+    assert!(!lab.canon.same_grid(&base.canon));
+    let layers = [Layer::labels(lab, Lut::default())];
+    let cursor = [7, 8, 9];
+    let mut seen = [0usize; 2];
+    for plane in Plane::ALL {
+        let (ax, ay) = plane.axes();
+        let (w, h) = (base.canon.dims[ax], base.canon.dims[ay]);
+        for rad in [false, true] {
+            // the whole slice, and letterboxed (integer offset keeps pixel centres on voxel centres)
+            for x0 in [0.0, -3.0] {
+                let region = Region { x0, x1: w as f64 - x0, y0: 0.0, y1: h as f64 };
+                let canvas = ((region.width() * 3.0) as usize, h * 3);
+                let (plain, layered) = both(&base, &layers, plane, cursor, rad, false, region, canvas);
+                for y in 0..h {
+                    for x in 0..w {
+                        let c = plane.from_xy(base.canon.dims, cursor, x, y, rad);
+                        let want = label_id(sample_at(&base, &layers[0], c, 0)).is_some();
+                        let (px, py) = ((3.0 * (x as f64 - x0)) as u32 + 1, 3 * y as u32 + 1);
+                        let got = plain.get_pixel(px, py) != layered.get_pixel(px, py);
+                        assert_eq!(got, want, "{plane:?} rad {rad} x0 {x0} display ({x}, {y}) canonical {c:?}");
+                        seen[want as usize] += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+}
+
+#[test]
+fn a_default_signed_map_leaves_its_negative_tail_transparent() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = phantom(dir.path(), "base.nii", -6.0);
+    // a dense signed z-map inside the head, zero outside (as FSL writes them)
+    let z = write(dir.path(), "zstat1.nii", [24, 28, 26], DType::F32, base.canon.affine, |i, j, k| {
+        let inside = (3..21).contains(&i) && (3..25).contains(&j) && (3..23).contains(&k);
+        if inside { ((i as f64 - 12.0) * 0.7).sin() * 4.0 + (j as f64 - 14.0) * 0.1 } else { 0.0 }
+    });
+    let layer = Layer::scalar(z);
+    let Style::Scalar { window, .. } = layer.style else { panic!() };
+    assert!(window.lo > 0.0, "{window:?}");
+    let layers = [layer];
+    let cursor = [11, 14, 13];
+    let (plain, layered) =
+        both(&base, &layers, Plane::Axial, cursor, false, false, whole(&base, Plane::Axial), (72, 84));
+    let mut drawn = 0;
+    for y in 0..28 {
+        for x in 0..24 {
+            let c = Plane::Axial.from_xy(base.canon.dims, cursor, x, y, false);
+            let v = sample_at(&base, &layers[0], c, 0);
+            let (px, py) = (3 * x as u32 + 1, 3 * y as u32 + 1);
+            let same = plain.get_pixel(px, py) == layered.get_pixel(px, py);
+            if v <= 0.0 {
+                assert!(same, "negative or zero at ({x}, {y}) = {v} must stay transparent");
+            } else if v > window.lo {
+                drawn += !same as usize;
+            }
+        }
+    }
+    assert!(drawn > 10, "{drawn}");
+}
+
+/// `both`, with the base drawn as `bs` among the layers.
+fn styled(
+    base: &Volume,
+    layers: &[Layer],
+    bs: BaseStyle,
+    region: Region,
+    canvas: (usize, usize),
+) -> (image::RgbImage, image::RgbImage) {
+    let cursor = [10, 10, 10];
+    let s = slice::extract(base, Plane::Axial, cursor, 0, false);
+    let win = Window { lo: base.range.0, hi: base.range.1 };
+    let plain = paint(&s, canvas, region, win, Colormap::Gray, false, None, None, 10);
+    let o =
+        Overlay { base, layers, base_style: bs, plane: Plane::Axial, cursor, t: 0, radiological: false, smooth: false };
+    let look = Look { window: win, cmap: Colormap::Gray, smooth: false };
+    (plain, paint_with(&s, canvas, region, look, Marks::default(), Some(&o), 10))
+}
+
+#[test]
+fn the_base_can_be_hidden_faded_and_drawn_over_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([20, 20, 20], [2.0; 3]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, a, |i, j, k| (50 + i * 5 + j + k) as f64);
+    // label 7 in the left half of the slice (display x < 10), nothing on the right
+    let lab = write(dir.path(), "seg.nii", [20, 20, 20], DType::U8, a, |i, _, _| if i < 10 { 7.0 } else { 0.0 });
+    let mut layer = Layer::labels(lab, Lut::default());
+    layer.style.set_opacity(1.0);
+    let c7 = Lut::default().color(7);
+    let layers = [layer];
+    let region = Region { x0: -2.0, x1: 22.0, y0: 0.0, y1: 20.0 };
+    let canvas = (72, 60);
+    let (left, right, pad) = ((10, 30), (50, 30), (2, 30));
+    let fade = |p: [u8; 3], c: [u8; 3], a: f32| -> [u8; 3] {
+        std::array::from_fn(|i| (p[i] as f32 * (1.0 - a) + c[i] as f32 * a).round() as u8)
+    };
+
+    // the default is exactly the plain path
+    let (plain, img) = styled(&base, &layers, BaseStyle::default(), region, canvas);
+    assert_eq!(img.get_pixel(right.0, right.1), plain.get_pixel(right.0, right.1));
+    assert_eq!(img.get_pixel(left.0, left.1).0, c7);
+
+    // hidden: black where there is no label, the label alone where there is; the letterbox stays background
+    let hidden = BaseStyle { visible: false, ..BaseStyle::default() };
+    let (plain, img) = styled(&base, &layers, hidden, region, canvas);
+    assert_eq!(img.get_pixel(right.0, right.1).0, [0, 0, 0]);
+    assert_eq!(img.get_pixel(left.0, left.1).0, c7);
+    assert_eq!(img.get_pixel(pad.0, pad.1), plain.get_pixel(pad.0, pad.1));
+    // hidden with no layers at all: the slice is black
+    let (_, img) = styled(&base, &[], hidden, region, canvas);
+    assert_eq!(img.get_pixel(right.0, right.1).0, [0, 0, 0]);
+
+    // 40% opaque, no layers: faded towards black
+    let faded = BaseStyle { opacity: 0.4, ..BaseStyle::default() };
+    let (plain, img) = styled(&base, &[], faded, region, canvas);
+    let p = plain.get_pixel(right.0, right.1).0;
+    assert_eq!(img.get_pixel(right.0, right.1).0, fade([0, 0, 0], p, 0.4));
+
+    // drawn over the label layer: opaque, it covers it; at 40%, the label shows through
+    let over = BaseStyle { below: 1, ..BaseStyle::default() };
+    let (plain, img) = styled(&base, &layers, over, region, canvas);
+    assert_eq!(img.get_pixel(left.0, left.1), plain.get_pixel(left.0, left.1));
+    let (plain, img) = styled(&base, &layers, BaseStyle { below: 1, opacity: 0.4, visible: true }, region, canvas);
+    let p = plain.get_pixel(left.0, left.1).0;
+    assert_eq!(img.get_pixel(left.0, left.1).0, fade(c7, p, 0.4));
+    assert_eq!(img.get_pixel(right.0, right.1).0, fade([0, 0, 0], plain.get_pixel(right.0, right.1).0, 0.4));
+}
+
+#[test]
+fn stack_rows_and_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = synth::diag([4, 4, 4], [2.0; 3]);
+    let mut l = Layers::default();
+    for n in ["a.nii", "b.nii"] {
+        l.push(Layer::scalar(write(dir.path(), n, [4, 4, 4], DType::U8, a, |i, _, _| i as f64)));
+    }
+    // rows bottom first: base, a, b
+    assert_eq!((0..3).map(|r| l.sel_at(r)).collect::<Vec<_>>(), [0, 1, 2]);
+    // the base moves up past a, then past b; it stays selection 0
+    assert_eq!(l.shift(0, false), 0);
+    assert_eq!((l.base().below, l.row_of(0)), (1, 1));
+    assert_eq!((0..3).map(|r| l.sel_at(r)).collect::<Vec<_>>(), [1, 0, 2]);
+    assert_eq!(l.shift(0, false), 0);
+    assert_eq!(l.base().below, 2);
+    assert_eq!(l.shift(0, false), 0, "already at the top");
+    assert_eq!(l.base().below, 2);
+    // a layer moving down past the base: one fewer layer under it
+    assert_eq!(l.shift(2, false), 2);
+    assert_eq!((0..3).map(|r| l.sel_at(r)).collect::<Vec<_>>(), [1, 0, 2]);
+    // two layers swap: the moved one's selection follows it
+    assert_eq!(l.shift(2, true), 2);
+    assert_eq!(l.base().below, 2);
+    assert_eq!(l.shift(1, false), 2);
+    // removing a layer under the base keeps the base's place in the stack
+    l.remove(0);
+    assert_eq!((l.base().below, l.row_of(0)), (1, 1));
+    let g = l.generation();
+    l.base_mut().visible = false;
+    assert!(l.generation() > g, "base changes redraw");
+}
+
+#[test]
+fn base_row_keys_in_the_layers_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let seg = synth::write(&dir.path().join("seg.nii"), &Spec::new([24, 28, 26, 1], DType::U8, aff), |i, _, _, _| {
+        (i % 3) as f64
+    })
+    .unwrap();
+    load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
+    press(&mut a, "L");
+    assert_eq!(a.sel, 0);
+    // Space hides the base, + - fade it (10% steps)
+    press(&mut a, "Space");
+    assert!(!a.layers.base().visible);
+    assert!(draw(&a, 200, 40).lines().next().unwrap().contains("base hidden"));
+    press(&mut a, "Space - - -");
+    assert!(a.layers.base().visible);
+    assert!((a.layers.base().opacity - 0.7).abs() < 1e-6);
+    // ⇧↓ moves the base above the label layer; the rows follow, and ↑ from the base reaches the layer
+    key(&mut a, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!((a.sel, a.layers.base().below), (0, 1));
+    press(&mut a, "Up");
+    assert_eq!(a.sel, 1);
+    let text = draw(&a, 200, 40);
+    let row = |name: &str| text.lines().skip(1).position(|l| l.contains(name) && l.contains('●')).unwrap();
+    let (base_line, seg_line) = (row("base.nii"), row("seg.nii"));
+    assert!(seg_line < base_line, "the label layer is listed first (under the base):\n{text}");
+    // d removes the layer; the base can't be removed
+    press(&mut a, "d");
+    assert_eq!((a.layers.len(), a.sel, a.layers.base().below), (0, 0, 0));
+    press(&mut a, "d");
+    assert!(a.vol.is_some());
+    // v outside the panel works on the base too
+    press(&mut a, "Esc v");
+    assert!(!a.layers.base().visible);
+}

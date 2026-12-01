@@ -3,6 +3,7 @@
 //! Voxels stay in their stored datatype; values are decoded (and scaled by `scl_slope`/`scl_inter`) one at a time
 //! when a slice is drawn, so a long 4D series costs its on-disk size in memory, not 4 bytes per voxel.
 
+pub mod mgh;
 pub mod nifti;
 pub mod orient;
 pub mod sidecar;
@@ -160,6 +161,25 @@ impl Volume {
             _ => (min, min + 1.0),
         };
         ((min, max), range)
+    }
+
+    /// Default window for this image shown as an overlay: `DISPLAY_PCT` of the positive voxels of volume `t` (of
+    /// the non-zero ones if none is positive), *not* widened down to 0 as `range` is. An overlay's zeros, and
+    /// values below the window, are transparent: with `lo` at 0 a one-sided map would start its colour scale at the
+    /// background, and with `lo` in a negative tail (a signed z-map) half the brain would be painted dark.
+    pub fn overlay_range(&self, t: usize) -> (f32, f32) {
+        let all = self.sample(t, true);
+        let pos: Vec<f32> = all.iter().copied().filter(|v| *v > 0.0).collect();
+        let mut s = if pos.is_empty() { all } else { pos };
+        if s.is_empty() {
+            return self.range;
+        }
+        let mut pct = |p: f64| {
+            let k = ((s.len() - 1) as f64 * p).round() as usize;
+            *s.select_nth_unstable_by(k, f32::total_cmp).1
+        };
+        let (lo, hi) = (pct(DISPLAY_PCT[0]), pct(DISPLAY_PCT[1]));
+        if hi > lo { (lo, hi) } else { (lo - 1.0, lo) }
     }
 
     /// File name for titles.

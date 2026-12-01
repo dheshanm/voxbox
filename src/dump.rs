@@ -19,7 +19,7 @@ pub fn dump(v: &Volume) -> String {
     let c = &v.canon;
     let mut s = String::new();
     let _ = writeln!(s, "file        {}", v.path.display());
-    let fmt = if h.version == 0 { "Analyze 7.5".to_string() } else { format!("NIfTI-{}", h.version) };
+    let fmt = h.format_name();
     let endian = if h.big_endian { "big" } else { "little" };
     let _ = writeln!(s, "format      {fmt}, magic {:?}, {endian} endian, sizeof_hdr {}", h.magic, h.sizeof_hdr);
     let _ = writeln!(s, "dim         {:?}", h.dim);
@@ -95,7 +95,7 @@ pub fn json(v: &Volume) -> Value {
     json!({
         "file": v.path.display().to_string(),
         "format": {
-            "name": if h.version == 0 { "Analyze 7.5".to_string() } else { format!("NIfTI-{}", h.version) },
+            "name": h.format_name(),
             "version": h.version,
             "magic": h.magic,
             "endian": if h.big_endian { "big" } else { "little" },
