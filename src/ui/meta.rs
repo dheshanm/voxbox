@@ -1,4 +1,4 @@
-//! The metadata panel: NIfTI header fields (`i`) or the JSON sidecar (`J`), scrollable.
+//! The metadata panel: NIfTI header fields (`i`) or the JSON sidecar (`j`), scrollable.
 
 use ratatui::Frame;
 use ratatui::layout::{Margin, Rect};
@@ -23,13 +23,21 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         };
         Span::styled(format!(" {key} {name} "), st)
     };
-    let title = Line::from(vec![
-        Span::raw(" "),
-        tab("i", "header", m == Meta::Header),
-        Span::raw(" "),
-        tab("J", "sidecar", m == Meta::Sidecar),
-        Span::raw(" "),
-    ]);
+    let tabs = [
+        (Meta::Header, tab("i", "header", m == Meta::Header)),
+        (Meta::Sidecar, tab("j", "sidecar", m == Meta::Sidecar)),
+    ];
+    // the title sits on the top border just after the corner; remember where each tab lands, for the mouse
+    let mut spans = vec![Span::raw(" ")];
+    let mut x = r.x + 2;
+    let mut tab_hits = Vec::new();
+    for (meta, span) in tabs {
+        let w = span.width() as u16;
+        tab_hits.push((meta, Rect::new(x, r.y, w, 1).intersection(r)));
+        x += w + 1;
+        spans.extend([span, Span::raw(" ")]);
+    }
+    let title = Line::from(spans);
     let block = panel_focus("", app.meta_focus).title(title);
     let inner = block.inner(r);
     f.render_widget(block, r);
@@ -45,6 +53,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         let mut hits = app.hits.borrow_mut();
         hits.panel = Some(r);
         hits.panel_max = max;
+        hits.panel_tabs = tab_hits;
     }
     f.render_widget(Paragraph::new(lines.clone()).scroll((scroll as u16, 0)), text);
     if max > 0 {

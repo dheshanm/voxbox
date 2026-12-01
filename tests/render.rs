@@ -101,7 +101,7 @@ fn pane_focus_hide_and_maximise() {
 fn stepping_moves_the_shared_cursor_and_clamps() {
     let mut a = app(5);
     assert_eq!(a.cursor, [12, 14, 13]);
-    press(&mut a, "Up Up k");
+    press(&mut a, "Up Up Up");
     assert_eq!(a.cursor, [12, 14, 16]); // axial steps S
     press(&mut a, "2 Down");
     assert_eq!(a.cursor, [12, 13, 16]); // coronal steps A
@@ -306,10 +306,28 @@ fn metadata_panel_focus_scroll_and_close() {
     assert_ne!(a.cursor, k, "arrows step slices again");
     press(&mut a, "Tab Tab Tab");
     assert!(a.meta_focus);
-    // J switches the panel to the sidecar tab (the phantom has none)
-    press(&mut a, "J");
+    // j switches the panel to the sidecar tab (the phantom has none)
+    press(&mut a, "j");
     assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
     assert!(draw_once(&a, 140, 30).contains("No JSON sidecar"));
+    // clicking a tab on the panel's top border switches to it, and focuses the panel
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    press(&mut a, "Tab");
+    assert!(!a.meta_focus);
+    let tabs = a.hits.borrow().panel_tabs.clone();
+    let at = |m| tabs.iter().find(|t| t.0 == m).unwrap().1;
+    let h = at(voxbox::app::Meta::Header);
+    mouse(&mut a, K::Down(MouseButton::Left), h.x + 1, h.y);
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Header));
+    assert!(a.meta_focus);
+    let text = draw_once(&a, 140, 30);
+    assert!(text.contains("Orientation"), "{text}");
+    let s = at(voxbox::app::Meta::Sidecar);
+    mouse(&mut a, K::Down(MouseButton::Left), s.x + s.width - 1, s.y);
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
+    // a click on the border past the tabs leaves the tab alone
+    mouse(&mut a, K::Down(MouseButton::Left), s.x + s.width + 3, s.y);
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
     // Esc closes the panel instead of quitting
     press(&mut a, "Esc");
     assert!(a.meta.is_none() && !a.quit);
@@ -330,7 +348,7 @@ fn sidecar_panel_shows_key_fields() {
     let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
     let mut a = App::new("x".into(), ColorMode::TrueColor, 2.0);
     a.set_volume(Box::new(v));
-    press(&mut a, "J");
+    press(&mut a, "j");
     let text = draw_once(&a, 150, 40);
     assert!(text.contains("Key fields"), "{text}");
     assert!(text.contains("0.8 s (800 ms)"), "{text}");

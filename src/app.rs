@@ -92,6 +92,8 @@ pub struct Hits {
     /// Each pane's whole rectangle (border included) and its image geometry.
     pub panes: Vec<(Plane, Rect, Option<ImageGeom>)>,
     pub panel: Option<Rect>,
+    /// The panel's clickable tabs (on its top border).
+    pub panel_tabs: Vec<(Meta, Rect)>,
     /// Largest useful scroll offset of the panel's current content.
     pub panel_max: usize,
     /// The time-series plot, if drawn.
@@ -697,8 +699,8 @@ impl App {
         }
         if self.meta_focus && self.meta.is_some() {
             let handled = match k.code {
-                KeyCode::Up | KeyCode::Char('k') => Some(-1),
-                KeyCode::Down | KeyCode::Char('j') => Some(1),
+                KeyCode::Up => Some(-1),
+                KeyCode::Down => Some(1),
                 KeyCode::PageUp => Some(-15),
                 KeyCode::PageDown | KeyCode::Char(' ') => Some(15),
                 KeyCode::Home => Some(isize::MIN / 2),
@@ -741,8 +743,8 @@ impl App {
             KeyCode::Char('1') => self.focus(Plane::Axial),
             KeyCode::Char('2') => self.focus(Plane::Coronal),
             KeyCode::Char('3') => self.focus(Plane::Sagittal),
-            KeyCode::Up | KeyCode::Char('k') => self.step_slice(1),
-            KeyCode::Down | KeyCode::Char('j') => self.step_slice(-1),
+            KeyCode::Up => self.step_slice(1),
+            KeyCode::Down => self.step_slice(-1),
             KeyCode::PageUp => self.step_slice(10),
             KeyCode::PageDown => self.step_slice(-10),
             KeyCode::Home => self.step_slice(isize::MIN / 2),
@@ -779,7 +781,7 @@ impl App {
             }
             KeyCode::Char('s') => self.smooth = !self.smooth,
             KeyCode::Char('i') => self.toggle_meta(Meta::Header),
-            KeyCode::Char('J') => self.toggle_meta(Meta::Sidecar),
+            KeyCode::Char('j') => self.toggle_meta(Meta::Sidecar),
             KeyCode::Char('c') => self.cmap = self.cmap.next(),
             KeyCode::Char('C') => self.cmap = self.cmap.prev(),
             KeyCode::Char('w') => self.contrast(0.85),
@@ -949,6 +951,12 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 if in_panel {
+                    // a click on a tab switches to it; anywhere in the panel focuses it
+                    let tab =
+                        self.hits.borrow().panel_tabs.iter().find(|(_, r)| r.contains((col, row).into())).map(|t| t.0);
+                    if let Some(t) = tab {
+                        self.meta = Some(t);
+                    }
                     self.meta_focus = true;
                 } else if let Some((p, g)) = self.pane_at(col, row) {
                     self.focus(p);

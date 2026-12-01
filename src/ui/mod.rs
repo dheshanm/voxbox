@@ -43,6 +43,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             {
                 let mut h = app.hits.borrow_mut();
                 h.panel = None;
+                h.panel_tabs.clear();
                 h.ts = None;
             }
             if app.meta.is_some() && body.width >= 60 {
@@ -208,7 +209,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     };
     // in priority order: hints are dropped from the end until the line fits ("? help" always stays)
     let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta.is_some() {
-        vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
+        vec![("↑↓", "scroll"), ("Tab", "panes"), ("i j", "header / sidecar"), ("Esc", "close")]
     } else if app.zoom.is_some() {
         vec![
             ("+ -", "zoom"),
@@ -232,7 +233,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         h.extend([
             ("z +", "zoom"),
             ("i", "header"),
-            ("J", "sidecar"),
+            ("j", "sidecar"),
             ("c", "colors"),
             ("w b", "window"),
             ("x", "hide"),
@@ -274,7 +275,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Tab Shift-Tab", "next / previous pane, panel"),
             ("1 2 3", "Axial / Coronal / Sagittal"),
-            ("↑ ↓  k j", "next / previous slice"),
+            ("↑ ↓", "next / previous slice"),
             ("PgUp PgDn", "±10 slices"),
             ("Home End", "first / last slice"),
             ("← →  h l", "previous / next volume (4D)"),
@@ -314,7 +315,8 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "Metadata",
         &[
             ("i", "NIfTI header panel"),
-            ("J", "JSON sidecar panel"),
+            ("j", "JSON sidecar panel"),
+            ("click a tab", "switch panel"),
             ("↑↓ PgUp PgDn", "scroll the focused panel"),
             ("Esc", "close the panel"),
         ],

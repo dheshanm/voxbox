@@ -3,31 +3,31 @@ source: tests/render.rs
 expression: "frame(&a, 100, 30)"
 ---
  voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-blocks
-┏ 1 Axial · Superior · 14/26 ━━━┓╭ 2 Coronal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
-┃    ╭ keys ───────────────────────────────────────────────────────────────────────────────────╮   │
+┏ 1 A╭ keys ───────────────────────────────────────────────────────────────────────────────────╮───╮
 ┃    │ Move                                         Display                                    │   │
-┃▄▄▄▄│ Tab Shift-Tab  next / previous pane, panel            c  C  next / previous colormap    │   │
-┃▀▀▀▀│         1 2 3  Axial / Coronal / Sagittal             w  W  more / less contrast        │   │
-┃▀▀▀▀│      ↑ ↓  k j  next / previous slice                  b  B  brighter / darker           │   │
+┃    │ Tab Shift-Tab  next / previous pane, panel            c  C  next / previous colormap    │   │
+┃▄▄▄▄│         1 2 3  Axial / Coronal / Sagittal             w  W  more / less contrast        │   │
+┃▀▀▀▀│           ↑ ↓  next / previous slice                  b  B  brighter / darker           │   │
 ┃▀▀▀▀│     PgUp PgDn  ±10 slices                       right-drag  ↔ contrast, ↕ brightness    │   │
-┃▀▀▀▀│      Home End  first / last slice                        r  reset the window            │▄▄▄│
-┃▀▀▀▀│      ← →  h l  previous / next volume (4D)               R  radiological / neurological │▀▀▀│
+┃▀▀▀▀│      Home End  first / last slice                        r  reset the window            │   │
+┃▀▀▀▀│      ← →  h l  previous / next volume (4D)               R  radiological / neurological │▄▄▄│
 ┃▀▀▀▀│           [ ]  ±10 volumes                               g  images ↔ half blocks        │▀▀▀│
 ┃▀▀▀▀│           n p  next / previous file                      s  crisp voxels ↔ bilinear     │▀▀▀│
 ┃▀▀▀▀│             o  pick a file, dir or glob                                                 │▀▀▀│
 ┃▀▀▀▀│   click, drag  put the cursor there          Time series (4D)                           │▀▀▀│
 ┃▀▀▀▀│         wheel  step slices in that pane                  t  plot on / off               │▀▀▀│
-┃L▀▀▀│                                                click, drag  go to that volume           │▀▀A│
-┃▀▀▀▀│ Panes                                                                                   │▀▀▀│
+┃▀▀▀▀│                                                click, drag  go to that volume           │▀▀▀│
+┃L▀▀▀│ Panes                                                                                   │▀▀A│
 ┃▀▀▀▀│          x  X  hide this pane / show all     Metadata                                   │▀▀▀│
 ┃▀▀▀▀│             #  crosshair on / off                        i  NIfTI header panel          │▀▀▀│
-┃▀▀▀▀│                                                          J  JSON sidecar panel          │▀▀▀│
-┃▀▀▀▀│ Zoom                                          ↑↓ PgUp PgDn  scroll the focused panel    │▀▀▀│
-┃▀▀▀▀│      z  Enter  zoom view on / off                      Esc  close the panel             │▀▀▀│
-┃▀▀▀▀│    + -  wheel  zoom in / out                                                            │   │
-┃▀▀▀▀│  drag ⇧arrows  pan                                       ?  this help                   │   │
-┃▀▀▀▀│      overview  click / drag: jump                   Ctrl-L  redraw the screen           │   │
-┃▀▀▀▀│          0  f  fit · centre on cursor            q  Ctrl-C  quit                        │   │
+┃▀▀▀▀│                                                          j  JSON sidecar panel          │▀▀▀│
+┃▀▀▀▀│ Zoom                                           click a tab  switch panel                │▀▀▀│
+┃▀▀▀▀│      z  Enter  zoom view on / off             ↑↓ PgUp PgDn  scroll the focused panel    │▀▀▀│
+┃▀▀▀▀│    + -  wheel  zoom in / out                           Esc  close the panel             │▀▀▀│
+┃▀▀▀▀│  drag ⇧arrows  pan                                                                      │   │
+┃▀▀▀▀│      overview  click / drag: jump                        ?  this help                   │   │
+┃▀▀▀▀│          0  f  fit · centre on cursor               Ctrl-L  redraw the screen           │   │
+┃▀▀▀▀│                                                  q  Ctrl-C  quit                        │   │
 ┃    │ drawing with half blocks (no terminal image support detected)                           │   │
 ┃    │ any key closes                                                                          │   │
 ┗━━━━╰─────────────────────────────────────────────────────────────────────────────────────────╯───╯

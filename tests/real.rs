@@ -93,7 +93,7 @@ fn every_real_image_loads_and_renders() {
                     failures.push(format!("{}: {images} images for {} panes", f.display(), app.shown().len()));
                 }
                 // both metadata panels, scrolled to the end, plus a colormap
-                for key in ['i', 'J'] {
+                for key in ['i', 'j'] {
                     app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(key)));
                     app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::End));
                     app.handle_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('c')));

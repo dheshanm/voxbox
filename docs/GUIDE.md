@@ -64,7 +64,7 @@ its on-disk (uncompressed) size in memory.
 |---|---|
 | `Tab` / `Shift-Tab` | next / previous pane (and the metadata panel, when open) |
 | `1` `2` `3` | focus Axial / Coronal / Sagittal (shows it if hidden) |
-| `↑` `↓` / `k` `j` | next / previous slice in the active pane |
+| `↑` `↓` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes |
 | `n` / `p` | next / previous file |
@@ -80,7 +80,7 @@ its on-disk (uncompressed) size in memory.
 | `r` | reset the window to the automatic range |
 | `R` | radiological ↔ neurological convention |
 | `i` | NIfTI header panel |
-| `J` | JSON sidecar panel |
+| `j` | JSON sidecar panel |
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `?` | help |
@@ -139,8 +139,8 @@ is a time), and the plotted range. NaN and infinite values are left out of the l
 
 ## Metadata panels
 
-`i` and `J` open a panel on the right. While it has focus, `↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back
-to the panes and `Esc` closes the panel.
+`i` and `j` open a panel on the right; click its tabs to switch between them. While it has focus,
+`↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back to the panes and `Esc` closes the panel.
 
 ![sidecar panel](metadata.png)
 
@@ -151,7 +151,7 @@ to the panes and `Esc` closes the panel.
   - `dim_info` (frequency, phase and slice axes), slice order and timing
   - intent, descrip and aux_file, and header extensions (readable ones previewed)
   - file sizes on disk and in memory
-- **Sidecar (`J`).** Starts with the BIDS fields people check first, with units:
+- **Sidecar (`j`).** Starts with the BIDS fields people check first, with units:
   - TR, TE, flip angle, field strength and scanner
   - phase-encoding direction, echo spacing and readout time
   - SliceTiming, summarised as count, range and distinct values
