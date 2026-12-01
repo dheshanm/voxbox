@@ -4,6 +4,7 @@ pub mod meta;
 pub mod panes;
 pub mod picker;
 pub mod theme;
+pub mod timeseries;
 pub mod zoom;
 
 use ratatui::backend::{Backend, ClearType};
@@ -39,7 +40,11 @@ pub fn draw(f: &mut Frame, app: &App) {
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
         (Some(v), _, _) => {
-            app.hits.borrow_mut().panel = None;
+            {
+                let mut h = app.hits.borrow_mut();
+                h.panel = None;
+                h.ts = None;
+            }
             if app.meta.is_some() && body.width >= 60 {
                 let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
                 let [left, right] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(body);
@@ -86,8 +91,16 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// The image area: the zoom view, or the pane grid.
+/// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it.
 fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
+    let r = if app.ts_shown(v, r) {
+        let [img, plot] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(timeseries::height(r.height))]).areas(r);
+        timeseries::draw(f, app, v, plot);
+        img
+    } else {
+        r
+    };
     match app.zoom {
         Some(p) => zoom::draw(f, app, v, r, p),
         None => panes::draw(f, app, v, r),
@@ -211,6 +224,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
         if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
             h.push(("←→", "volume"));
+            h.push(("t", "time series"));
         }
         if app.files.len() > 1 {
             h.push(("n p o", "file"));
@@ -295,6 +309,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("s", "crisp voxels ↔ bilinear"),
         ],
     ),
+    ("Time series (4D)", &[("t", "plot on / off"), ("click, drag", "go to that volume")]),
     (
         "Metadata",
         &[
@@ -324,6 +339,12 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     for (i, (t, items)) in HELP.iter().enumerate() {
         let col = if i < 3 { &mut left } else { &mut right };
         col.extend(section(t, items));
+    }
+    // no blank line under the last section of a column
+    for col in [&mut left, &mut right] {
+        if col.last().is_some_and(|l| l.width() == 0) {
+            col.pop();
+        }
     }
     // status lines span both columns at the bottom
     let mut bottom = vec![Line::styled(

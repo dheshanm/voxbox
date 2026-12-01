@@ -998,3 +998,98 @@ fn snapshot_picker() {
     press(&mut a, "Down");
     insta::assert_snapshot!(frame(&a, 100, 24));
 }
+
+/// The plot's title (the footer's "t time series" hint doesn't match).
+const PLOT: &str = "time series · vox";
+
+/// A 4D phantom with the cursor in the blob at the back, which pulses with t.
+fn app_4d_blob() -> App {
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    a.start = Startup { at: Some([0.0, -62.0, 8.0]), ..Startup::default() };
+    a.set_volume(phantom(8));
+    a
+}
+
+#[test]
+fn snapshot_timeseries_4d() {
+    insta::assert_snapshot!(frame(&app_4d_blob(), 140, 40));
+}
+
+#[test]
+fn timeseries_shown_for_4d_and_toggles() {
+    let mut a = app_4d_blob();
+    let f = frame(&a, 140, 40);
+    assert!(f.contains(PLOT) && f.contains("tSNR"), "{f}");
+    press(&mut a, "t");
+    let f = frame(&a, 140, 40);
+    assert!(!f.contains(PLOT), "{f}");
+    assert!(a.hits.borrow().ts.is_none());
+    press(&mut a, "t");
+    assert!(frame(&a, 140, 40).contains(PLOT));
+}
+
+#[test]
+fn timeseries_not_for_3d_or_short_terminals() {
+    let mut a = app(1);
+    assert!(!frame(&a, 140, 40).contains(PLOT));
+    press(&mut a, "t");
+    assert!(a.show_ts, "t does nothing for a 3D file");
+    let a = app_4d_blob();
+    assert!(!frame(&a, 100, 16).contains(PLOT), "too short: the panes keep the room");
+}
+
+#[test]
+fn timeseries_click_drag_and_wheel_set_the_volume() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    for graphics in [false, true] {
+        let mut a = app_4d_blob();
+        if graphics {
+            with_iterm2(&mut a);
+        }
+        draw_once(&a, 140, 40);
+        let h = a.hits.borrow().ts.unwrap();
+        let (g, row) = (h.graph, h.graph.y + 1);
+        mouse(&mut a, K::Down(MouseButton::Left), g.right() - 1, row);
+        assert_eq!(a.t, 7, "right edge: last volume");
+        mouse(&mut a, K::Drag(MouseButton::Left), g.x, row);
+        assert_eq!(a.t, 0, "left edge: first volume");
+        // the middle of volume 3's column
+        mouse(&mut a, K::Drag(MouseButton::Left), g.x + (g.width as f64 * 3.5 / 8.0) as u16, row);
+        assert_eq!(a.t, 3);
+        // dragging past the plot keeps following, clamped
+        mouse(&mut a, K::Drag(MouseButton::Left), 139, 2);
+        assert_eq!(a.t, 7);
+        mouse(&mut a, K::Up(MouseButton::Left), 139, 2);
+        mouse(&mut a, K::ScrollDown, g.x + 5, row);
+        assert_eq!(a.t, 6, "wheel steps the volume");
+        assert_eq!(a.cursor, app_4d_blob().cursor, "the cursor never moved");
+    }
+}
+
+/// Row `y` of a rendered frame.
+fn row(f: &str, y: u16) -> &str {
+    f.lines().nth(y as usize).unwrap()
+}
+
+#[test]
+fn timeseries_labels_the_current_volume_at_its_marker() {
+    let mut a = app_4d_blob();
+    press(&mut a, "Right Right Right");
+    let f = frame(&a, 140, 40);
+    let h = a.hits.borrow().ts.unwrap();
+    let top = row(&f, h.graph.y);
+    let col = voxbox::ui::timeseries::marker_col(h.graph, 3, 8) as usize;
+    // column where `s` starts in row `top`
+    let at = |top: &str, s: &str| top.find(s).map(|b| top[..b].chars().count());
+    let label = format!(" vol 3 · 6 s · {} ", voxbox::ui::panes::num(a.vol.as_ref().unwrap().at(a.cursor, 3) as f64));
+    assert_eq!(at(top, &label), Some(col + 1), "label just right of the marker: {top}");
+    // at the last volume there is no room on the right: the label ends just left of the marker
+    press(&mut a, "]");
+    assert_eq!(a.t, 7);
+    let f = frame(&a, 140, 40);
+    let top = row(&f, h.graph.y);
+    let col = voxbox::ui::timeseries::marker_col(h.graph, 7, 8) as usize;
+    let label = format!(" vol 7 · 14 s · {} ", voxbox::ui::panes::num(a.vol.as_ref().unwrap().at(a.cursor, 7) as f64));
+    let n = label.chars().count();
+    assert_eq!(at(top, &label), Some(col - n), "label ends just left of the marker: {top}");
+}

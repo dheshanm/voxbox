@@ -73,6 +73,7 @@ its on-disk (uncompressed) size in memory.
 | `z` / `Enter` | zoom view on / off for the active pane |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
 | `#` | toggle the crosshair |
+| `t` | time-series plot on / off (4D) |
 | `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm |
 | `w` / `W` | more / less contrast (narrower / wider window) |
 | `b` / `B` | brighter / darker |
@@ -91,6 +92,8 @@ its on-disk (uncompressed) size in memory.
 | click / drag in a pane | put the cursor there (the other panes follow) |
 | wheel over a pane | step that pane's slices (in zoom view: zoom at the pointer) |
 | right-drag | window: left/right for contrast, up/down for brightness |
+| click / drag on the time-series plot | go to that volume |
+| wheel over the time-series plot | step volumes |
 | click / wheel in the panel | focus / scroll it |
 
 Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` to keep it.
@@ -121,6 +124,18 @@ Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` 
 Zoom runs from ×1 (the whole slice) up to ×64, or until 4 voxels span the view, whichever comes first. Panning stops
 at the slice edges. The zoom card says `raw voxels`, `bilinear`, or `averaged` (voxels smaller than a pixel). The
 sidebar hides in terminals narrower than 70 columns.
+
+## Time series (4D)
+
+For a 4D file, a strip under the image plots the voxel under the cursor across every volume, with a marker at the
+volume you are on, labelled with its number, its time (when the TR is known) and the voxel's value there. It follows
+the cursor as you click, step slices or switch files. Click or drag on it to go to a volume, or scroll over it to step
+volumes. `t` hides it (and shows it again); it is also left out when the terminal is too short to spare the rows (under
+20 for the image area).
+
+The title gives the voxel's mean, standard deviation (n − 1) and **tSNR** (mean / SD) over all volumes. The bottom
+edge gives the volume range, the TR and run length (from the sidecar's `RepetitionTime`, else `pixdim[4]` when its unit
+is a time), and the plotted range. NaN and infinite values are left out of the line and the statistics.
 
 ## Metadata panels
 
@@ -237,5 +252,5 @@ mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbo
 ## Roadmap
 
 - **Sidecar search.** Filter keys by name in the sidecar panel.
-- **4D extras.** Cine playback and a time-series sparkline at the cursor.
+- **Cine.** Play through the volumes of a 4D series.
 - **More.** Overlays and label maps, and `--snapshot` (print a static ortho view and exit).

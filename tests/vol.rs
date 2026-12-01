@@ -486,3 +486,35 @@ fn world_positions_round_trip_to_the_same_voxel() {
     let c = Canon::new(&h);
     assert_eq!(c.nearest(c.from_world([2.0, 3.0, 4.0]).unwrap()), [2, 3, 4]);
 }
+
+#[test]
+fn time_series_at_a_voxel() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([24, 28, 26, 8], DType::I16, synth::diag([24, 28, 26], [6.0, 7.0, 6.5]));
+    let v = open(&synth::write_phantom(&dir.path().join("bold.nii"), &s).unwrap());
+    // inside the blob at the back, which pulses with t
+    let c = v.canon.nearest(v.canon.from_world([0.0, -62.0, 8.0]).unwrap());
+    let ts = v.series(c);
+    assert_eq!(ts.len(), 8);
+    for (t, x) in ts.iter().enumerate() {
+        assert_eq!(*x, v.at(c, t));
+    }
+    let st = voxbox::vol::series_stats(&ts).unwrap();
+    assert!(st.sd > 10.0, "the blob voxel varies over time: {st:?}");
+    assert_eq!(v.tr_seconds(), Some(2.0), "pixdim[4] in seconds");
+}
+
+#[test]
+fn series_stats_mean_sd_tsnr() {
+    use voxbox::vol::series_stats;
+    let s = series_stats(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
+    assert_eq!((s.mean, s.min, s.max, s.n), (5.0, 2.0, 9.0, 8));
+    assert!((s.sd - (32.0f64 / 7.0).sqrt()).abs() < 1e-12, "sample SD (n − 1)");
+    assert!((s.tsnr().unwrap() - 5.0 / s.sd).abs() < 1e-12);
+    // flat: no tSNR; NaN and infinities are skipped; nothing finite: no stats
+    assert_eq!(series_stats(&[3.0; 5]).unwrap().tsnr(), None);
+    let s = series_stats(&[1.0, f32::NAN, 3.0, f32::INFINITY]).unwrap();
+    assert_eq!((s.mean, s.n), (2.0, 2));
+    assert_eq!(series_stats(&[f32::NAN]), None);
+    assert_eq!(series_stats(&[]), None);
+}

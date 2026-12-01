@@ -1,0 +1,137 @@
+//! The time-series plot under the image (4D files): the voxel under the cursor across all volumes, with the
+//! current volume marked. Drawn as Braille text, so it looks the same with images or half blocks.
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::symbols::Marker;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Axis, Chart, Dataset, GraphType};
+
+use super::panes::num;
+use super::{panel, theme};
+use crate::app::{App, TsHit};
+use crate::vol::{SeriesStats, Volume, series_stats};
+
+/// Rows for the plot under an image area of `h` rows.
+pub fn height(h: u16) -> u16 {
+    (h / 4).clamp(6, 10)
+}
+
+/// Plot y range with 5% padding (±1 around a flat series).
+fn y_bounds(lo: f64, hi: f64) -> (f64, f64) {
+    if hi > lo {
+        let pad = (hi - lo) * 0.05;
+        (lo - pad, hi + pad)
+    } else {
+        (lo - 1.0, hi + 1.0)
+    }
+}
+
+/// The cell column of the marker for volume `t` in a graph area, the same way the chart's Braille canvas places it
+/// (x bounds −0.5 … nt − 0.5, two dots per cell).
+pub fn marker_col(graph: Rect, t: usize, nt: usize) -> u16 {
+    let dots = graph.width as f64 * 2.0;
+    let px = ((t as f64 + 0.5) * (dots - 1.0) / nt.max(1) as f64).round();
+    graph.x + ((px / 2.0) as u16).min(graph.width.saturating_sub(1))
+}
+
+/// The label on the current-volume marker: number, time (with a known TR) and the value there.
+pub fn marker_label(vol: &Volume, t: usize, value: Option<f32>) -> String {
+    let mut s = format!(" vol {t}");
+    if let Some(tr) = vol.tr_seconds() {
+        s += &format!(" · {} s", num(tr * t as f64));
+    }
+    match value {
+        Some(v) if v.is_finite() => s += &format!(" · {} ", num(v as f64)),
+        Some(v) => s += &format!(" · {v} "),
+        None => s.push(' '),
+    }
+    s
+}
+
+/// Where the label goes on the graph's top row: right of the marker, else left of it; None if it fits neither side.
+fn label_x(graph: Rect, col: u16, len: u16) -> Option<u16> {
+    if col + 1 + len <= graph.right() {
+        Some(col + 1)
+    } else if col >= graph.x + len {
+        Some(col - len)
+    } else {
+        None
+    }
+}
+
+/// The top title: voxel and its statistics.
+pub fn title(app: &App, vol: &Volume, stats: Option<&SeriesStats>) -> Line<'static> {
+    let k = |s: &str| Span::styled(s.to_string(), theme::dim());
+    let sep = || k(" · ");
+    let v = vol.canon.voxel(app.cursor);
+    let mut spans = vec![
+        Span::styled(" time series", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+        sep(),
+        k("vox "),
+        Span::raw(format!("{} {} {}", v[0], v[1], v[2])),
+    ];
+    match stats {
+        Some(s) => {
+            spans.extend([sep(), k("mean "), Span::raw(num(s.mean)), sep(), k("sd "), Span::raw(num(s.sd))]);
+            spans.extend([sep(), k("tSNR "), Span::styled(s.tsnr().map_or("–".into(), num), theme::bold())]);
+        }
+        None => spans.extend([sep(), k("no finite values")]),
+    }
+    spans.push(Span::raw(" "));
+    Line::from(spans)
+}
+
+pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
+    let series = vol.series(app.cursor);
+    let stats = series_stats(&series);
+    let points: Vec<(f64, f64)> =
+        series.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(t, v)| (t as f64, *v as f64)).collect();
+    let (lo, hi) = stats.as_ref().map_or((0.0, 1.0), |s| (s.min, s.max));
+    let (ylo, yhi) = y_bounds(lo, hi);
+
+    let nt = vol.nt;
+    let mut bottom = vec![Span::styled(format!(" vol 0 … {}", nt - 1), theme::dim())];
+    if let Some(tr) = vol.tr_seconds() {
+        bottom.push(Span::styled(format!(" · TR {} s ({} s)", num(tr), num(tr * nt as f64)), theme::dim()));
+    }
+    bottom.push(Span::styled(format!(" · {} … {} ", num(lo), num(hi)), theme::dim()));
+    let keys = Line::from(vec![Span::styled(" t", theme::key()), Span::styled(" hide ", theme::dim())]).right_aligned();
+    let block = panel("").title(title(app, vol, stats.as_ref())).title_bottom(Line::from(bottom)).title_bottom(keys);
+    let graph = block.inner(r);
+
+    let t = app.t as f64;
+    let marker = [(t, ylo), (t, yhi)];
+    let here: Vec<(f64, f64)> =
+        series.get(app.t).filter(|v| v.is_finite()).map(|v| (t, *v as f64)).into_iter().collect();
+    let datasets = vec![
+        Dataset::default()
+            .marker(Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(Style::new().fg(theme::ACCENT))
+            .data(&marker),
+        Dataset::default().marker(Marker::Braille).graph_type(GraphType::Line).data(&points),
+        Dataset::default()
+            .marker(Marker::Dot)
+            .graph_type(GraphType::Scatter)
+            .style(Style::new().fg(theme::WARN).add_modifier(Modifier::BOLD))
+            .data(&here),
+    ];
+    // no axis labels: the graph fills the inner area, so a column maps straight to a volume (see `TsHit`)
+    let chart = Chart::new(datasets)
+        .block(block)
+        .x_axis(Axis::default().bounds([-0.5, nt as f64 - 0.5]))
+        .y_axis(Axis::default().bounds([ylo, yhi]));
+    f.render_widget(chart, r);
+    // the current volume, written next to the top of its marker
+    if graph.width > 0 && graph.height > 0 {
+        let label = marker_label(vol, app.t, series.get(app.t).copied());
+        let col = marker_col(graph, app.t, nt);
+        if let Some(x) = label_x(graph, col, label.chars().count() as u16) {
+            let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+            f.buffer_mut().set_string(x, graph.y, label, st);
+        }
+    }
+    app.hits.borrow_mut().ts = Some(TsHit { panel: r, graph, nt });
+}

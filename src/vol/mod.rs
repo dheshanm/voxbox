@@ -118,6 +118,11 @@ impl Volume {
         self.value(self.canon.index(c, t))
     }
 
+    /// Values at canonical position `c` in every volume (the voxel's time series).
+    pub fn series(&self, c: [usize; 3]) -> Vec<f32> {
+        (0..self.nt).map(|t| self.at(c, t)).collect()
+    }
+
     /// A strided sample (at most ~1M voxels) of the finite values of volume `t`, optionally without exact zeros.
     fn sample(&self, t: usize, nonzero: bool) -> Vec<f32> {
         let n = self.canon.vol_stride;
@@ -166,4 +171,52 @@ impl Volume {
     pub fn bytes(&self) -> usize {
         self.data.len()
     }
+
+    /// Repetition time in seconds: the sidecar's `RepetitionTime`, else `pixdim[4]` when its unit is a time.
+    pub fn tr_seconds(&self) -> Option<f64> {
+        if let Some(tr) = self.sidecar.as_ref().and_then(|s| s.tr()).filter(|t| *t > 0.0 && t.is_finite()) {
+            return Some(tr);
+        }
+        let p = self.hdr.pixdim[4];
+        let scale = match self.hdr.time_unit() {
+            "s" => 1.0,
+            "ms" => 1e-3,
+            "µs" => 1e-6,
+            _ => return None,
+        };
+        (p > 0.0 && p.is_finite()).then_some(p * scale)
+    }
+}
+
+/// Summary of a time series (finite values only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeriesStats {
+    pub mean: f64,
+    /// Sample standard deviation (n − 1); 0 for a single value.
+    pub sd: f64,
+    pub min: f64,
+    pub max: f64,
+    /// Number of finite values.
+    pub n: usize,
+}
+
+impl SeriesStats {
+    /// Temporal SNR: mean / sd, if the series varies at all.
+    pub fn tsnr(&self) -> Option<f64> {
+        (self.sd > 0.0).then(|| self.mean / self.sd)
+    }
+}
+
+/// Mean, SD, min and max of the finite values; None if there are none.
+pub fn series_stats(s: &[f32]) -> Option<SeriesStats> {
+    let vals: Vec<f64> = s.iter().filter(|v| v.is_finite()).map(|v| *v as f64).collect();
+    let n = vals.len();
+    if n == 0 {
+        return None;
+    }
+    let mean = vals.iter().sum::<f64>() / n as f64;
+    let sd = if n > 1 { (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt() } else { 0.0 };
+    let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some(SeriesStats { mean, sd, min, max, n })
 }

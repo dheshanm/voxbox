@@ -94,7 +94,31 @@ pub struct Hits {
     pub panel: Option<Rect>,
     /// Largest useful scroll offset of the panel's current content.
     pub panel_max: usize,
+    /// The time-series plot, if drawn.
+    pub ts: Option<TsHit>,
 }
+
+/// Where the time-series plot's graph sits: volume `t` is drawn at column `x + (t + 0.5) / nt * width`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TsHit {
+    /// The whole plot panel (border included).
+    pub panel: Rect,
+    /// The graph area inside it.
+    pub graph: Rect,
+    pub nt: usize,
+}
+
+impl TsHit {
+    /// The volume under column `col` (clamped to the series).
+    pub fn volume_at(&self, col: u16) -> usize {
+        let w = self.graph.width.max(1) as f64;
+        let f = (col as f64 + 0.5 - self.graph.x as f64) / w;
+        ((f * self.nt as f64).floor().max(0.0) as usize).min(self.nt.saturating_sub(1))
+    }
+}
+
+/// Smallest image area (rows) that gets a time-series plot under it.
+pub const TS_MIN_AREA: u16 = 20;
 
 /// A mouse drag in progress.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,6 +131,8 @@ enum Drag {
     Pan { col: u16, row: u16, start: (f64, f64), moved: bool },
     /// Left button on the overview: the box follows the pointer.
     Overview,
+    /// Left button on the time-series plot: the volume follows the pointer.
+    Volume,
 }
 
 /// The file picker (`o`): filter the files to choose one, or type a path, directory or glob for a new list.
@@ -190,6 +216,8 @@ pub struct App {
     /// A path, directory or glob typed in the picker, for the main loop to expand (`files::expand`), which then
     /// calls `on_expanded`.
     pub expand: Option<String>,
+    /// Time-series plot under the image for 4D files (`t` toggles).
+    pub show_ts: bool,
     drag: Option<Drag>,
 }
 
@@ -231,6 +259,7 @@ impl App {
             carry: None,
             picker: None,
             expand: None,
+            show_ts: true,
             drag: None,
         }
     }
@@ -426,6 +455,11 @@ impl App {
     /// The graphics renderer, if it is in use right now.
     pub fn graphics(&self) -> Option<&Gfx> {
         self.gfx.as_ref().filter(|_| self.use_gfx)
+    }
+
+    /// Whether the time-series plot goes under an image area of this size.
+    pub fn ts_shown(&self, v: &Volume, area: Rect) -> bool {
+        self.show_ts && v.nt > 1 && area.height >= TS_MIN_AREA
     }
 
     /// Planes drawn right now, in display order.
@@ -754,6 +788,11 @@ impl App {
             KeyCode::Char('B') => self.level(0.05),
             KeyCode::Char('r') => self.reset_window(),
             KeyCode::Char('R') => self.radiological = !self.radiological,
+            KeyCode::Char('t') if self.vol.as_ref().is_some_and(|v| v.nt > 1) => {
+                self.show_ts = !self.show_ts;
+                // the panes change size: images must be sent again
+                self.clear = self.graphics().is_some();
+            }
             _ => {}
         }
     }
@@ -841,6 +880,29 @@ impl App {
         true
     }
 
+    /// Mouse on the time-series plot: click or drag picks the volume, the wheel steps it. Returns false for events
+    /// it doesn't take.
+    fn ts_mouse(&mut self, m: MouseEvent, at: Option<TsHit>) -> bool {
+        let dragging = self.drag == Some(Drag::Volume);
+        match (m.kind, at) {
+            (MouseEventKind::ScrollUp, Some(_)) => self.step_volume(1),
+            (MouseEventKind::ScrollDown, Some(_)) => self.step_volume(-1),
+            (MouseEventKind::Down(MouseButton::Left), Some(h)) => {
+                self.t = h.volume_at(m.column);
+                self.drag = Some(Drag::Volume);
+            }
+            (MouseEventKind::Drag(MouseButton::Left), _) if dragging => {
+                let last = self.hits.borrow().ts;
+                if let Some(h) = last {
+                    self.t = h.volume_at(m.column);
+                }
+            }
+            (MouseEventKind::Up(_), _) if dragging => self.drag = None,
+            _ => return false,
+        }
+        true
+    }
+
     /// Centre the zoomed view on the overview position under (col, row).
     fn overview_to(&mut self, thumb: ViewHit, col: u16, row: u16) {
         let (x, y) = thumb.geom.point(col, row);
@@ -868,7 +930,11 @@ impl App {
         }
         let (col, row) = (m.column, m.row);
         let in_panel = self.hits.borrow().panel.is_some_and(|r| r.contains((col, row).into()));
-        if !in_panel && self.zoom.is_some() && self.zoom_mouse(m) {
+        let ts = self.hits.borrow().ts.filter(|h| h.panel.contains((col, row).into()));
+        if !in_panel && ts.is_none() && self.drag != Some(Drag::Volume) && self.zoom.is_some() && self.zoom_mouse(m) {
+            return;
+        }
+        if self.ts_mouse(m, ts) {
             return;
         }
         match m.kind {

@@ -13,6 +13,8 @@ without X11 forwarding or a desktop session.
 
 - **Three orthogonal panes** (axial, coronal, sagittal) through one shared cursor, in RAS+ with correct voxel
   proportions and oblique scans flagged. Step through slices and through the volumes of a 4D series.
+- **Time series at the cursor** for 4D files: the voxel's signal across volumes, with mean, SD and tSNR; click the
+  plot to jump to a volume.
 - **Full resolution** in terminals with image support (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code);
   half-block characters everywhere else, including plain ssh and tmux.
 - **Zoom** into any plane with an overview inset, down to individual voxels shown crisp for QC.
@@ -93,7 +95,7 @@ voxbox --detect                             # what your terminal supports
 | `n` `p` `o` | next / previous / pick file | `c` | colour map |
 | `i` / `J` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
-| `?` | all keys | `q` | quit |
+| `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window. Start-up
 options: `--at X,Y,Z`, `--vol N`, `--window LO,HI`, `--cmap`, `--smooth`, `--graphics`, `--no-mouse`
