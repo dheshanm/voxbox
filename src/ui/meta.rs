@@ -43,12 +43,12 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     let inner = block.inner(r);
     f.render_widget(block, r);
     let text = inner.inner(Margin { horizontal: 1, vertical: 0 });
-    let width = text.width.saturating_sub(1) as usize; // room for the scrollbar
+    let width = text_width(r.width);
     let mut rows = Vec::new();
     let lines = match m {
         Meta::Header => header_lines(vol, width),
         Meta::Sidecar => sidecar_lines(vol, width),
-        Meta::Layers => super::layers::lines(app, vol, width, &mut rows),
+        Meta::Layers => super::layers::lines(app, vol, width, text.height as usize, &mut rows),
     };
     let max = lines.len().saturating_sub(text.height as usize);
     let scroll = app.meta_scroll[m as usize].min(max);
@@ -73,6 +73,11 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
             &mut st,
         );
     }
+}
+
+/// Text columns inside a panel `panel_w` wide: borders, a margin each side, and room for the scrollbar.
+pub fn text_width(panel_w: u16) -> usize {
+    panel_w.saturating_sub(5) as usize
 }
 
 /// Builds key/value lines, wrapping long values under their value column.

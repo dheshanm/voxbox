@@ -48,7 +48,51 @@ pub fn draw(f: &mut Frame, app: &App) {
                 h.layer_rows.clear();
                 h.ts = None;
             }
-            if app.meta.is_some() && body.width >= 60 {
+            if app.meta == Some(crate::app::Meta::Layers) && body.width >= 60 {
+                // the layers panel: a slim column only as tall as its content, beside the images; the time series
+                // runs under both
+                let top = if app.ts_shown(v, body) {
+                    let [top, plot] =
+                        Layout::vertical([Constraint::Min(1), Constraint::Length(timeseries::height(body.height))])
+                            .areas(body);
+                    timeseries::draw(f, app, v, plot);
+                    top
+                } else {
+                    body
+                };
+                // three planes in a 2×2 grid leave a cell spare: the panel takes it (instead of the info box), so the
+                // images keep the whole width. Taken whenever the grid would show beside a slim column too: across
+                // the whole width its cells are only bigger. Otherwise a slim column beside the images.
+                let pw = (body.width / 4).clamp(46, 60).min(body.width - 24);
+                let [left, col] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(top);
+                let arr = match app.zoom {
+                    Some(_) => None,
+                    None => {
+                        let full = panes::arrange(app, v, top);
+                        if full.info.is_some() {
+                            Some(full)
+                        } else if panes::arrange(app, v, left).info.is_some() {
+                            panes::grid(app, top)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                let cell = arr.as_ref().and_then(|a| a.info).filter(|c| {
+                    c.width >= 40 && layers::body_height(app, v, meta::text_width(c.width)) + 2 <= c.height as usize
+                });
+                match (arr, cell) {
+                    (Some(arr), Some(cell)) => {
+                        panes::draw_arranged(f, app, v, &arr, false);
+                        meta::draw(f, app, v, cell);
+                    }
+                    _ => {
+                        images_draw(f, app, v, left);
+                        let h = layers::height(app, v, meta::text_width(pw), col.height);
+                        meta::draw(f, app, v, Rect { height: h, ..col });
+                    }
+                }
+            } else if app.meta.is_some() && body.width >= 60 {
                 let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
                 let [left, right] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(body);
                 body_draw(f, app, v, left);
@@ -115,6 +159,11 @@ fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
     } else {
         r
     };
+    images_draw(f, app, v, r);
+}
+
+/// The zoom view, or the pane grid.
+fn images_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
     match app.zoom {
         Some(p) => zoom::draw(f, app, v, r, p),
         None => panes::draw(f, app, v, r),

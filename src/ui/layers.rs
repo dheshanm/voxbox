@@ -58,39 +58,41 @@ pub fn value_text(app: &App, base: &Volume, l: &Layer) -> Option<String> {
     }
 }
 
-/// The panel's lines. `rows` receives (selection index, line index) of each layer row, for the mouse.
-pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usize)>) -> Vec<Line<'static>> {
+/// `s` cut to `w` columns, keeping its start.
+fn head(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        return s.to_string();
+    }
+    if w < 2 {
+        return s.chars().take(w).collect();
+    }
+    format!("{}…", s.chars().take(w - 1).collect::<String>())
+}
+
+/// What the panel shows for selection `sel`: the stack, the details and the key grid (kept apart so the caller
+/// can drop the grid when space is short). `rows` gets (selection index, line index) of every line of every
+/// stack row, for the mouse.
+struct Built {
+    body: Vec<Line<'static>>,
+    keys: Vec<Line<'static>>,
+    rows: Vec<(usize, usize)>,
+}
+
+fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
+    let width = width.max(20);
     let mut out: Vec<Line<'static>> = Vec::new();
-    let k = |s: &str| Span::styled(format!("{s:<8}"), theme::dim());
-    // one row per layer, base first (bottom of the stack)
-    let row = |sel: usize, visible: bool, name: String, look: String, tag: &str| -> Line<'static> {
-        let on = app.sel == sel;
-        let mark = if on { "▶" } else { " " };
-        let dot = if visible { "●" } else { "○" };
-        let lookw = look.chars().count();
-        let tagw = tag.chars().count();
-        let namew = width.saturating_sub(7 + lookw + tagw + 2).max(6);
-        let mut st = if visible { Style::new() } else { theme::dim() };
-        if on {
-            st = st.fg(theme::ACCENT).add_modifier(Modifier::BOLD);
-        }
-        Line::from(vec![
-            Span::styled(
-                format!("{mark}{dot} {:>2} ", app.layers.row_of(sel) + 1),
-                if on { theme::key() } else { theme::dim() },
-            ),
-            Span::styled(format!("{:<namew$} ", tail(&name, namew)), st),
-            Span::styled(look, if visible { Style::new() } else { theme::dim() }),
-            Span::styled(format!(" {tag}"), theme::dim()),
-        ])
-    };
-    // the stack, bottom first (the base wherever it has been moved to)
+    let mut rows = Vec::new();
+    let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::FAINT));
+
+    // the stack, bottom first (the base wherever it has been moved to); two lines a row: name, then its look
     let bs = app.layers.base();
+    let nw = app.layers.rows().to_string().len();
+    let indent = 4 + nw; // "▶● 12 "
     for r in 0..app.layers.rows() {
-        let sel = app.layers.sel_at(r);
-        rows.push((sel, out.len()));
-        out.push(match sel.checked_sub(1).and_then(|i| app.layers.get(i)) {
-            Some(l) => row(sel, l.visible, l.name(), style_summary(l, app.t, base.nt), ""),
+        let s = app.layers.sel_at(r);
+        let layer = s.checked_sub(1).and_then(|i| app.layers.get(i));
+        let (visible, path, look, tag) = match layer {
+            Some(l) => (l.visible, &l.vol.path, style_summary(l, app.t, base.nt), ""),
             None => {
                 let pct = if bs.opacity < 1.0 { format!(" · {:.0}%", bs.opacity * 100.0) } else { String::new() };
                 let vol = if base.nt > 1 { format!(" · vol {}/{}", app.t, base.nt) } else { String::new() };
@@ -100,15 +102,39 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
                     num(app.window.lo as f64),
                     num(app.window.hi as f64)
                 );
-                row(0, bs.visible, base.name(), look, "base")
+                (bs.visible, &base.path, look, "base")
             }
-        });
+        };
+        let name = stem(path);
+        let on = s == sel;
+        let mut st = if visible { Style::new() } else { theme::dim() };
+        if on {
+            st = st.fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+        }
+        let tagw = if tag.is_empty() { 0 } else { tag.chars().count() + 1 };
+        let namew = width.saturating_sub(indent + tagw).max(4);
+        let first = vec![
+            Span::styled(
+                format!("{}{} {:>nw$} ", if on { "▶" } else { " " }, if visible { "●" } else { "○" }, r + 1),
+                if on { theme::key() } else { theme::dim() },
+            ),
+            Span::styled(format!("{:<namew$}", middle(&name, namew)), st),
+            Span::styled(if tag.is_empty() { String::new() } else { format!(" {tag}") }, Style::new().fg(theme::LABEL)),
+        ];
+        let second = vec![
+            Span::raw(" ".repeat(indent)),
+            Span::styled(head(&look, width.saturating_sub(indent)), if visible { Style::new() } else { theme::dim() }),
+        ];
+        for spans in [first, second] {
+            rows.push((s, out.len()));
+            out.push(if on { highlight(spans, width) } else { Line::from(spans) });
+        }
     }
     for ll in &app.layer_loads {
         let pct = ll.loading.as_ref().map_or(0.0, |l| l.fraction() * 100.0);
         let name = ll.spec.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         out.push(Line::styled(
-            format!("      {} · loading {pct:.0}%", tail(&name, width.saturating_sub(24))),
+            format!("      {} · loading {pct:.0}%", tail(&name, width.saturating_sub(20))),
             theme::dim(),
         ));
     }
@@ -119,24 +145,95 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
     }
     if app.layers.is_empty() && app.layer_loads.is_empty() {
         out.push(Line::from(""));
-        out.push(Line::styled("No layers. Press a to add one (a statistical map, mask or", theme::dim()));
-        out.push(Line::styled("segmentation), or start with --overlay / --labels.", theme::dim()));
+        let msg = "No layers. Press a to add one (a statistical map, mask or segmentation), or start with \
+                   --overlay / --labels.";
+        for part in wrap_plain(msg, width) {
+            out.push(Line::styled(part, theme::dim()));
+        }
     }
 
-    // details of the selected layer
-    out.push(Line::from(""));
-    match app.selected() {
+    out.push(rule());
+    details(app, base, sel, width, &mut out);
+    Built { body: out, keys: key_grid(app, base, sel, width), rows }
+}
+
+/// A selected row's line: highlighted across the panel.
+fn highlight(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let used: usize = spans.iter().map(|s| s.width()).sum();
+    let bg = Style::new().bg(theme::HEADER_BG);
+    let mut v: Vec<Span<'static>> = spans.into_iter().map(|s| s.patch_style(bg)).collect();
+    v.push(Span::styled(" ".repeat(width.saturating_sub(used)), bg));
+    Line::from(v)
+}
+
+/// A file name without its image extension (`sub-01_T1w`), for the stack rows.
+fn stem(path: &std::path::Path) -> String {
+    crate::vol::sidecar::stem(path)
+        .or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_default()
+}
+
+/// The folder a file is in, made absolute (a file opened as `dwi.nii.gz` is in the current directory), with `~`
+/// for home. Lexical only: no file system calls while drawing.
+fn folder_of(path: &std::path::Path) -> String {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match abs.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(p) => super::picker::home(p),
+        None => "/".into(),
+    }
+}
+
+/// `s` cut to `w` columns in the middle, keeping both ends (`sub-01_ses-1…run-1_dwi`: subject and suffix).
+fn middle(s: &str, w: usize) -> String {
+    let n = s.chars().count();
+    if n <= w {
+        return s.to_string();
+    }
+    if w < 3 {
+        return s.chars().take(w).collect();
+    }
+    let head = (w - 1) / 2;
+    let rest = w - 1 - head;
+    format!("{}…{}", s.chars().take(head).collect::<String>(), s.chars().skip(n - rest).collect::<String>())
+}
+
+/// The selection's details: file, folder, grid, volume, labels, value at the cursor and warnings. Line counts
+/// don't depend on the cursor, the volume or the window (so the panel keeps its height).
+fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Line<'static>>) {
+    let k = |s: &str| Span::styled(format!("{s:<8}"), theme::dim());
+    let vw = width.saturating_sub(8);
+    let kv = |out: &mut Vec<Line<'static>>, key: &str, val: &str, style: Style| {
+        for (j, part) in wrap_plain(val, vw).into_iter().enumerate() {
+            out.push(Line::from(vec![k(if j == 0 { key } else { "" }), Span::styled(part, style)]));
+        }
+    };
+    let dim = |out: &mut Vec<Line<'static>>, s: &str| {
+        out.extend(wrap_plain(s, width).into_iter().map(|p| Line::styled(p, theme::dim())));
+    };
+    // the full file name heads the details, across the panel, breaking after a BIDS `_` or `-`; the folder after
+    // a `/`
+    let file = |out: &mut Vec<Line<'static>>, p: &std::path::Path| {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        out.extend(wrap_at(&name, width, &['_', '-']).into_iter().map(|p| Line::styled(p, theme::bold())));
+    };
+    let folder = |out: &mut Vec<Line<'static>>, dir: &str| {
+        for (j, part) in wrap_at(dir, vw, &['/']).into_iter().enumerate() {
+            out.push(Line::from(vec![k(if j == 0 { "in" } else { "" }), Span::styled(part, theme::dim())]));
+        }
+    };
+    match sel.checked_sub(1).and_then(|i| app.layers.get(i)) {
         None => {
-            out.push(Line::from(vec![k("base"), Span::styled(base.name(), theme::bold())]));
-            out.push(Line::from(vec![k("value"), Span::raw(num(base.at(app.cursor, app.t) as f64))]));
+            let bs = app.layers.base();
+            file(out, &base.path);
+            folder(out, &folder_of(&base.path));
+            let val = head(&num(base.at(app.cursor, app.t) as f64), vw);
+            out.push(Line::from(vec![k("value"), Span::styled(val, theme::bold())]));
             if base.nt > 1 {
                 out.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}", app.t, base.nt))]));
             }
-            let keys = if base.nt > 1 { "w b c r ←→" } else { "w b c r" };
-            out.push(Line::styled(format!("{keys} act on the base image"), theme::dim()));
-            out.push(Line::styled("it sets the grid the panes show, so it can't be removed", theme::dim()));
+            dim(out, "sets the grid the panes show, so it can't be removed");
             if !bs.visible {
-                out.push(Line::styled("hidden: drawn black (Space or v shows it)", theme::dim()));
+                dim(out, "hidden: drawn black (Space or v shows it)");
             }
             if bs.below > 0 {
                 let n = bs.below;
@@ -148,14 +245,26 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
         }
         Some(l) => {
             let v = &l.vol;
-            out.push(Line::from(vec![k("layer"), Span::styled(l.name(), theme::bold())]));
-            for part in wrap_plain(&v.path.display().to_string(), width.saturating_sub(8)) {
-                out.push(Line::from(vec![k(""), Span::styled(part, theme::dim())]));
+            file(out, &v.path);
+            if folder_of(&v.path) == folder_of(&base.path) {
+                folder(out, "the base's folder");
+            } else {
+                folder(out, &folder_of(&v.path));
             }
             let dims = v.canon.dims.map(|d| d.to_string()).join("×");
             let sp = v.canon.spacing.map(num).join("×");
-            out.push(Line::from(vec![k("grid"), Span::raw(format!("{dims} · {sp} {}", v.hdr.space_unit()))]));
-            out.push(Line::from(vec![k(""), Span::styled(l.grid_note(base), theme::dim())]));
+            let grid = format!("{dims} · {sp} {}", v.hdr.space_unit());
+            let note = l.grid_note(base);
+            if grid.chars().count() + 3 + note.chars().count() <= vw {
+                out.push(Line::from(vec![
+                    k("grid"),
+                    Span::raw(grid),
+                    Span::styled(format!(" · {note}"), theme::dim()),
+                ]));
+            } else {
+                kv(out, "grid", &grid, Style::new());
+                kv(out, "", &note, theme::dim());
+            }
             if v.nt > 1 {
                 let shown = l.volume_index(app.t, base.nt);
                 let how = match l.t {
@@ -163,53 +272,154 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
                     LayerT::Follow => "first (volume counts differ)",
                     LayerT::Fixed(_) => "fixed",
                 };
-                out.push(Line::from(vec![k("volume"), Span::raw(format!("{shown} of {} · {how}", v.nt))]));
-                let f = if matches!(l.t, LayerT::Fixed(_)) { "f: follow the base" } else { "f: pin it here" };
-                out.push(Line::from(vec![k(""), Span::styled(format!("←→ step it · {f}"), theme::dim())]));
+                // one line whatever the numbers, so stepping never changes the panel's height
+                out.push(Line::from(vec![k("volume"), Span::raw(head(&format!("{shown} of {} · {how}", v.nt), vw))]));
             }
             if let LStyle::Labels { lut, .. } = &l.style {
                 let src = match &lut.source {
                     Some(p) => format!("{} ({} labels)", p.display(), lut.count()),
                     None => "generated colours (lut= to name labels)".into(),
                 };
-                for (j, part) in wrap_plain(&src, width.saturating_sub(8)).into_iter().enumerate() {
-                    out.push(Line::from(vec![k(if j == 0 { "lut" } else { "" }), Span::raw(part)]));
-                }
+                kv(out, "lut", &src, Style::new());
             }
             let at = value_text(app, base, l).unwrap_or_else(|| "—".into());
             let what = if l.style.is_labels() { "label" } else { "value" };
-            out.push(Line::from(vec![k(what), Span::styled(at, theme::bold())]));
+            out.push(Line::from(vec![k(what), Span::styled(head(&at, vw), theme::bold())]));
             for n in l.notes(base) {
-                out.push(Line::styled(format!("⚠ {n}"), Style::new().fg(theme::WARN)));
+                for part in wrap_plain(&format!("⚠ {n}"), width) {
+                    out.push(Line::styled(part, Style::new().fg(theme::WARN)));
+                }
             }
             if !l.visible {
-                out.push(Line::styled("hidden (Space or v shows it)", theme::dim()));
-            }
-            if app.can_promote(app.sel - 1) {
-                out.push(Line::styled("m makes it the base (they trade places)", theme::dim()));
+                dim(out, "hidden (Space or v shows it)");
             }
         }
     }
+}
 
-    out.push(Line::from(""));
-    let keys: &[(&str, &str)] = &[
-        ("↑↓", "select"),
-        ("Space", "show / hide"),
-        ("+ -", "opacity"),
-        ("⇧↑↓", "move"),
-        ("←→", "volume of the selection (4D)"),
-        ("f", "follow the base's volume / pin"),
-        ("m", "make it the base"),
-        ("e", "outline (labels)"),
-        ("a", "add"),
-        ("d", "remove"),
-        ("w b c r", "window, colours of the selection"),
-    ];
-    for (key, what) in keys {
-        out.push(Line::from(vec![
-            Span::styled(format!("{key:>8}  "), theme::key()),
-            Span::styled(*what, theme::dim()),
-        ]));
+/// The keys that do something for this selection, packed into as many columns as fit (column-major, each column
+/// as wide as its own entries).
+fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> Vec<Line<'static>> {
+    let layer = sel.checked_sub(1).and_then(|i| app.layers.get(i).map(|l| (i, l)));
+    let mut items: Vec<(&str, &str)> =
+        vec![("↑↓", "select"), ("⇧↑↓", "move"), ("Space", "show / hide"), ("+ -", "opacity")];
+    if base.nt > 1 || layer.is_some_and(|(_, l)| l.vol.nt > 1) {
+        items.push(("←→", "volume"));
+    }
+    if let Some((i, l)) = layer {
+        if l.vol.nt > 1 {
+            items.push(("f", if matches!(l.t, LayerT::Fixed(_)) { "follow base" } else { "pin here" }));
+        }
+        if app.can_promote(i) {
+            items.push(("m", "make base"));
+        }
+        if l.style.is_labels() {
+            items.extend([("e", "outline"), ("T", "label table")]);
+        }
+    }
+    items.push(("a", "add"));
+    if layer.is_some() {
+        items.push(("d", "remove"));
+    }
+    items.push(("w b c r", "window, colours"));
+
+    let cell = |(key, what): (&str, &str)| (key.chars().count(), what.chars().count());
+    let n = items.len();
+    // the most columns that fit, two spaces apart
+    let (cols, nrows, widths) = (1..=n)
+        .rev()
+        .find_map(|c| {
+            let nr = n.div_ceil(c);
+            let c = n.div_ceil(nr);
+            let widths: Vec<(usize, usize)> = (0..c)
+                .map(|j| {
+                    items[j * nr..((j + 1) * nr).min(n)]
+                        .iter()
+                        .map(|&it| cell(it))
+                        .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+                })
+                .collect();
+            let total: usize = widths.iter().map(|(kw, dw)| kw + 1 + dw).sum::<usize>() + 2 * (c - 1);
+            (total <= width || c == 1).then_some((c, nr, widths))
+        })
+        .unwrap_or((1, n, vec![(0, 0)]));
+    (0..nrows)
+        .map(|r| {
+            let mut spans = Vec::new();
+            for (j, &(kw, dw)) in widths.iter().enumerate().take(cols) {
+                let Some(&(key, what)) = items.get(j * nrows + r) else { break };
+                let last = j + 1 == cols || items.get((j + 1) * nrows + r).is_none();
+                spans.push(Span::styled(format!("{key:>kw$} "), theme::key()));
+                spans.push(Span::styled(if last { what.to_string() } else { format!("{what:<dw$}  ") }, theme::dim()));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// Whether the key grid fits under the tallest selection's stack and details in `height` text lines; decided
+/// once for all selections, so the grid doesn't come and go while ↑↓.
+fn sizes(app: &App, base: &Volume, width: usize) -> (usize, usize) {
+    (0..app.layers.rows()).map(|r| app.layers.sel_at(r)).fold((0, 0), |(b, k), sel| {
+        let x = build(app, base, sel, width);
+        (b.max(x.body.len()), k.max(x.keys.len()))
+    })
+}
+
+/// The panel's lines for the current selection, fitting `height` text lines when possible. `rows` receives
+/// (selection index, line index) of each layer row's lines, for the mouse.
+pub fn lines(
+    app: &App,
+    base: &Volume,
+    width: usize,
+    height: usize,
+    rows: &mut Vec<(usize, usize)>,
+) -> Vec<Line<'static>> {
+    let (body, keys) = sizes(app, base, width);
+    let b = build(app, base, app.sel, width);
+    *rows = b.rows;
+    let mut out = b.body;
+    if body + 1 + keys <= height {
+        // keep the grid in the same place for every selection
+        out.resize(body, Line::from(""));
+        out.push(Line::styled("─".repeat(width.max(20)), Style::new().fg(theme::FAINT)));
+        out.extend(b.keys);
+    }
+    out
+}
+
+/// Lines the stack and the tallest selection's details take (without the key grid), at `width` text columns.
+pub fn body_height(app: &App, base: &Volume, width: usize) -> usize {
+    sizes(app, base, width).0
+}
+
+/// The layers panel's height (borders included) in a column `max_h` tall with `width` text columns: the tallest
+/// selection's content, the key grid if it fits, and no more.
+pub fn height(app: &App, base: &Volume, width: usize, max_h: u16) -> u16 {
+    let inner = max_h.saturating_sub(2) as usize;
+    let (body, keys) = sizes(app, base, width);
+    let need = if body + 1 + keys <= inner { body + 1 + keys } else { body };
+    (need.min(inner) as u16 + 2).min(max_h)
+}
+
+/// `s` wrapped to `width`, breaking after one of `seps` where it can (a path after `/`, a file name after `_`).
+fn wrap_at(s: &str, width: usize, seps: &[char]) -> Vec<String> {
+    let w = width.max(8);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for part in s.split_inclusive(seps) {
+        if !cur.is_empty() && cur.chars().count() + part.chars().count() > w {
+            out.push(std::mem::take(&mut cur));
+        }
+        cur.push_str(part);
+        while cur.chars().count() > w {
+            let head: String = cur.chars().take(w).collect();
+            cur = cur.chars().skip(w).collect();
+            out.push(head);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
     }
     out
 }

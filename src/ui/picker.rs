@@ -21,7 +21,7 @@ fn tail(s: &str, w: usize) -> String {
 }
 
 /// `path` with the home directory shown as `~`.
-fn home(path: &std::path::Path) -> String {
+pub(crate) fn home(path: &std::path::Path) -> String {
     if let Some(h) = std::env::var_os("HOME").filter(|h| !h.is_empty())
         && let Ok(rest) = path.strip_prefix(&h)
     {

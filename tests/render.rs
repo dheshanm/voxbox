@@ -1178,3 +1178,24 @@ fn footer_highlights_the_coordinate_that_slicing_steps() {
     press(&mut a, "z");
     assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
 }
+
+#[test]
+fn switching_between_the_header_and_layers_tabs_redraws_the_moved_images() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    let mut term = Terminal::new(TestBackend::new(240, 60)).unwrap();
+    let mut draw = |a: &App| image_cells(term.draw(|f| voxbox::ui::draw(f, a)).unwrap().buffer);
+    let erases = |cells: &[String]| cells.iter().filter(|s| s.starts_with("\x1b[")).count();
+    press(&mut a, "i");
+    draw(&a);
+    // the layers column is narrower than the header's: the images move, so each is erased and sent again
+    press(&mut a, "L");
+    let cells = draw(&a);
+    assert_eq!((cells.len(), erases(&cells)), (3, 3), "i → L by key");
+    let tab = a.hits.borrow().panel_tabs.iter().find(|t| t.0 == voxbox::app::Meta::Header).unwrap().1;
+    mouse(&mut a, K::Down(MouseButton::Left), tab.x + 1, tab.y);
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Header));
+    let cells = draw(&a);
+    assert_eq!((cells.len(), erases(&cells)), (3, 3), "L → i by click");
+}

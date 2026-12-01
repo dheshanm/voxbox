@@ -874,7 +874,8 @@ fn base_row_keys_in_the_layers_panel() {
     assert_eq!(a.sel, 1);
     let text = draw(&a, 200, 40);
     let row = |name: &str| text.lines().skip(1).position(|l| l.contains(name) && l.contains('●')).unwrap();
-    let (base_line, seg_line) = (row("base.nii"), row("seg.nii"));
+    // rows show names without the extension
+    let (base_line, seg_line) = (row("base"), row("seg"));
     assert!(seg_line < base_line, "the label layer is listed first (under the base):\n{text}");
     // d removes the layer; the base can't be removed
     press(&mut a, "d");
@@ -1137,4 +1138,124 @@ fn m_makes_a_layer_the_base() {
     assert_eq!(a.vol.as_ref().unwrap().path, base_path);
     assert_eq!(a.t, 2);
     assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 0);
+}
+
+fn click(a: &mut App, col: u16, row: u16) {
+    use crossterm::event::MouseButton;
+    a.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: col,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn the_layers_panel_is_a_slim_column_as_tall_as_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 6, 0.0, 0.0), Kind::Scalar), true);
+    press(&mut a, "L");
+    let text = draw(&a, 240, 60);
+    let (panel, ts) = {
+        let h = a.hits.borrow();
+        (h.panel.unwrap(), h.ts.unwrap().panel)
+    };
+    assert_eq!(panel.width, 60, "slim, whatever the terminal width");
+    assert!(panel.height < 30, "only as tall as its content: {panel:?}\n{text}");
+    assert!(text.contains("window, colours"), "room for the key grid\n{text}");
+    // the time series runs under the images and the panel
+    assert_eq!((ts.x, ts.width), (0, 240));
+    // the box keeps its size and place while ↑↓, stepping volumes and pinning
+    for k in ["Up", "Down", "Right", "f", "]", "f"] {
+        if k == "Right" {
+            key(&mut a, KeyCode::Right, KeyModifiers::NONE);
+        } else {
+            press(&mut a, k);
+        }
+        draw(&a, 240, 60);
+        assert_eq!(a.hits.borrow().panel, Some(panel), "after {k}");
+    }
+    // the header tab keeps its wide, full-height column beside the images and the plot
+    press(&mut a, "i");
+    draw(&a, 240, 60);
+    let h = a.hits.borrow();
+    assert_eq!(h.panel.unwrap().width, 90);
+    assert!(h.ts.unwrap().panel.width < 240);
+}
+
+#[test]
+fn either_line_of_a_layer_row_selects_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    load_layer(&mut a, LayerSpec::new(phantom(dir.path(), "two.nii", -6.0).path.clone(), Kind::Scalar), false);
+    press(&mut a, "L");
+    assert_eq!(a.sel, 0);
+    draw(&a, 160, 40);
+    let (x, ys) = {
+        let h = a.hits.borrow();
+        let ys: Vec<u16> = h.layer_rows.iter().filter(|(s, _)| *s == 1).map(|r| r.1).collect();
+        (h.panel.unwrap().x + 3, ys)
+    };
+    assert_eq!(ys.len(), 2, "two lines a row");
+    assert_eq!(ys[1], ys[0] + 1);
+    click(&mut a, x, ys[1]);
+    assert_eq!(a.sel, 1);
+}
+
+#[test]
+fn the_key_grid_gives_way_on_a_short_terminal_and_messages_wrap() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    press(&mut a, "L");
+    // no layers: the message is wrapped in the slim panel, not cut
+    let text = draw(&a, 120, 40);
+    for w in ["No layers.", "segmentation),", "--labels."] {
+        assert!(text.contains(w), "{w}\n{text}");
+    }
+    assert!(text.contains("window, colours"), "{text}");
+    let text = draw(&a, 120, 16);
+    assert!(text.contains("No layers.") && !text.contains("window, colours"), "{text}");
+}
+
+#[test]
+fn the_layers_panel_takes_the_spare_grid_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 6, 0.0, 0.0), Kind::Scalar), true);
+    press(&mut a, "L");
+    let text = draw(&a, 120, 60);
+    let (panel, cell, ts) = {
+        let h = a.hits.borrow();
+        let at = |p: Plane| h.panes.iter().find(|x| x.0 == p).unwrap().1;
+        let (c, s) = (at(Plane::Coronal), at(Plane::Sagittal));
+        (h.panel.unwrap(), ratatui::layout::Rect { x: c.x, y: s.y, width: c.width, height: s.height }, h.ts.unwrap())
+    };
+    assert_eq!(panel, cell, "in place of the info box\n{text}");
+    assert!(!text.contains("info"), "{text}");
+    assert_eq!(ts.panel.width, 120, "the time series runs the whole width");
+    press(&mut a, "Down");
+    draw(&a, 120, 60);
+    assert_eq!(a.hits.borrow().panel, Some(panel));
+    // no spare cell in the zoom view: a slim column again
+    a.zoom = Some(Plane::Axial);
+    draw(&a, 120, 60);
+    let p = a.hits.borrow().panel.unwrap();
+    assert!(p.width <= 60 && p.x + p.width == 120, "{p:?}");
+}
+
+#[test]
+fn panel_names_keep_both_ends_and_folders_are_absolute() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path()); // the base is at the relative path data/base.nii
+    let long = "sub-LS64884_ses-20240724_acq-6shell_dir-PA_run-1_dwi.nii";
+    load_layer(&mut a, LayerSpec::new(phantom(dir.path(), long, -6.0).path.clone(), Kind::Scalar), false);
+    press(&mut a, "L");
+    let text = draw(&a, 120, 40);
+    let row = text.lines().find(|l| l.contains("● 2")).unwrap();
+    assert!(row.contains("sub-LS64884") && row.contains("run-1_dwi"), "subject and suffix:\n{row}");
+    // the base's folder, made absolute (not `data` or `.`)
+    let cwd = std::env::current_dir().unwrap();
+    let last = cwd.file_name().unwrap().to_string_lossy().to_string();
+    assert!(text.contains(&format!("{last}/data")), "{text}");
 }

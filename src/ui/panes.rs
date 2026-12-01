@@ -45,10 +45,8 @@ pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
     let col = Layout::vertical(vec![Constraint::Ratio(1, n); n as usize]).split(body).to_vec();
     let mut cands: Vec<(Vec<Rect>, Option<Rect>)> = vec![(row, None), (col, None)];
     if n == 3 {
-        let [top, bot] = Layout::vertical([Constraint::Ratio(1, 2); 2]).areas(body);
-        let [a, b] = Layout::horizontal([Constraint::Ratio(1, 2); 2]).areas(top);
-        let [c, d] = Layout::horizontal([Constraint::Ratio(1, 2); 2]).areas(bot);
-        cands.push((vec![a, b, c], Some(d)));
+        let (rects, info) = grid_cells(body);
+        cands.push((rects.to_vec(), Some(info)));
     }
     // most image wins; ties keep the earlier (row, then column, then grid)
     let best = cands
@@ -63,8 +61,30 @@ pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
     Arrangement { panes: planes.into_iter().zip(best.0).collect(), info: best.1 }
 }
 
+/// Three panes in a 2×2 grid, the fourth cell spare.
+fn grid_cells(body: Rect) -> ([Rect; 3], Rect) {
+    let [top, bot] = Layout::vertical([Constraint::Ratio(1, 2); 2]).areas(body);
+    let [a, b] = Layout::horizontal([Constraint::Ratio(1, 2); 2]).areas(top);
+    let [c, d] = Layout::horizontal([Constraint::Ratio(1, 2); 2]).areas(bot);
+    ([a, b, c], d)
+}
+
+/// The 2×2 grid arrangement whatever it scores; None unless exactly three planes are shown (or zoomed).
+pub fn grid(app: &App, body: Rect) -> Option<Arrangement> {
+    let planes = app.shown();
+    if planes.len() != 3 || app.zoom.is_some() {
+        return None;
+    }
+    let (rects, info) = grid_cells(body);
+    Some(Arrangement { panes: planes.into_iter().zip(rects).collect(), info: Some(info) })
+}
+
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
-    let arr = arrange(app, vol, body);
+    draw_arranged(f, app, vol, &arrange(app, vol, body), true);
+}
+
+/// Draw the planes where `arr` puts them; the info cell too when `info` (the caller may put something else there).
+pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, info: bool) {
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
     for (p, r) in &arr.panes {
@@ -82,7 +102,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
     if let Some(g) = app.graphics() {
         g.draw(f, &jobs);
     }
-    if let Some(r) = arr.info {
+    if let Some(r) = arr.info.filter(|_| info) {
         let b = panel("info");
         let i = b.inner(r);
         f.render_widget(b, r);
