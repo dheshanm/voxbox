@@ -63,6 +63,13 @@ pub fn parse_bvecs(text: &str) -> Result<Vec<[f64; 3]>, String> {
     Err(format!("expected 3 rows of equal length (or 3 columns), found {} rows", rows.len()))
 }
 
+/// A `.bvec` direction in the image's voxel axes. FSL writes directions for a left-handed voxel frame: when the
+/// voxel-to-world transform has a positive determinant (e.g. an RAS image) the x component is stored negated, so it
+/// is negated back here (as MRtrix's `load_bvecs_bvals` does).
+pub fn fsl_to_voxel(v: [f64; 3], det_positive: bool) -> [f64; 3] {
+    if det_positive { [-v[0], v[1], v[2]] } else { v }
+}
+
 impl Gradients {
     /// A table from parsed values (no files involved).
     pub fn new(bvals: Vec<f64>, bvecs: Option<Vec<[f64; 3]>>) -> Gradients {

@@ -9,6 +9,7 @@ use ratatui::text::{Line, Span};
 use super::panes::num;
 use super::{panel, theme, timeseries};
 use crate::app::{App, TsHit};
+use crate::render::Plane;
 use crate::render::cmap::term_color;
 use crate::vol::Volume;
 use crate::vol::gradients::Gradients;
@@ -112,6 +113,63 @@ fn legend(g: &Gradients, mode: crate::render::cmap::ColorMode) -> Vec<Span<'stat
         spans.extend([k(" in between (mixed) · "), Span::styled("·", theme::dim()), k(" b0 ")]);
     }
     spans
+}
+
+/// Below this in-plane fraction (more than ~70° out of the plane) a direction counts as through the plane.
+pub const THROUGH_PLANE: f64 = 0.35;
+
+/// The on-screen axis of an in-plane direction (`dx` right, `dy` up): `─ ╱ │ ╲`, each covering 45° around its own
+/// angle, or `⊙` when the direction is mostly through the plane. An axis, not an arrow: the signal is the same for
+/// g and −g.
+pub fn axis_glyph(dx: f64, dy: f64) -> char {
+    if dx.hypot(dy) < THROUGH_PLANE {
+        return '⊙';
+    }
+    match dy.atan2(dx).to_degrees().rem_euclid(180.0) {
+        d if !(22.5..157.5).contains(&d) => '─',
+        d if d < 67.5 => '╱',
+        d if d < 112.5 => '│',
+        _ => '╲',
+    }
+}
+
+/// Volume `t`'s direction in pane `p`'s on-screen axes: (right, up) components of the unit vector. None for b0
+/// volumes and without directions.
+pub fn in_plane(vol: &Volume, t: usize, p: Plane, radiological: bool) -> Option<(f64, f64)> {
+    let g = vol.gradient_canon(t)?;
+    let (ax, ay) = p.axes();
+    let dx = if p.mirror_x(radiological) { -g[ax] } else { g[ax] };
+    Some((dx, g[ay]))
+}
+
+/// The compass glyph's colour: direction colour `rgb` taken a third of the way to white.
+pub fn glyph_rgb(rgb: [u8; 3]) -> [u8; 3] {
+    rgb.map(|c| c + ((255 - c) as f64 / 3.0).round() as u8)
+}
+
+/// The gradient compass for pane `p`'s bottom edge: ` g ╲ 71% ` (the direction's axis on screen and how much of it
+/// lies in the plane), ` g ╲ ` if that is wider than `width`; None if neither fits or there is no direction.
+pub fn compass(
+    vol: &Volume,
+    t: usize,
+    p: Plane,
+    radiological: bool,
+    mode: crate::render::cmap::ColorMode,
+    width: usize,
+) -> Option<Line<'static>> {
+    let (dx, dy) = in_plane(vol, t, p, radiological)?;
+    // the strip's direction colour, lightened: a one-cell-thin line in pure blue is hard to see on a dark background
+    let rgb = glyph_rgb(vol.direction_rgb(t)?);
+    let glyph = Span::styled(
+        axis_glyph(dx, dy).to_string(),
+        Style::new().fg(term_color(rgb, mode)).add_modifier(Modifier::BOLD),
+    );
+    // explicit colours throughout: unstyled text would take the border's
+    let pct = Span::styled(format!(" {:.0}% ", dx.hypot(dy).min(1.0) * 100.0), Style::new().fg(Color::Reset));
+    let full = Line::from(vec![Span::styled(" g ", theme::dim()), glyph.clone(), pct]);
+    let short =
+        Line::from(vec![Span::styled(" g ", theme::dim()), glyph, Span::styled(" ", Style::new().fg(Color::Reset))]);
+    [full, short].into_iter().find(|l| l.width() <= width)
 }
 
 /// The b-value bar of one volume: its glyph in each bar row, top first.

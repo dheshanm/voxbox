@@ -178,6 +178,14 @@ FSL text format that dcm2niix and BIDS use), a **gradients** strip sits under th
 - the current volume highlighted, with its b-value and direction (as written in the file, i.e. in the image's voxel
   axes) on the bottom edge, next to a swatch of its colour, and in the plot's marker label.
 
+Each image pane also carries a **gradient compass** on its bottom edge: `g ╲ 71%` is the current direction as an
+axis on that view (`─ ╱ │ ╲`, in the view's own screen axes, so it follows radiological display) and how much of
+it lies in the plane. Mostly through the plane (under 35%) shows `⊙`. It is an axis, not an arrow: the signal is the
+same for g and −g. It explains what the image shows, e.g. the corpus callosum darkens when g lies left–right. The
+file's vectors are read in FSL's convention, the way MRtrix reads them (x negated for an image whose affine has a
+positive determinant), and shown on the voxel grid the panes draw. Nothing is drawn for b0 volumes, and
+only the glyph is shown on a narrow pane.
+
 The strip's bottom edge carries the key to both rows (what the bars are and which axis each colour stands for) when
 there is room for it.
 

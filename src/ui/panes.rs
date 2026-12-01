@@ -90,7 +90,7 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
     for (p, r) in &arr.panes {
         let title = pane_title(app, vol, *p, "");
         let active = *p == app.active && !app.meta_focus;
-        let drawn = draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), &mut jobs);
+        let drawn = draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), true, &mut jobs);
         hits.push((*p, *r, drawn.map(|d| d.geom)));
     }
     {
@@ -131,8 +131,8 @@ pub struct Drawn {
     pub region: Region,
 }
 
-/// Draw one view: border and title, its slice (half blocks right away, or a protocol-image job), and orientation
-/// letters. `overview` outlines that region (thumbnail).
+/// Draw one view: border and title, its slice (half blocks right away, or a protocol-image job), orientation
+/// letters and, with `compass`, the diffusion gradient compass. `overview` outlines that region (thumbnail).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_view<'a>(
     f: &mut Frame,
@@ -145,6 +145,7 @@ pub fn draw_view<'a>(
     show: Show,
     overview: Option<Region>,
     slot: usize,
+    compass: bool,
     jobs: &mut Vec<Job<'a>>,
 ) -> Option<Drawn> {
     let block = panel_focus(title, active);
@@ -240,6 +241,15 @@ pub fn draw_view<'a>(
     for (x, y, ch) in [(i.x, my, l), (i.right() - 1, my, rr), (mx, i.y, t), (mx, i.bottom() - 1, b)] {
         if let Some(c) = buf.cell_mut((x, y)) {
             c.set_char(ch).set_style(st);
+        }
+    }
+    // diffusion files: the current gradient direction on the bottom edge (border text, so protocol images never
+    // cover it), right-aligned, leaving the corners and a cell of border either side
+    if compass {
+        let room = r.width.saturating_sub(6) as usize;
+        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, app.mode, room) {
+            let w = l.width() as u16;
+            buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
         }
     }
     Some(Drawn { geom, frame, region })

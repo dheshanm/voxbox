@@ -1436,3 +1436,58 @@ fn gradients_shorten_the_marker_label_on_narrow_plots() {
     let tiny = top(&a, 44);
     assert!(tiny.contains(" vol 3 · 6 s · ") && !tiny.contains("b="), "{tiny}");
 }
+
+#[test]
+fn gradient_compass_on_the_pane_edges() {
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    let bottoms = |a: &App, cols: u16, rows: u16| {
+        let f = frame(a, cols, rows);
+        let hits = a.hits.borrow().panes.clone();
+        hits.iter().map(|(_, r, _)| row(&f, r.bottom() - 1).to_string()).collect::<Vec<_>>()
+    };
+    assert!(bottoms(&a, 140, 44).iter().all(|b| !b.contains(" g ")), "b0: no compass");
+    press(&mut a, "Right Right Right Right Right");
+    // file g = (0.6, 0, 0.8) in an LAS image: world (−0.6, 0, 0.8), an axis from left-superior to right-inferior
+    let b = bottoms(&a, 140, 44);
+    assert!(b[0].contains(" g ─ 60% ━┛"), "axial: {}", b[0]);
+    assert!(b[0].contains(" g ╲ 100% ─╯"), "coronal: {}", b[0]);
+    assert!(b[0].contains(" g │ 80% ─╯"), "sagittal: {}", b[0]);
+    press(&mut a, "R");
+    let b = bottoms(&a, 140, 44);
+    assert!(b[0].contains(" g ╱ 100% ─╯") && b[0].contains(" g │ 80% ─╯"), "radiological: {}", b[0]);
+    press(&mut a, "R");
+    // the zoom view: on the main view, not on the overview thumbnail
+    press(&mut a, "z");
+    let f = frame(&a, 140, 44);
+    let main = a.hits.borrow().zoom_main.unwrap().pane;
+    let thumb = a.hits.borrow().zoom_thumb.unwrap().pane;
+    assert!(row(&f, main.bottom() - 1).contains(" g ─ 60% "), "{f}");
+    let thumb_edge: String = row(&f, thumb.bottom() - 1).chars().skip(thumb.x as usize).collect();
+    assert!(!thumb_edge.contains(" g "), "{thumb_edge}");
+}
+
+#[test]
+fn gradient_compass_colours_and_graphics_mode() {
+    use ratatui::style::Color;
+    use voxbox::ui::gradients::glyph_rgb;
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    press(&mut a, "Right Right Right");
+    // vol 3: superior, a vertical line on the coronal and sagittal views in a lightened blue
+    let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
+    let y = coronal.bottom() - 1;
+    let x = (coronal.x..coronal.right()).find(|&x| buf[(x, y)].symbol() == "│").unwrap();
+    let [r, g, b] = glyph_rgb([0, 0, 255]);
+    assert_eq!(buf[(x, y)].fg, Color::Rgb(r, g, b));
+    assert_eq!((r, g, b), (85, 85, 255));
+    assert_eq!(buf[(x + 2, y)].symbol(), "1", "the share follows: 100%");
+    assert_eq!(buf[(x + 2, y)].fg, Color::Reset, "not the border's colour");
+    // graphics mode: the images are still sent, and the compass sits on the border outside them
+    with_iterm2(&mut a);
+    assert_eq!(images(&a, 140, 44).len(), 3);
+    let f = frame(&a, 140, 44);
+    let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
+    assert!(row(&f, coronal.bottom() - 1).contains(" g │ 100% ─╯"), "{f}");
+}

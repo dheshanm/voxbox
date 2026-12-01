@@ -146,3 +146,90 @@ fn direction_colours_follow_the_displayed_axes() {
     let v = open(&image(d.path(), "plain.nii", 5, ras()));
     assert_eq!(v.direction_rgb(1), None);
 }
+
+#[test]
+fn fsl_vectors_are_negated_in_x_for_right_handed_images() {
+    use voxbox::vol::orient::det;
+    assert_eq!(gradients::fsl_to_voxel([0.6, 0.8, 0.0], true), [-0.6, 0.8, 0.0]);
+    assert_eq!(gradients::fsl_to_voxel([0.6, 0.8, 0.0], false), [0.6, 0.8, 0.0]);
+    assert!(det(&ras()) > 0.0);
+    assert!(det(&synth::diag([6, 7, 8], [-2.0, 2.0, 2.0])) < 0.0);
+}
+
+/// A 3-volume image with affine `affine` and the table b = 0, 1000, 1000, with directions `g1` and `g2` (as stored).
+fn dwi(dir: &Path, name: &str, affine: voxbox::vol::orient::Affine, g1: [f64; 3], g2: [f64; 3]) -> Volume {
+    let p = image(dir, &format!("{name}.nii"), 3, affine);
+    std::fs::write(dir.join(format!("{name}.bval")), "0 1000 1000").unwrap();
+    let rows: Vec<String> = (0..3).map(|a| format!("0 {} {}", g1[a], g2[a])).collect();
+    std::fs::write(dir.join(format!("{name}.bvec")), rows.join("\n")).unwrap();
+    open(&p)
+}
+
+fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+#[test]
+fn directions_come_out_in_the_displayed_axes_whatever_the_storage() {
+    let d = tempfile::tempdir().unwrap();
+    // FSL stores the same numbers for the same physical direction whether the image is stored RAS or LAS: here
+    // world (0.6, 0.8, 0) (towards right and anterior) and world (0, 0, 2) (superior; not unit length)
+    let las = synth::diag([6, 7, 8], [-2.0, 2.0, 2.0]);
+    for (name, affine) in [("ras", ras()), ("las", las)] {
+        let v = dwi(d.path(), name, affine, [-0.6, 0.8, 0.0], [0.0, 0.0, 2.0]);
+        assert_eq!(v.gradient_canon(0), None, "{name}: b0");
+        assert!(close(v.gradient_canon(1).unwrap(), [0.6, 0.8, 0.0]), "{name}: {:?}", v.gradient_canon(1));
+        assert!(close(v.gradient_canon(2).unwrap(), [0.0, 0.0, 1.0]), "{name}: normalised");
+        assert_eq!(v.direction_rgb(1), Some([153, 204, 0]));
+    }
+    // a voxel grid stored A-S-R (axes permuted): the vector is permuted like the image
+    let mut asr = [[0.0; 4]; 3];
+    (asr[1][0], asr[2][1], asr[0][2]) = (2.0, 2.0, 2.0);
+    let v = dwi(d.path(), "asr", asr, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    assert!(voxbox::vol::orient::det(&asr) > 0.0);
+    // voxel x is anterior (FSL negates it for this right-handed grid; the axis is what matters), voxel z is right
+    assert!(close(v.gradient_canon(1).unwrap().map(f64::abs), [0.0, 1.0, 0.0]));
+    assert!(close(v.gradient_canon(2).unwrap(), [1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn the_compass_shows_the_axis_on_screen() {
+    use voxbox::render::Plane;
+    use voxbox::ui::gradients::{THROUGH_PLANE, axis_glyph, in_plane};
+    for (deg, ch) in [(0.0, '─'), (22.0, '─'), (23.0, '╱'), (45.0, '╱'), (90.0, '│'), (135.0, '╲'), (158.0, '─')]
+    {
+        let r: f64 = f64::to_radians(deg);
+        assert_eq!(axis_glyph(r.cos(), r.sin()), ch, "{deg}°");
+        assert_eq!(axis_glyph(-r.cos(), -r.sin()), ch, "{deg}° + 180°: the same axis");
+    }
+    assert_eq!(axis_glyph(THROUGH_PLANE - 0.01, 0.0), '⊙', "mostly through the plane");
+    assert_eq!(axis_glyph(THROUGH_PLANE, 0.0), '─');
+    let d = tempfile::tempdir().unwrap();
+    let v = dwi(d.path(), "c", ras(), [-0.6, 0.8, 0.0], [0.0, 0.0, 1.0]);
+    // world (0.6, 0.8, 0): up and to the right on the axial view, to the left in radiological view
+    let ax = in_plane(&v, 1, Plane::Axial, false).unwrap();
+    assert_eq!(axis_glyph(ax.0, ax.1), '╱');
+    let ax = in_plane(&v, 1, Plane::Axial, true).unwrap();
+    assert_eq!(axis_glyph(ax.0, ax.1), '╲');
+    // the sagittal view is not mirrored: anterior is to the right
+    for radiological in [false, true] {
+        let (x, y) = in_plane(&v, 1, Plane::Sagittal, radiological).unwrap();
+        assert!(close([x, y, 0.0], [0.8, 0.0, 0.0]));
+    }
+    let (x, y) = in_plane(&v, 1, Plane::Coronal, false).unwrap();
+    assert_eq!(axis_glyph(x, y), '─', "60% of it in the coronal plane");
+    // superior: through the axial plane, vertical on the others
+    let ax = in_plane(&v, 2, Plane::Axial, false).unwrap();
+    assert_eq!(axis_glyph(ax.0, ax.1), '⊙');
+    let co = in_plane(&v, 2, Plane::Coronal, false).unwrap();
+    assert_eq!(axis_glyph(co.0, co.1), '│');
+    assert_eq!(in_plane(&v, 0, Plane::Axial, false), None, "b0");
+    // the text: glyph and in-plane share, the glyph alone when narrow, nothing when narrower still
+    use voxbox::render::cmap::ColorMode;
+    use voxbox::ui::gradients::compass;
+    let text = |w: usize| compass(&v, 1, Plane::Coronal, false, ColorMode::TrueColor, w).map(|l| l.to_string());
+    assert_eq!(text(10).as_deref(), Some(" g ─ 60% "));
+    assert_eq!(text(8).as_deref(), Some(" g ─ "));
+    assert_eq!(text(4), None);
+    assert_eq!(compass(&v, 0, Plane::Coronal, false, ColorMode::TrueColor, 99), None, "b0");
+}

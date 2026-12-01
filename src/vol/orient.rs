@@ -269,6 +269,13 @@ pub fn apply_vec(m: &Affine, v: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
+/// Determinant of the linear (3×3) part: positive for a right-handed voxel grid (e.g. RAS), negative for a mirrored
+/// one (e.g. LAS).
+pub fn det(m: &Affine) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
 /// `a ∘ b`: first `b`, then `a`.
 pub fn compose(a: &Affine, b: &Affine) -> Affine {
     std::array::from_fn(|r| {

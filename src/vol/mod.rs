@@ -124,20 +124,29 @@ impl Volume {
         self.value(self.canon.index(c, t))
     }
 
-    /// Colour of volume `t`'s diffusion direction in the displayed (RAS) axes: red = left–right, green =
-    /// anterior–posterior, blue = superior–inferior. None for b0 volumes and without directions. The file's vectors
-    /// are in the voxel frame, so they are permuted like the image; signs don't matter for the colour.
-    pub fn direction_rgb(&self, t: usize) -> Option<[u8; 3]> {
+    /// Volume `t`'s diffusion direction as a unit vector in the displayed (canonical) axes, the ones the panes show:
+    /// the file's voxel-frame vector (FSL convention undone) permuted and flipped like the image. Not rotated by
+    /// any obliquity: the panes show the voxel grid. None for b0 volumes, without directions, or for a zero vector.
+    pub fn gradient_canon(&self, t: usize) -> Option<[f64; 3]> {
         let g = self.gradients.as_ref()?;
         if g.has_bvals() && g.is_b0(t) {
             return None;
         }
-        let v = g.bvecs.as_ref()?.get(t)?;
+        let v = *g.bvecs.as_ref()?.get(t)?;
         let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         if n.is_nan() || n <= 1e-6 {
             return None;
         }
-        Some(std::array::from_fn(|c| ((v[self.canon.src[c]].abs() / n).min(1.0) * 255.0).round() as u8))
+        let v = gradients::fsl_to_voxel(v, orient::det(&self.canon.affine) > 0.0);
+        let c = &self.canon;
+        Some(std::array::from_fn(|a| v[c.src[a]] / n * if c.flip[a] { -1.0 } else { 1.0 }))
+    }
+
+    /// Colour of volume `t`'s diffusion direction in the displayed (RAS) axes: red = left–right, green =
+    /// anterior–posterior, blue = superior–inferior. None for b0 volumes and without directions. Signs don't matter
+    /// for the colour.
+    pub fn direction_rgb(&self, t: usize) -> Option<[u8; 3]> {
+        self.gradient_canon(t).map(|g| g.map(|x| (x.abs().min(1.0) * 255.0).round() as u8))
     }
 
     /// Values at canonical position `c` in every volume (the voxel's time series).

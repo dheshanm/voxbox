@@ -31,7 +31,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     let active = !app.meta_focus;
     let center = app.zoom_center(p);
     let main =
-        draw_view(f, app, vol, p, main_r, &title, active, Show::Zoom(z, center), None, slot(p, false), &mut jobs);
+        draw_view(f, app, vol, p, main_r, &title, active, Show::Zoom(z, center), None, slot(p, false), true, &mut jobs);
     let mut hits = app.hits.borrow_mut();
     hits.panes = vec![(p, main_r, main.map(|d| d.geom))];
     hits.zoom_main = main.map(|d| ViewHit { plane: p, pane: main_r, geom: d.geom, frame: d.frame, region: d.region });
@@ -48,7 +48,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         let [thumb_r, info_r] = Layout::vertical([Constraint::Length(th), Constraint::Min(0)]).areas(side);
         let overview = (z > 1.0 + 1e-9).then_some(main.region);
         let thumb =
-            draw_view(f, app, vol, p, thumb_r, "overview", false, Show::Fit, overview, slot(p, true), &mut jobs);
+            draw_view(f, app, vol, p, thumb_r, "overview", false, Show::Fit, overview, slot(p, true), false, &mut jobs);
         hits.zoom_thumb =
             thumb.map(|d| ViewHit { plane: p, pane: thumb_r, geom: d.geom, frame: d.frame, region: d.region });
         if info_r.height >= 3 {
