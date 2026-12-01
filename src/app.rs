@@ -10,7 +10,7 @@ use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Colormap, Window};
 use crate::render::gfx::Gfx;
-use crate::render::layer::{Kind, Layer, LayerSpec, Layers, Style};
+use crate::render::layer::{Kind, Layer, LayerSpec, LayerT, Layers, Style};
 use crate::render::view::{Frame, Region};
 use crate::vol::Volume;
 
@@ -564,6 +564,17 @@ impl App {
                 }
             }
             KeyCode::Char('a') if self.vol.is_some() => self.open_picker(Purpose::AddLayer),
+            // only for a 4D layer: otherwise f is the zoom view's "centre on the cursor"
+            KeyCode::Char('f') if self.sel_4d_layer().is_some() => {
+                if let Some(i) = overlay {
+                    self.toggle_follow(i);
+                }
+            }
+            KeyCode::Char('m') if overlay.is_some_and(|i| self.can_promote(i)) => {
+                if let Some(i) = overlay {
+                    self.promote(i);
+                }
+            }
             KeyCode::Char('T') => {
                 if let Some(i) = overlay.filter(|&i| self.layers.get(i).is_some_and(|l| l.style.is_labels())) {
                     self.open_picker(Purpose::Lut(i));
@@ -1090,9 +1101,106 @@ impl App {
         self.step_plane(self.active, d);
     }
 
+    /// Step the selected image's volume: a 4D layer's own (pinning it there, so the base no longer moves it), else
+    /// the base's.
     fn step_volume(&mut self, d: isize) {
+        let base_nt = self.vol.as_ref().map_or(1, |v| v.nt);
+        let t = self.t;
+        if let Some(i) = self.sel_4d_layer()
+            && let Some(l) = self.layers.get_mut(i)
+        {
+            let shown = l.volume_index(t, base_nt);
+            l.t = LayerT::Fixed((shown as isize + d).clamp(0, l.vol.nt as isize - 1) as usize);
+            return;
+        }
+        self.step_base_volume(d);
+    }
+
+    fn step_base_volume(&mut self, d: isize) {
         let Some(v) = &self.vol else { return };
         self.t = (self.t as isize + d).clamp(0, v.nt as isize - 1) as usize;
+    }
+
+    /// The selected layer (index into `layers`), if it has more than one volume.
+    fn sel_4d_layer(&self) -> Option<usize> {
+        let i = self.sel.checked_sub(1)?;
+        self.layers.get(i).filter(|l| l.vol.nt > 1).map(|_| i)
+    }
+
+    /// `f` in the layers panel: a 4D layer follows the base's volume, or is pinned to the one it shows.
+    fn toggle_follow(&mut self, i: usize) {
+        let base_nt = self.vol.as_ref().map_or(1, |v| v.nt);
+        let t = self.t;
+        if let Some(l) = self.layers.get_mut(i) {
+            l.t = match l.t {
+                LayerT::Fixed(_) => LayerT::Follow,
+                LayerT::Follow => LayerT::Fixed(l.volume_index(t, base_nt)),
+            };
+        }
+    }
+
+    /// Can layer `i` become the base (`m`)? Scalar layers only (the base is drawn through a window and colour map),
+    /// and only while the base is shown and no other file is on its way.
+    pub fn can_promote(&self, i: usize) -> bool {
+        self.vol.is_some()
+            && self.loading.is_none()
+            && self.want.is_none()
+            && self.layers.get(i).is_some_and(|l| !l.style.is_labels())
+    }
+
+    /// `m` in the layers panel: layer `i` and the base trade places. Each slot keeps its look (colour map, opacity,
+    /// visibility, place in the stack); the windows go back to each image's automatic range. Every image keeps
+    /// showing the volume it showed, and the cursor keeps its world position.
+    fn promote(&mut self, i: usize) {
+        if !self.can_promote(i) {
+            return;
+        }
+        let Some(mut old) = self.vol.take() else { return };
+        let (old_t, old_nt) = (self.t, old.nt);
+        let mm = old.canon.world(self.cursor);
+        // what each layer shows now, before the base changes under them
+        let shown: Vec<usize> = self.layers.list().iter().map(|l| l.volume_index(old_t, old_nt)).collect();
+        let Some(l) = self.layers.get_mut(i) else {
+            self.vol = Some(old);
+            return;
+        };
+        let kept_follow = l.t == LayerT::Follow && l.vol.nt == old_nt;
+        std::mem::swap(&mut l.vol, &mut old);
+        let new = old;
+        let new_t = shown[i];
+        l.t = if kept_follow { LayerT::Follow } else { LayerT::Fixed(old_t) };
+        if let Style::Scalar { window, .. } = &mut l.style {
+            let (lo, hi) = l.vol.overlay_range(old_t);
+            *window = Window { lo, hi };
+        }
+        // the other layers that follow the base: pinned where the new base would move them
+        for (j, l) in self.layers.iter_mut().enumerate() {
+            if j != i && l.t == LayerT::Follow && l.volume_index(new_t, new.nt) != shown[j] {
+                l.t = LayerT::Fixed(shown[j]);
+            }
+        }
+        let same_grid = self.layers.get(i).is_some_and(|l| l.vol.canon.same_grid(&new.canon));
+        self.cursor =
+            new.canon.from_world(mm).map(|c| new.canon.nearest(c)).unwrap_or_else(|| new.canon.dims.map(|d| d / 2));
+        self.t = new_t;
+        self.window = Window { lo: new.range.0, hi: new.range.1 };
+        if !same_grid {
+            self.zooms = [Zoom::default(); 3];
+        }
+        self.meta_scroll = [0; 3];
+        // the new base is a file of the session, as if opened; nothing is reloaded
+        let abs = absolute(&new.path);
+        self.file_idx = match self.files.iter().position(|f| absolute(f) == abs) {
+            Some(k) => k,
+            None => {
+                self.files.push(new.path.clone());
+                self.files.len() - 1
+            }
+        };
+        self.file = self.files[self.file_idx].display().to_string();
+        self.vol = Some(new);
+        self.sel = 0;
+        self.clear = true;
     }
 
     /// Open the panel on `m`, or close it if it already shows `m`.
@@ -1465,8 +1573,9 @@ impl App {
     fn ts_mouse(&mut self, m: MouseEvent, at: Option<TsHit>) -> bool {
         let dragging = self.drag == Some(Drag::Volume);
         match (m.kind, at) {
-            (MouseEventKind::ScrollUp, Some(_)) => self.step_volume(1),
-            (MouseEventKind::ScrollDown, Some(_)) => self.step_volume(-1),
+            // the plot is the base's series, whichever image is selected
+            (MouseEventKind::ScrollUp, Some(_)) => self.step_base_volume(1),
+            (MouseEventKind::ScrollDown, Some(_)) => self.step_base_volume(-1),
             (MouseEventKind::Down(MouseButton::Left), Some(h)) => {
                 self.t = h.volume_at(m.column);
                 self.drag = Some(Drag::Volume);

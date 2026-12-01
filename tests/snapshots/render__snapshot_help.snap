@@ -10,7 +10,7 @@ expression: "frame(&a, 100, 30)"
 ┃▀▀│           ↑ ↓  next / previous slice                  b  B  brighter / darker               │ │
 ┃▀▀│     PgUp PgDn  ±10 slices                       right-drag  ↔ contrast, ↕ brightness        │ │
 ┃▀▀│      Home End  first / last slice                        r  reset the window                │ │
-┃▀▀│      ← →  h l  previous / next volume (4D)               R  radiological / neurological     │▄│
+┃▀▀│      ← →  h l  volume (selected layer, 4D)               R  radiological / neurological     │▄│
 ┃▀▀│           [ ]  ±10 volumes                               g  images ↔ half blocks            │▀│
 ┃▀▀│           n p  next / previous file                      s  crisp voxels ↔ bilinear         │▀│
 ┃▀▀│             o  pick a file, or browse                 v  V  show / hide layer, all layers   │▀│

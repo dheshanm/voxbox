@@ -81,7 +81,7 @@ its on-disk (uncompressed) size in memory.
 | `1` `2` `3` | focus Axial / Coronal / Sagittal (shows it if hidden) |
 | `↑` `↓` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
-| `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes |
+| `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
 | `n` / `p` | next / previous file |
 | `o` | file picker: filter the files, browse folders (`Tab`), or enter a path or glob |
 | `x` / `X` | hide the active pane / show all panes |
@@ -200,7 +200,9 @@ voxbox sub-*/anat/*MNI*T1w.nii.gz --labels atlas.nii.gz:lut=atlas.lut   # the sa
   `synthseg`) use `$FREESURFER_HOME/FreeSurferColorLUT.txt` when it is set; others get generated colours and show
   label numbers (`#17`). Labels may be stored as integers or floats (`17.0`).
 - **4D layers** follow the base's volume when they have as many volumes; otherwise they show their first (or
-  `vol=N`).
+  `vol=N`). Select one and `←` `→` `[` `]` step its own volume, pinning it there: the base's volume no longer moves
+  it, so two series (e.g. two DWI runs) can show different volumes. Select the base to step it alone; `f` in the
+  layers panel makes the layer follow the base again. The header and panel give each 4D image's volume (`vol 7/40`).
 - **The status line** shows the selected layer's value at the cursor; with the base selected, the label under the
   cursor of the topmost visible label map (`aseg 17 Left-Hippocampus`).
 - Layers stay when you switch files with `n` / `p`, so one atlas or mask can be checked over many subjects. Overlays
@@ -217,6 +219,9 @@ space, from the sform / qform codes; scanner and aligned count as the same).
 | `Space` | show / hide it |
 | `+` `-` | opacity ±10% |
 | `Shift-↑` `Shift-↓` | move it down / up the stack (the base too) |
+| `←` `→` | step the selected 4D layer's volume (pins it) |
+| `f` | 4D layer: follow the base's volume / pin it to the one shown |
+| `m` | make the selected overlay the base (see below) |
 | `e` | outline on / off (label maps) |
 | `a` | add a layer: the file browser opens in the base image's folder (`Tab`: the session's files; a glob or `Ctrl-O` lists what it finds) |
 | `T` | choose a lookup table for the selected label map: the browser lists `.txt`, `.lut` and `.ctbl` files |
@@ -226,6 +231,12 @@ space, from the sform / qform codes; scanner and aligned count as the same).
 map while the base is selected (the default), and an overlay's once you select it; the header then names it
 (`‹zstat1.nii.gz› hot 3.1…8`). They do nothing on a label map. Outside the panel, `v` shows / hides the selected image
 and `V` every layer over the base, for a quick before / after.
+
+**Making a layer the base** (`m`, overlays only): the layer and the base trade places. The panes, header,
+time-series plot and `i` / `j` panels then show the new base, and `n` / `p` carry on from it; nothing is reloaded.
+Each row keeps its look (colour map, opacity, visibility, place in the stack), while the windows go back to each
+image's automatic range. The cursor keeps its world position and every image keeps the volume it showed (layers
+that would change are pinned). Label maps can't be the base: it is drawn through a window and colour map.
 
 **The base is a row like the others,** except that it can't be removed: it is the image you opened, and it sets the
 grid the panes show (slices, cursor, zoom), whatever its place in the stack. You can hide it (`Space`, or `v` with it

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -13,7 +13,9 @@ use voxbox::load::{Loading, Msg};
 use voxbox::render::Plane;
 use voxbox::render::cmap::{ColorMode, Colormap, Window};
 use voxbox::render::gfx::{Look, Marks, paint, paint_with};
-use voxbox::render::layer::{BaseStyle, Kind, Layer, LayerSpec, Layers, Lut, Overlay, Style, label_id, sample_at};
+use voxbox::render::layer::{
+    BaseStyle, Kind, Layer, LayerSpec, LayerT, Layers, Lut, Overlay, Style, label_id, sample_at,
+};
 use voxbox::render::slice;
 use voxbox::render::view::Region;
 use voxbox::vol::orient::Affine;
@@ -974,4 +976,165 @@ fn t_picks_a_colour_table_for_a_labels_layer() {
     let Style::Labels { lut, .. } = &a.layers.list()[0].style else { panic!("labels") };
     assert_eq!(lut.source.as_deref(), Some(dir.path().join("tables/good.txt").as_path()));
     assert_eq!(lut.name(1), Some("Left-Thing"));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Volumes of 4D layers, and a layer made the base
+
+/// A 4D image of `nt` volumes on a 20³ 2 mm grid shifted by `dx` voxels along x; the value is
+/// `offset + 100·t + 1 + i`, so every voxel and volume is told apart (and never 0, which overlays leave transparent).
+fn series(dir: &Path, name: &str, nt: usize, dx: f64, offset: f64) -> std::path::PathBuf {
+    let mut aff = synth::diag([20, 20, 20], [2.0; 3]);
+    aff[0][3] += 2.0 * dx;
+    let s = Spec::new([20, 20, 20, nt], DType::F32, aff);
+    synth::write(&dir.join(name), &s, |i, _, _, t| offset + 100.0 * t as f64 + 1.0 + i as f64).unwrap()
+}
+
+fn app_on(path: &Path) -> App {
+    let mut a = App::new(path.display().to_string(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![path.to_path_buf()]);
+    a.want = None;
+    a.set_volume(open(path));
+    a
+}
+
+fn arrow(a: &mut App, right: bool) {
+    key(a, if right { KeyCode::Right } else { KeyCode::Left }, KeyModifiers::NONE);
+}
+
+#[test]
+fn arrows_step_the_selected_layers_volume_and_pin_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 5, 0.0, 10_000.0), Kind::Scalar), true);
+    assert_eq!(a.sel, 1);
+    let value = |a: &App| sample_at(a.vol.as_ref().unwrap(), a.layers.get(0).unwrap(), a.cursor, a.t);
+    let v0 = value(&a);
+    // the overlay steps on its own, pinned there; the base stays
+    arrow(&mut a, true);
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(1)));
+    assert_eq!(value(&a), v0 + 100.0, "the value shown comes from the overlay's volume 1");
+    assert!(draw(&a, 200, 40).lines().next().unwrap().contains("vol 1/5"), "the header gives the layer's volume");
+    // ] clamps to the layer's last volume
+    press(&mut a, "]");
+    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(4));
+    arrow(&mut a, false);
+    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(3));
+    // with the base selected, the base steps alone
+    a.sel = 0;
+    arrow(&mut a, true);
+    arrow(&mut a, true);
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (2, LayerT::Fixed(3)));
+    assert_eq!(value(&a), v0 + 300.0);
+    // the wheel over the time-series plot steps the base (it plots the base), whichever image is selected
+    a.sel = 1;
+    draw(&a, 200, 40);
+    let ts = a.hits.borrow().ts.expect("the plot is drawn").graph;
+    a.handle_mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: ts.x + 1,
+        row: ts.y + 1,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (3, LayerT::Fixed(3)));
+}
+
+#[test]
+fn layers_with_other_volume_counts_step_within_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    // a 4D layer over a 3D base: following, it is stuck on its first volume
+    let mut a = app_on(&series(dir.path(), "t1.nii", 1, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "bold.nii", 3, 0.0, 0.0), Kind::Scalar), true);
+    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 1), 0);
+    arrow(&mut a, true);
+    press(&mut a, "]");
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(2)));
+    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 1), 2);
+    // a 4D layer of 3 volumes over a base of 5
+    let mut a = app_on(&series(dir.path(), "dwi.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "bold.nii", 3, 0.0, 0.0), Kind::Scalar), true);
+    press(&mut a, "]");
+    assert_eq!((a.t, a.layers.get(0).unwrap().volume_index(a.t, 5)), (0, 2));
+}
+
+#[test]
+fn f_pins_or_follows_and_is_left_alone_for_3d_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 5, 0.0, 0.0), Kind::Scalar), true);
+    a.t = 2;
+    press(&mut a, "L");
+    assert_eq!(a.meta, Some(Meta::Layers));
+    press(&mut a, "f");
+    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(2), "pinned where it was");
+    a.sel = 0;
+    arrow(&mut a, true);
+    a.sel = 1;
+    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 2);
+    press(&mut a, "f");
+    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Follow);
+    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 3, "follows the base again");
+    // a 3D layer: arrows step the base, and f stays the zoom view's "centre on the cursor"
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "mask.nii", 1, 0.0, 0.0), Kind::Scalar), true);
+    assert_eq!(a.sel, 2);
+    arrow(&mut a, true);
+    assert_eq!(a.t, 4);
+    press(&mut a, "z");
+    assert!(a.zoom.is_some());
+    press(&mut a, "f");
+    assert!(a.zooms[a.zoom.unwrap() as usize].center.is_some(), "f centred the zoom view");
+}
+
+#[test]
+fn m_makes_a_layer_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_path = series(dir.path(), "dwi1.nii", 5, 0.0, 0.0);
+    // shifted by a whole voxel: the cursor's world position exists on both grids
+    let other = series(dir.path(), "dwi2.nii", 4, 1.0, 10_000.0);
+    let mut a = app_on(&base_path);
+    load_layer(&mut a, LayerSpec::new(other.clone(), Kind::Scalar), false);
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi3.nii", 5, 0.0, 0.0), Kind::Scalar), false);
+    let seg = synth::write(
+        &dir.path().join("seg.nii"),
+        &Spec::new([20, 20, 20, 1], DType::U8, synth::diag([20, 20, 20], [2.0; 3])),
+        |i, _, _, _| (i % 3) as f64,
+    )
+    .unwrap();
+    load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
+    a.t = 2;
+    a.cursor = [8, 9, 10];
+    let mm = a.vol.as_ref().unwrap().canon.world(a.cursor);
+    let shown: Vec<usize> = a.layers.list().iter().map(|l| l.volume_index(2, 5)).collect();
+    assert_eq!(shown, [0, 2, 0], "dwi2 has another volume count, so it shows its first");
+    press(&mut a, "L");
+    // a label layer can't be the base
+    a.sel = 3;
+    press(&mut a, "m");
+    assert_eq!(a.vol.as_ref().unwrap().path, base_path);
+    // dwi2 and the base trade places
+    a.sel = 1;
+    let g = a.layers.generation();
+    press(&mut a, "m");
+    let v = a.vol.as_ref().unwrap();
+    assert_eq!(v.path, other);
+    assert_eq!(a.layers.get(0).unwrap().vol.path, base_path);
+    assert_eq!(a.sel, 0, "the new base is selected");
+    assert!(a.layers.generation() > g);
+    assert_eq!(v.canon.world(a.cursor), mm, "the cursor keeps its world position");
+    assert_eq!((a.window.lo, a.window.hi), v.range);
+    assert_eq!(a.files[a.file_idx], other);
+    // every image keeps showing the volume it showed
+    assert_eq!(a.t, 0);
+    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(2));
+    assert_eq!(a.layers.get(1).unwrap().t, LayerT::Fixed(2), "dwi3 no longer matches the base, so it is pinned");
+    let now: Vec<usize> = a.layers.list().iter().map(|l| l.volume_index(a.t, v.nt)).collect();
+    assert_eq!(now, [2, 2, 0]);
+    // the old base, now a layer, keeps the layer slot's colour map
+    assert!(matches!(a.layers.get(0).unwrap().style, Style::Scalar { cmap: Colormap::Hot, .. }));
+    // and it can come back
+    a.sel = 1;
+    press(&mut a, "m");
+    assert_eq!(a.vol.as_ref().unwrap().path, base_path);
+    assert_eq!(a.t, 2);
+    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 0);
 }

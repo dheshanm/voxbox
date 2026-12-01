@@ -198,7 +198,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             ))),
             Some(l) => {
                 spans.push(Span::styled(format!("‹{}› ", l.name()), Style::new().fg(theme::ACCENT)));
-                spans.push(Span::raw(layers::style_summary(l)));
+                spans.push(Span::raw(layers::style_summary(l, app.t, v.nt)));
             }
         }
         // say plainly when the display is interpolated rather than the raw voxels
@@ -268,8 +268,11 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
         let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
-        if app.vol.as_ref().is_some_and(|v| v.nt > 1) {
+        let base_4d = app.vol.as_ref().is_some_and(|v| v.nt > 1);
+        if base_4d || app.selected().is_some_and(|l| l.vol.nt > 1) {
             h.push(("←→", "volume"));
+        }
+        if base_4d {
             h.push(("t", "time series"));
         }
         if app.files.len() > 1 {
@@ -329,7 +332,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓", "next / previous slice"),
             ("PgUp PgDn", "±10 slices"),
             ("Home End", "first / last slice"),
-            ("← →  h l", "previous / next volume (4D)"),
+            ("← →  h l", "volume (selected layer, 4D)"),
             ("[ ]", "±10 volumes"),
             ("n p", "next / previous file"),
             ("o", "pick a file, or browse"),

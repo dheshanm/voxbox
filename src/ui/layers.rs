@@ -21,17 +21,22 @@ fn tail(s: &str, w: usize) -> String {
     format!("…{}", s.chars().skip(n - (w - 1)).collect::<String>())
 }
 
-/// What a layer looks like, in a few words: `hot 3.1…8 · 70%`, `labels · outline · 60%`.
-pub fn style_summary(l: &Layer) -> String {
+/// What a layer looks like, in a few words: `hot 3.1…8 · 70%`, `labels · outline · 60%`; for a 4D layer, the
+/// volume it shows alongside base volume `t` (of `base_nt`): `· vol 7/40`.
+pub fn style_summary(l: &Layer, t: usize, base_nt: usize) -> String {
     let pct = |o: f32| if o >= 1.0 { String::new() } else { format!(" · {:.0}%", o * 100.0) };
-    match &l.style {
+    let mut s = match &l.style {
         LStyle::Scalar { window, cmap, opacity } => {
             format!("{} {}…{}{}", cmap.name(), num(window.lo as f64), num(window.hi as f64), pct(*opacity))
         }
         LStyle::Labels { opacity, outline, .. } => {
             format!("labels{}{}", if *outline { " · outline" } else { "" }, pct(*opacity))
         }
+    };
+    if l.vol.nt > 1 {
+        s.push_str(&format!(" · vol {}/{}", l.volume_index(t, base_nt), l.vol.nt));
     }
+    s
 }
 
 /// The value of a layer at the cursor, as shown: a number, or a label (`17 Left-Hippocampus`, `#17`); None
@@ -85,11 +90,16 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
         let sel = app.layers.sel_at(r);
         rows.push((sel, out.len()));
         out.push(match sel.checked_sub(1).and_then(|i| app.layers.get(i)) {
-            Some(l) => row(sel, l.visible, l.name(), style_summary(l), ""),
+            Some(l) => row(sel, l.visible, l.name(), style_summary(l, app.t, base.nt), ""),
             None => {
                 let pct = if bs.opacity < 1.0 { format!(" · {:.0}%", bs.opacity * 100.0) } else { String::new() };
-                let look =
-                    format!("{} {}…{}{pct}", app.cmap.name(), num(app.window.lo as f64), num(app.window.hi as f64));
+                let vol = if base.nt > 1 { format!(" · vol {}/{}", app.t, base.nt) } else { String::new() };
+                let look = format!(
+                    "{} {}…{}{pct}{vol}",
+                    app.cmap.name(),
+                    num(app.window.lo as f64),
+                    num(app.window.hi as f64)
+                );
                 row(0, bs.visible, base.name(), look, "base")
             }
         });
@@ -119,7 +129,11 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
         None => {
             out.push(Line::from(vec![k("base"), Span::styled(base.name(), theme::bold())]));
             out.push(Line::from(vec![k("value"), Span::raw(num(base.at(app.cursor, app.t) as f64))]));
-            out.push(Line::styled("w b c r act on the base image", theme::dim()));
+            if base.nt > 1 {
+                out.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}", app.t, base.nt))]));
+            }
+            let keys = if base.nt > 1 { "w b c r ←→" } else { "w b c r" };
+            out.push(Line::styled(format!("{keys} act on the base image"), theme::dim()));
             out.push(Line::styled("it sets the grid the panes show, so it can't be removed", theme::dim()));
             if !bs.visible {
                 out.push(Line::styled("hidden: drawn black (Space or v shows it)", theme::dim()));
@@ -150,6 +164,8 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
                     LayerT::Fixed(_) => "fixed",
                 };
                 out.push(Line::from(vec![k("volume"), Span::raw(format!("{shown} of {} · {how}", v.nt))]));
+                let f = if matches!(l.t, LayerT::Fixed(_)) { "f: follow the base" } else { "f: pin it here" };
+                out.push(Line::from(vec![k(""), Span::styled(format!("←→ step it · {f}"), theme::dim())]));
             }
             if let LStyle::Labels { lut, .. } = &l.style {
                 let src = match &lut.source {
@@ -169,6 +185,9 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
             if !l.visible {
                 out.push(Line::styled("hidden (Space or v shows it)", theme::dim()));
             }
+            if app.can_promote(app.sel - 1) {
+                out.push(Line::styled("m makes it the base (they trade places)", theme::dim()));
+            }
         }
     }
 
@@ -178,6 +197,9 @@ pub fn lines(app: &App, base: &Volume, width: usize, rows: &mut Vec<(usize, usiz
         ("Space", "show / hide"),
         ("+ -", "opacity"),
         ("⇧↑↓", "move"),
+        ("←→", "volume of the selection (4D)"),
+        ("f", "follow the base's volume / pin"),
+        ("m", "make it the base"),
         ("e", "outline (labels)"),
         ("a", "add"),
         ("d", "remove"),

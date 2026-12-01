@@ -98,7 +98,7 @@ voxbox --detect                             # what your terminal supports
 | Key | | Key | |
 |---|---|---|---|
 | `↑` `↓` | slice | `Tab` `1` `2` `3` | switch pane |
-| `←` `→` | volume (4D) | `z` `+` `-` | zoom |
+| `←` `→` | volume (4D; of the selected layer) | `z` `+` `-` | zoom |
 | `n` `p` `o` | next / previous / pick or browse file | `c` | colour map |
 | `i` / `j` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
