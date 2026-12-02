@@ -66,9 +66,16 @@ pub(crate) fn home(path: &std::path::Path) -> String {
     path.display().to_string()
 }
 
-/// One list row: a mark (`●` for the file shown), the text, highlighted when selected.
-fn row<'a>(text: String, style: Style, current: bool, selected: bool, w: usize) -> Line<'a> {
-    let mark = if current { Span::styled("● ", theme::key()) } else { Span::raw("  ") };
+/// One list row: a mark (`✓` for a file marked with Space, else `●` for the file shown), the text, highlighted when
+/// selected.
+fn row<'a>(text: String, style: Style, current: bool, marked: bool, selected: bool, w: usize) -> Line<'a> {
+    let mark = if marked {
+        Span::styled("✓ ", theme::key())
+    } else if current {
+        Span::styled("● ", theme::key())
+    } else {
+        Span::raw("  ")
+    };
     let mut style = if current { style.patch(theme::bold()) } else { style };
     if selected {
         style = style.bg(theme::HEADER_BG).fg(theme::ACCENT).add_modifier(Modifier::BOLD);
@@ -95,9 +102,12 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         Purpose::AddLayer => "add a layer",
         Purpose::Lut(_) => "colour table",
     };
+    let n_marked = p.marked.len();
+    let marks = if n_marked > 0 { format!(" · {n_marked} marked") } else { String::new() };
+    let marked: std::collections::HashSet<&std::path::Path> = p.marked.iter().map(|m| m.as_path()).collect();
     let title = if browse {
         let full = home(&p.browse.dir);
-        let shown = tail(&full, inner_w.saturating_sub(verb.len() + 6));
+        let shown = tail(&full, inner_w.saturating_sub(verb.len() + 6 + marks.chars().count()));
         // the title starts after the corner and a space; each folder name in it is a click away
         let x0 = r.x + 2 + format!("{verb} · ").chars().count() as u16;
         hits.picker_crumbs = crumbs(&p.browse.dir, &full, &shown, x0, r.y)
@@ -105,22 +115,28 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             .map(|(d, c)| (d, c.intersection(r)))
             .filter(|(_, c)| !c.is_empty())
             .collect();
-        format!("{verb} · {shown}")
+        format!("{verb} · {shown}{marks}")
     } else {
         let n = app.picker_files().len();
         let files = if n == 1 { "file" } else { "files" };
-        if n_rows == n { format!("{verb} · {n} {files}") } else { format!("{verb} · {n_rows} of {n} {files}") }
+        if n_rows == n {
+            format!("{verb} · {n} {files}{marks}")
+        } else {
+            format!("{verb} · {n_rows} of {n} {files}{marks}")
+        }
     };
+    let can_mark = !matches!(p.purpose, Purpose::Lut(_));
 
     let mut lines = vec![Line::from(vec![
         Span::styled("› ", theme::key()),
         Span::raw(p.query.clone()),
         Span::styled("▏", Style::new().fg(theme::ACCENT)),
     ])];
-    let hint = if browse {
-        "type to filter (. for hidden) · ← up · → into · a path or glob + Enter"
-    } else {
-        "type to filter, or a path, directory or glob (**/*.nii.gz) + Enter"
+    let hint = match (browse, can_mark) {
+        (true, true) => "type to filter (. for hidden) · ← up · → into · Space marks · a path or glob + Enter",
+        (true, false) => "type to filter (. for hidden) · ← up · → into · a path or glob + Enter",
+        (false, true) => "type to filter, or a path, directory or glob (**/*.nii.gz) + Enter · Space marks",
+        (false, false) => "type to filter, or a path, directory or glob (**/*.nii.gz) + Enter",
     };
     lines.push(match &p.note {
         Some((e, true)) => Line::styled(e.clone(), Style::new().fg(theme::CRIT)),
@@ -154,19 +170,20 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             lines.push(Line::styled(format!("  {msg}"), style));
         }
         for (i, r) in app.browse_rows().iter().enumerate().skip(first).take(rows) {
-            let (text, style, current) = match *r {
-                Row::Parent => ("../".to_string(), Style::new().fg(theme::ACCENT), false),
+            let (text, style, current, mark) = match *r {
+                Row::Parent => ("../".to_string(), Style::new().fg(theme::ACCENT), false, false),
                 Row::Entry(j) => {
                     let e = &entries[j];
                     if e.is_dir {
-                        (format!("{}/", e.name), Style::new().fg(theme::ACCENT), false)
+                        (format!("{}/", e.name), Style::new().fg(theme::ACCENT), false, false)
                     } else {
-                        (e.name.clone(), Style::new(), shown.as_ref() == Some(&e.path))
+                        let current = shown.as_ref() == Some(&e.path);
+                        (e.name.clone(), Style::new(), current, marked.contains(e.path.as_path()))
                     }
                 }
             };
             hits.picker_rows.push((i, row_rect(line_y(&lines))));
-            lines.push(row(tail(&text, name_w), style, current, i == sel, text_w));
+            lines.push(row(tail(&text, name_w), style, current, mark, i == sel, text_w));
         }
     } else {
         let list = app.picker_files();
@@ -178,8 +195,9 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         for (i, &j) in matches.iter().enumerate().skip(first).take(rows) {
             let current = p.purpose == Purpose::Open && p.list.is_none() && j == app.file_idx;
             let name = tail(&list[j].to_string_lossy(), name_w);
+            let mark = n_marked > 0 && marked.contains(crate::app::absolute(&list[j]).as_path());
             hits.picker_rows.push((i, row_rect(line_y(&lines))));
-            lines.push(row(name, Style::new(), current, i == sel, text_w));
+            lines.push(row(name, Style::new(), current, mark, i == sel, text_w));
         }
     }
     while lines.len() < r.height.saturating_sub(3) as usize {
@@ -190,7 +208,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         Purpose::AddLayer => "add",
         Purpose::Lut(_) => "use",
     };
-    let mut key_hints: Vec<(&str, String)> = vec![("↑↓", "select".into()), ("Enter", enter.into())];
+    let enter = if n_marked > 0 { format!("{enter} {n_marked}") } else { enter.to_string() };
+    let mut key_hints: Vec<(&str, String)> = vec![("↑↓", "select".into()), ("Enter", enter)];
+    if can_mark {
+        key_hints.push(("Space", "mark".into()));
+    }
     if browse {
         key_hints.push(("←", "up".into()));
         if !matches!(p.purpose, Purpose::Lut(_)) {

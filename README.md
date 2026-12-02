@@ -25,7 +25,8 @@ without X11 forwarding or a desktop session.
 - **Header and sidecar panels:** every NIfTI header field spelled out, and the BIDS JSON sidecar (with inherited
   sidecars) with the fields people check first: TR, TE, phase encoding, slice timing.
 - **Many files at once** for QC: `n` / `p` step through them at the same world position; `o` opens a picker that
-  filters the list, browses folders, or takes a new path or glob. Run `voxbox` with no arguments to browse for a file.
+  filters the list, browses folders, or takes a new path or glob; mark several files with `Space` to open them
+  together. Run `voxbox` with no arguments to browse for a file.
 - **Scriptable:** `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
 - **Snapshots:** save what a pane shows as a high-resolution PNG (`S`), or slices at the image's own resolution for a whole
   dataset at once (`--snapshot`), or draw one straight into the terminal.

@@ -1,6 +1,5 @@
 ---
 source: tests/render.rs
-assertion_line: 1093
 expression: "frame(&a, 100, 24)"
 ---
  voxbox [1/12] phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-b
@@ -12,13 +11,13 @@ expression: "frame(&a, 100, 24)"
 ┃ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 ┃ ╭ open · 3 of 12 files ────────────────────────────────────────────────────────────────────────╮▀│
 ┃ │› sub-01▏                                                                                     │▀│
-┃ │type to filter, or a path, directory or glob (**/*.nii.gz) + Enter                            │▀│
+┃ │type to filter, or a path, directory or glob (**/*.nii.gz) + Enter · Space marks              │▀│
 ┃ │                                                                                              │▀│
 ┃ │  sub-01.nii                                                                                  │▀│
 ┃L│  sub-010.nii                                                                                 │A│
 ┃ │  sub-011.nii                                                                                 │▀│
 ┃ │                                                                                              │▀│
-┃ │↑↓ select  Enter open  Ctrl-U clear  Tab browse  Esc close                                    │▀│
+┃ │↑↓ select  Enter open  Space mark  Ctrl-U clear  Tab browse  Esc close                        │▀│
 ┃ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯▀│
 ┃ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
 ┃ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│

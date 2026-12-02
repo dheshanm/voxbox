@@ -28,6 +28,7 @@ fn press(a: &mut App, keys: &str) {
             "Enter" => KeyCode::Enter,
             "Esc" => KeyCode::Esc,
             "Backspace" => KeyCode::Backspace,
+            "Space" => KeyCode::Char(' '),
             s => KeyCode::Char(s.chars().next().unwrap()),
         };
         key(a, code, KeyModifiers::NONE);
@@ -399,4 +400,131 @@ fn crumbs_sit_on_their_folder_names_even_when_the_path_is_cut() {
     list(&mut a);
     assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
     assert_eq!(sel_name(&a), "anat/");
+}
+
+fn marked(a: &App) -> Vec<PathBuf> {
+    a.picker.as_ref().unwrap().marked.clone()
+}
+
+#[test]
+fn space_marks_files_across_folders_and_enter_opens_them_all() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![root.join("b.nii")]);
+    a.begin_load();
+    press(&mut a, "o");
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    // a folder isn't marked, only stepped over; a file is marked and the selection moves on
+    select(&mut a, "sub-02/");
+    press(&mut a, "Space");
+    assert_eq!((marked(&a), sel_name(&a)), (vec![], "A.mgz".to_string()));
+    press(&mut a, "Space Space");
+    assert_eq!(marked(&a), [root.join("A.mgz"), root.join("b.nii")]);
+    // marking again unmarks
+    select(&mut a, "A.mgz");
+    press(&mut a, "Space");
+    assert_eq!(marked(&a), [root.join("b.nii")]);
+    select(&mut a, "A.mgz");
+    press(&mut a, "Space");
+    // the marks stay while the browser moves to another folder
+    select(&mut a, "sub-01/");
+    press(&mut a, "Right");
+    list(&mut a);
+    press(&mut a, "Right");
+    list(&mut a);
+    select(&mut a, "T1w.nii.gz");
+    press(&mut a, "Space");
+    let t1 = root.join("sub-01/anat/T1w.nii.gz");
+    assert_eq!(marked(&a), [root.join("b.nii"), root.join("A.mgz"), t1.clone()]);
+    let f = frame(&a, 100, 16);
+    assert!(f.contains("3 marked"), "{f}");
+    assert!(f.contains("✓ T1w.nii.gz"), "{f}");
+    assert!(f.contains("Enter open 3"), "{f}");
+    // Enter, wherever the selection is: all are opened; b.nii was already there, the others are appended
+    select(&mut a, "../");
+    press(&mut a, "Enter");
+    assert!(a.picker.is_none());
+    assert_eq!(a.files, [root.join("b.nii"), root.join("A.mgz"), t1]);
+    assert_eq!(a.want, Some(0), "the first marked one is shown (nothing is loaded here)");
+    assert_eq!(a.browse_dir.as_deref(), Some(root.as_path()));
+}
+
+#[test]
+fn the_first_marked_file_is_shown() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    select(&mut a, "b.nii");
+    press(&mut a, "Space");
+    select(&mut a, "A.mgz");
+    press(&mut a, "Space Enter");
+    assert_eq!(a.files, [root.join("b.nii"), root.join("A.mgz")]);
+    assert_eq!(a.want, Some(0));
+}
+
+#[test]
+fn space_types_while_filtering_and_ctrl_space_marks() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    type_text(&mut a, "b");
+    press(&mut a, "Space");
+    assert_eq!(a.picker.as_ref().unwrap().query, "b ", "Space separates filter words");
+    assert!(marked(&a).is_empty());
+    key(&mut a, KeyCode::Backspace, KeyModifiers::NONE);
+    assert_eq!(rows(&a), ["sub-01/", "sub-02/", "b.nii"]);
+    select(&mut a, "b.nii");
+    key(&mut a, KeyCode::Char(' '), KeyModifiers::CONTROL);
+    assert_eq!(marked(&a), [root.join("b.nii")]);
+    assert_eq!(a.picker.as_ref().unwrap().query, "b");
+    // a typed path still goes there, marks or not
+    press(&mut a, "Backspace");
+    type_text(&mut a, "sub-01/");
+    press(&mut a, "Enter");
+    assert!(a.picker.is_some());
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
+    assert_eq!(marked(&a), [root.join("b.nii")]);
+}
+
+#[test]
+fn marked_files_in_the_files_tab_are_opened() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    let files = vec![root.join("A.mgz"), root.join("b.nii"), root.join("sub-01/anat/T1w.nii.gz")];
+    a.set_files(files.clone());
+    a.begin_load();
+    press(&mut a, "o");
+    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
+    press(&mut a, "Down Space");
+    assert_eq!(marked(&a), [root.join("b.nii")]);
+    press(&mut a, "Enter");
+    assert_eq!(a.files, files, "nothing is duplicated");
+    assert_eq!(a.want, Some(1));
+}
+
+#[test]
+fn marked_layers_are_all_added_the_last_selected() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![root.join("b.nii")]);
+    a.open_picker(Purpose::AddLayer);
+    list(&mut a);
+    select(&mut a, "A.mgz");
+    press(&mut a, "Space Space Enter");
+    assert!(a.picker.is_none());
+    let added: Vec<(PathBuf, bool)> = a.want_layers.iter().map(|(s, sel)| (s.path.clone(), *sel)).collect();
+    assert_eq!(added, [(root.join("A.mgz"), false), (root.join("b.nii"), true)]);
+}
+
+#[test]
+fn a_colour_table_is_one_file_so_space_is_typed() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(vec![root.join("b.nii")]);
+    a.open_picker(Purpose::Lut(0));
+    list(&mut a);
+    press(&mut a, "Space");
+    let p = a.picker.as_ref().unwrap();
+    assert_eq!((p.query.as_str(), p.marked.len()), (" ", 0));
+    assert!(!frame(&a, 100, 16).contains("mark"));
 }

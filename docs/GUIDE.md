@@ -39,6 +39,10 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hd
     relative paths are taken from the folder shown;
   - a glob (`**/*bold.nii.gz`) + `Enter`, or `Ctrl-O` on a folder (all images below it), replaces the file list with
     what it finds;
+  - `Space` marks an image (or unmarks it) and moves down, here or in any other folder you go to, or in the files
+    list; `Enter` then opens every marked image at once, adding those not yet there to the end of the file list and
+    showing the first. While a filter is typed, `Space` types a space (filter words are separated by spaces):
+    `Ctrl-Space` marks then;
   - with the mouse: click a row to select it, double-click to go into a folder or open a file, click a folder name
     in the title to jump back up to it, and click the keys along the bottom (`← up`, `Tab`, `Esc close`, …).
 - Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
@@ -301,7 +305,7 @@ space, from the sform / qform codes; scanner and aligned count as the same).
 | `f` | 4D layer: follow the base's volume / pin it to the one shown |
 | `m` | make the selected overlay the base (see below) |
 | `e` | outline on / off (label maps) |
-| `a` | add a layer: the file browser opens in the base image's folder (`Tab`: the session's files; a glob or `Ctrl-O` lists what it finds) |
+| `a` | add a layer: the file browser opens in the base image's folder (`Tab`: the session's files; a glob or `Ctrl-O` lists what it finds; `Space` marks several, `Enter` adds them all) |
 | `T` | choose a lookup table for the selected label map: the browser lists `.txt`, `.lut` and `.ctbl` files |
 | `d` / `Delete` | remove it |
 

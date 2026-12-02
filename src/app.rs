@@ -191,6 +191,9 @@ pub struct Picker {
     /// is never changed from here.
     pub list: Option<Vec<PathBuf>>,
     pub browse: Browser,
+    /// Files marked with Space (absolute, in the order marked), opened or added all at once by Enter. They stay
+    /// while the browser moves between folders and tabs.
+    pub marked: Vec<PathBuf>,
 }
 
 /// The go-to prompt (`:`): voxel indices typed in the footer row.
@@ -1140,6 +1143,10 @@ impl App {
             KeyCode::Right if browse => self.browse_activate(),
             KeyCode::Backspace if browse && p.query.is_empty() => self.browse_up(),
             KeyCode::Char('o') if ctrl => self.expand_here(),
+            // Space marks while nothing is typed (then it separates filter words); Ctrl-Space always marks
+            KeyCode::Char(' ') if !matches!(p.purpose, Purpose::Lut(_)) && (ctrl || p.query.is_empty()) => {
+                self.toggle_mark()
+            }
             KeyCode::Char('u') if ctrl => {
                 p.query.clear();
                 p.sel = 0;
@@ -1155,6 +1162,37 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// The file of the selected row (absolute), if it is a file.
+    fn sel_file(&self) -> Option<PathBuf> {
+        let p = self.picker.as_ref()?;
+        match p.tab {
+            Tab::Browse => match self.browse_rows().get(p.sel)? {
+                Row::Entry(i) => p.browse.entries.as_ref()?.get(*i).filter(|e| !e.is_dir).map(|e| e.path.clone()),
+                Row::Parent => None,
+            },
+            Tab::Files => self.picker_matches().get(p.sel).map(|&i| absolute(&self.picker_files()[i])),
+        }
+    }
+
+    /// Space: mark the selected file, or unmark it, and move down a row (on a folder, only move down).
+    fn toggle_mark(&mut self) {
+        let n = self.picker_rows();
+        let file = self.sel_file();
+        let Some(p) = self.picker.as_mut() else { return };
+        if matches!(p.purpose, Purpose::Lut(_)) {
+            return;
+        }
+        if let Some(f) = file {
+            match p.marked.iter().position(|m| *m == f) {
+                Some(i) => {
+                    p.marked.remove(i);
+                }
+                None => p.marked.push(f),
+            }
+        }
+        p.sel = (p.sel + 1).min(n.saturating_sub(1));
     }
 
     /// `Ctrl-O` in the browser: every image under the selected directory (or the one shown), searched recursively,
@@ -1181,6 +1219,8 @@ impl App {
         if p.tab == Tab::Browse {
             if looks_like_path(&q) || (!q.is_empty() && self.browse_rows().is_empty()) {
                 self.submit_path(&q);
+            } else if !p.marked.is_empty() {
+                self.choose_marked();
             } else {
                 self.browse_activate();
             }
@@ -1192,6 +1232,9 @@ impl App {
         if !q.is_empty() && (crate::files::is_glob(&q) || matches.is_empty() || named) {
             self.submit_path(&q);
             return;
+        }
+        if !p.marked.is_empty() {
+            return self.choose_marked();
         }
         self.files_activate();
     }
@@ -1275,15 +1318,8 @@ impl App {
         let abs = absolute(&path);
         match purpose {
             Purpose::Open => {
-                let i = match self.files.iter().position(|f| absolute(f) == abs) {
-                    Some(i) => i,
-                    None => {
-                        self.files.push(path);
-                        self.files.len() - 1
-                    }
-                };
-                let shown = self.vol.is_some() || self.loading.is_some();
-                self.want = (i != self.file_idx || !shown).then_some(i);
+                let i = self.append_file(path);
+                self.show_file(i);
             }
             Purpose::AddLayer => self.add_layer(LayerSpec::new(path, Kind::Auto), true),
             Purpose::Lut(i) => match crate::render::layer::Lut::read(&path) {
@@ -1303,6 +1339,48 @@ impl App {
         if !matches!(purpose, Purpose::Lut(_)) {
             self.browse_dir = abs.parent().map(Path::to_path_buf);
         }
+        self.close_picker();
+    }
+
+    /// `path`'s index in the session's files, appended to the end if it isn't there yet.
+    fn append_file(&mut self, path: PathBuf) -> usize {
+        let abs = absolute(&path);
+        match self.files.iter().position(|f| absolute(f) == abs) {
+            Some(i) => i,
+            None => {
+                self.files.push(path);
+                self.files.len() - 1
+            }
+        }
+    }
+
+    /// Show session file `i` (nothing to do if it is the one shown, or loading).
+    fn show_file(&mut self, i: usize) {
+        let shown = self.vol.is_some() || self.loading.is_some();
+        self.want = (i != self.file_idx || !shown).then_some(i);
+    }
+
+    /// Enter with files marked: opening, all are appended to the session's files (those not there yet) and the first
+    /// is shown; adding layers, each becomes a layer, the last one selected.
+    fn choose_marked(&mut self) {
+        let Some(p) = self.picker.as_mut() else { return };
+        let purpose = p.purpose;
+        let marked = std::mem::take(&mut p.marked);
+        let Some(first) = marked.first().cloned() else { return };
+        match purpose {
+            Purpose::Open => {
+                let idx: Vec<usize> = marked.into_iter().map(|f| self.append_file(f)).collect();
+                self.show_file(idx[0]);
+            }
+            Purpose::AddLayer => {
+                let n = marked.len();
+                for (k, f) in marked.into_iter().enumerate() {
+                    self.add_layer(LayerSpec::new(f, Kind::Auto), k + 1 == n);
+                }
+            }
+            Purpose::Lut(_) => return,
+        }
+        self.browse_dir = first.parent().map(Path::to_path_buf);
         self.close_picker();
     }
 

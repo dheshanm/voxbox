@@ -8,14 +8,14 @@ expression: "frame(&a, 90, 18)"
 
   ╭ open · /data/study/sub-01 ─────────────────────────────────────────────────────────╮
   │› ▏                                                                                 │
-  │type to filter (. for hidden) · ← up · → into · a path or glob + Enter              │
+  │type to filter (. for hidden) · ← up · → into · Space marks · a path or glob + Enter│
   │                                                                                    │
   │  ../                                                                               │
   │  anat/                                                                             │
   │  func/                                                                             │
   │  T1w.nii.gz                                                                        │
   │                                                                                    │
-  │↑↓ select  Enter open  ← up  Ctrl-O all images in folder  Esc close                 │
+  │↑↓ select  Enter open  Space mark  ← up  Ctrl-O all images in folder  Esc close     │
   ╰────────────────────────────────────────────────────────────────────────────────────╯
 
 
