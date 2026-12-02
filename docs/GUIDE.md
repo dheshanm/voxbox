@@ -349,7 +349,10 @@ the base is.
 ## Terminals and image quality
 
 voxbox uses one of two renderers and picks the better one your terminal supports; `g` switches between them while it
-runs, and `voxbox --detect` shows what it found.
+runs. `voxbox --detect` shows what it found and the voxbox version, and when it would fall back to half blocks it
+says what to change: terminals with image support for your platform (all of them over ssh, where the terminal is on
+another machine), tmux getting in the way, or 24-bit colour that ssh didn't pass on. Include its output when reporting
+a problem.
 
 - **Images (full resolution).** Used when the terminal confirms it supports the kitty, sixel or iTerm2 image
   protocol: kitty, Ghostty, WezTerm, iTerm2, foot, Konsole and VS Code (see below).

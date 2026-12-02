@@ -6,7 +6,7 @@ use clap::{CommandFactory, Parser, ValueEnum};
 use clap_complete::Shell;
 
 use crate::app::{At, Startup};
-use crate::render::cmap::Colormap;
+use crate::render::cmap::{ColorMode, Colormap};
 use crate::render::gfx::Choice;
 use crate::render::layer::{Kind, LayerSpec};
 
@@ -108,7 +108,8 @@ pub struct Args {
     #[arg(long, requires = "dump")]
     pub json: bool,
 
-    /// Print what the terminal reports (image protocol, cell size in pixels) and exit.
+    /// Print the voxbox version and what the terminal supports (image protocol, cell size, colours), suggest what
+    /// to change for full-resolution images, and exit. Include it when reporting a problem.
     #[arg(long)]
     pub detect: bool,
 
@@ -206,6 +207,17 @@ pub enum Colors {
     Truecolor,
     #[value(name = "256")]
     Ansi256,
+}
+
+impl Colors {
+    /// The colour mode to draw with: detected from the environment for `auto`.
+    pub fn mode(self) -> ColorMode {
+        match self {
+            Colors::Auto => ColorMode::detect(),
+            Colors::Truecolor => ColorMode::TrueColor,
+            Colors::Ansi256 => ColorMode::Ansi256,
+        }
+    }
 }
 
 /// Comma-separated finite numbers, exactly `n` of them.

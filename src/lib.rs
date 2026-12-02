@@ -5,6 +5,7 @@ pub const VERSION: &str = env!("VOXBOX_VERSION");
 
 pub mod app;
 pub mod cli;
+pub mod detect;
 pub mod dump;
 pub mod files;
 pub mod load;

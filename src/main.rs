@@ -13,7 +13,6 @@ use tracing_subscriber::EnvFilter;
 
 use voxbox::app::{App, Purpose, Settle};
 use voxbox::cli::{Args, Colors};
-use voxbox::render::cmap::ColorMode;
 use voxbox::render::gfx;
 
 fn init_logging(path: &Path) -> Option<tracing_appender::non_blocking::WorkerGuard> {
@@ -46,17 +45,14 @@ fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     if args.detect {
-        let (g, d) = gfx::detect(args.graphics.into());
-        let term = |k: &str| std::env::var(k).unwrap_or_default();
-        println!("TERM={} TERM_PROGRAM={} COLORTERM={}", term("TERM"), term("TERM_PROGRAM"), term("COLORTERM"));
-        println!("cell size     {}×{} px", d.font.0, d.font.1);
-        println!("tmux          {}", d.tmux);
-        println!("terminal      {}", d.terminal.as_deref().unwrap_or("(no XTVERSION answer)"));
-        println!("kitty zlib    {}", d.kitty_compression);
-        println!("would draw    {}", g.as_ref().map_or("half-blocks", |g| g.name()));
-        if let Some(n) = d.note {
-            println!("note          {n}");
-        }
+        let choice = args.graphics.into();
+        let (g, d) = gfx::detect(choice);
+        let color_auto = matches!(args.color, Colors::Auto);
+        let env = voxbox::detect::Env::current();
+        print!(
+            "{}",
+            voxbox::detect::report(&d, choice, g.as_ref().map(|g| g.name()), args.color.mode(), color_auto, &env)
+        );
         return Ok(());
     }
     // directories and (quoted) globs are expanded here; plain files are kept as given
@@ -80,12 +76,7 @@ fn run(args: Args) -> Result<()> {
     let _guard = args.log.as_deref().and_then(init_logging);
     tracing::info!("voxbox {} opening {} file(s)", voxbox::VERSION, files.len());
 
-    let mode = match args.color {
-        Colors::Auto => ColorMode::detect(),
-        Colors::Truecolor => ColorMode::TrueColor,
-        Colors::Ansi256 => ColorMode::Ansi256,
-    };
-    let mut app = App::new(String::new(), mode, args.cell_aspect.clamp(0.5, 4.0));
+    let mut app = App::new(String::new(), args.color.mode(), args.cell_aspect.clamp(0.5, 4.0));
     let cold = files.is_empty();
     app.set_files(files);
     // nothing given: start in the file browser
@@ -124,7 +115,8 @@ fn run(args: Args) -> Result<()> {
 
     let mut terminal = ratatui::init();
     // the graphics query reads the terminal's answers from stdin, so it must finish before the input thread starts
-    let (g, d) = gfx::detect(args.graphics.into());
+    let choice: gfx::Choice = args.graphics.into();
+    let (g, d) = gfx::detect(choice);
     tracing::info!(
         "graphics: {} (cell {}×{} px, tmux {}, terminal {}, kitty zlib {}){}",
         g.as_ref().map_or("half-blocks", |g| g.name()),
@@ -135,7 +127,12 @@ fn run(args: Args) -> Result<()> {
         d.kitty_compression,
         d.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default()
     );
-    app.set_gfx(g, d.note);
+    // half blocks for want of a better terminal: the help screen points at --detect, which names some
+    let note = d.note.or_else(|| {
+        (g.is_none() && choice == gfx::Choice::Auto)
+            .then(|| "for full-resolution images, `voxbox --detect` suggests a terminal".to_string())
+    });
+    app.set_gfx(g, note);
     app.smooth = args.smooth;
     app.cmap = args.cmap;
     app.start = args.startup();

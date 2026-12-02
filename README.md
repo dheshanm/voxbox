@@ -93,7 +93,7 @@ voxbox --at -42,-20,10 --cmap hot zstat.nii.gz   # start at a world position (mm
 voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1  # a thresholded statistical map over the anatomy
 voxbox T1w.nii.gz --labels aparc+aseg.mgz:outline # segmentation outlines (names with lut= or $FREESURFER_HOME)
 voxbox --dump --json bids/ | jq .orientation     # header and orientation as JSON Lines, no viewer
-voxbox --detect                             # what your terminal supports
+voxbox --detect                             # version, terminal support, and how to get full resolution
 ```
 
 | Key | | Key | |
