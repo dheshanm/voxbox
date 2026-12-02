@@ -402,7 +402,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         h.extend([("a", "add"), ("d", "remove"), ("Tab", "panes"), ("Esc", "close")]);
         h
     } else if app.meta_focus && app.meta.is_some() {
-        vec![("↑↓", "scroll"), ("Tab", "panes"), ("i j", "header / sidecar"), ("Esc", "close")]
+        vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
     } else if app.zoom.is_some() {
         vec![
             ("+ -", "zoom"),
@@ -434,7 +434,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         h.extend([
             ("z +", "zoom"),
             ("i", "header"),
-            ("j", "sidecar"),
+            ("J", "sidecar"),
             ("c", "colors"),
             ("w b", "window"),
             ("x", "hide"),
@@ -445,6 +445,8 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         if app.gfx.is_some() {
             h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
         }
+        // last, so the first to go when the footer is narrow (the help lists it)
+        h.push(("h j k l", "cursor"));
         h
     };
     let spans_of = |hs: &[(&str, &str)]| {
@@ -498,8 +500,8 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓", "next / previous slice"),
             ("PgUp PgDn", "±10 slices"),
             ("Home End", "first / last slice"),
-            ("← →  h l", "volume (selected layer, 4D)"),
-            ("[ ]", "±10 volumes"),
+            ("h j k l", "move the cursor ← ↓ ↑ →"),
+            ("← →  [ ]", "volume, ±10 (selected layer)"),
             (":", "go to voxel i j k [t]"),
             ("'", "jump: pick labels on a grid"),
             ("n p", "next / previous file"),
@@ -541,7 +543,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Panels",
         &[
-            ("i  j  L", "header / sidecar / layers panel"),
+            ("i  J  L", "header / sidecar / layers panel"),
             ("click a tab", "switch panel"),
             ("↑↓ PgUp PgDn", "scroll (layers: select)"),
             ("Esc", "close the panel"),

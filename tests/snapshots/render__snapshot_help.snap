@@ -1,35 +1,34 @@
 ---
 source: tests/render.rs
-assertion_line: 163
 expression: "frame(&a, 100, 30)"
 ---
- vo╭ keys ───────────────────────────────────────────────────────────────────────────────────────╮
-┏ 1│ Move                                         Display (selected layer)                       │─╮
-┃  │ Tab Shift-Tab  next / previous pane, panel            c  C  next / previous colormap        │ │
-┃  │         1 2 3  Axial / Coronal / Sagittal             w  W  more / less contrast            │ │
-┃▄▄│           ↑ ↓  next / previous slice                  b  B  brighter / darker               │ │
-┃▀▀│     PgUp PgDn  ±10 slices                       right-drag  ↔ contrast, ↕ brightness        │ │
-┃▀▀│      Home End  first / last slice                        r  reset the window                │ │
-┃▀▀│      ← →  h l  volume (selected layer, 4D)               R  radiological / neurological     │ │
-┃▀▀│           [ ]  ±10 volumes                               g  images ↔ half blocks            │▄│
-┃▀▀│             :  go to voxel i j k [t]                     s  crisp voxels ↔ bilinear         │▀│
-┃▀▀│             '  jump: pick labels on a grid            v  V  show / hide layer, all layers   │▀│
-┃▀▀│           n p  next / previous file                                                         │▀│
-┃▀▀│             o  pick a file, or browse        Time series (4D)                               │▀│
-┃▀▀│   click, drag  put the cursor there                      t  plot on / off                   │▀│
-┃▀▀│         wheel  step slices in that pane        click, drag  go to that volume               │▀│
-┃L▀│                                                .bval .bvec  gradients strip (DWI)           │A│
-┃▀▀│ Panes                                                                                       │▀│
-┃▀▀│          x  X  hide this pane / show all     Panels                                         │▀│
-┃▀▀│             #  crosshair on / off                  i  j  L  header / sidecar / layers panel │▀│
-┃▀▀│                                                click a tab  switch panel                    │▀│
-┃▀▀│ Zoom                                          ↑↓ PgUp PgDn  scroll (layers: select)         │▀│
-┃▀▀│      z  Enter  zoom view on / off                      Esc  close the panel                 │▀│
-┃▀▀│  double-click  zoom view on / off                                                           │ │
-┃▀▀│    + -  wheel  zoom in / out                             S  save the slice as PNG           │ │
-┃▀▀│  drag ⇧arrows  pan                                       ?  this help                       │ │
-┃▀▀│      overview  click / drag: jump                   Ctrl-L  redraw the screen               │ │
-┃  │          0  f  fit · centre on cursor            q  Ctrl-C  quit                            │ │
-┃  │ drawing with half blocks (no terminal image support detected)                               │ │
-┗━━│ click a key in the footer, a panel or the picker to press it · any key or click closes      │─╯
- vo╰─────────────────────────────────────────────────────────────────────────────────────────────╯t
+ v╭ keys ────────────────────────────────────────────────────────────────────────────────────────╮
+┏ │ Move                                          Display (selected layer)                       │─╮
+┃ │ Tab Shift-Tab  next / previous pane, panel             c  C  next / previous colormap        │ │
+┃ │         1 2 3  Axial / Coronal / Sagittal              w  W  more / less contrast            │ │
+┃▄│           ↑ ↓  next / previous slice                   b  B  brighter / darker               │ │
+┃▀│     PgUp PgDn  ±10 slices                        right-drag  ↔ contrast, ↕ brightness        │ │
+┃▀│      Home End  first / last slice                         r  reset the window                │ │
+┃▀│       h j k l  move the cursor ← ↓ ↑ →                    R  radiological / neurological     │ │
+┃▀│      ← →  [ ]  volume, ±10 (selected layer)               g  images ↔ half blocks            │▄│
+┃▀│             :  go to voxel i j k [t]                      s  crisp voxels ↔ bilinear         │▀│
+┃▀│             '  jump: pick labels on a grid             v  V  show / hide layer, all layers   │▀│
+┃▀│           n p  next / previous file                                                          │▀│
+┃▀│             o  pick a file, or browse         Time series (4D)                               │▀│
+┃▀│   click, drag  put the cursor there                       t  plot on / off                   │▀│
+┃▀│         wheel  step slices in that pane         click, drag  go to that volume               │▀│
+┃L│                                                 .bval .bvec  gradients strip (DWI)           │A│
+┃▀│ Panes                                                                                        │▀│
+┃▀│          x  X  hide this pane / show all      Panels                                         │▀│
+┃▀│             #  crosshair on / off                   i  J  L  header / sidecar / layers panel │▀│
+┃▀│                                                 click a tab  switch panel                    │▀│
+┃▀│ Zoom                                           ↑↓ PgUp PgDn  scroll (layers: select)         │▀│
+┃▀│      z  Enter  zoom view on / off                       Esc  close the panel                 │▀│
+┃▀│  double-click  zoom view on / off                                                            │ │
+┃▀│    + -  wheel  zoom in / out                              S  save the slice as PNG           │ │
+┃▀│  drag ⇧arrows  pan                                        ?  this help                       │ │
+┃▀│      overview  click / drag: jump                    Ctrl-L  redraw the screen               │ │
+┃ │          0  f  fit · centre on cursor             q  Ctrl-C  quit                            │ │
+┃ │ drawing with half blocks (no terminal image support detected)                                │ │
+┗━│ click a key in the footer, a panel or the picker to press it · any key or click closes       │─╯
+ v╰──────────────────────────────────────────────────────────────────────────────────────────────╯t

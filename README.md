@@ -104,12 +104,12 @@ voxbox --detect                             # version, terminal support, and how
 | `↑` `↓` | slice | `Tab` `1` `2` `3` | switch pane |
 | `←` `→` | volume (4D; of the selected layer) | `z` `+` `-` | zoom |
 | `n` `p` `o` | next / previous / pick or browse file | `c` | colour map |
-| `i` / `j` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
+| `i` / `J` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
-| `S` | save the slice as PNG | | |
+| `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window, double-click a
 pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses

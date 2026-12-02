@@ -25,7 +25,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     };
     let tabs = [
         (Meta::Header, tab("i", "header", m == Meta::Header)),
-        (Meta::Sidecar, tab("j", "sidecar", m == Meta::Sidecar)),
+        (Meta::Sidecar, tab("J", "sidecar", m == Meta::Sidecar)),
         (Meta::Layers, tab("L", "layers", m == Meta::Layers)),
     ];
     // the title sits on the top border just after the corner; remember where each tab lands, for the mouse

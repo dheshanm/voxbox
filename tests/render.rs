@@ -112,12 +112,97 @@ fn stepping_moves_the_shared_cursor_and_clamps() {
     assert_eq!(a.cursor[0], 0);
     press(&mut a, "End");
     assert_eq!(a.cursor[0], 23);
-    press(&mut a, "Right Right l");
+    press(&mut a, "Right Right Right");
     assert_eq!(a.t, 3);
     press(&mut a, "]");
     assert_eq!(a.t, 4);
     press(&mut a, "[ Left");
     assert_eq!(a.t, 0);
+}
+
+#[test]
+fn hjkl_moves_the_cursor_in_the_active_pane_as_drawn() {
+    let mut a = app(5);
+    assert_eq!(a.cursor, [12, 14, 13]);
+    // axial: screen x is canonical x (L→R), screen y runs down from A to P
+    press(&mut a, "l l");
+    assert_eq!(a.cursor, [14, 14, 13]);
+    press(&mut a, "h");
+    assert_eq!(a.cursor, [13, 14, 13]);
+    press(&mut a, "j j j");
+    assert_eq!(a.cursor, [13, 11, 13], "j moves down the screen: posterior");
+    press(&mut a, "k");
+    assert_eq!(a.cursor, [13, 12, 13]);
+    // coronal: up the screen is superior
+    press(&mut a, "2 k k");
+    assert_eq!(a.cursor, [13, 12, 15]);
+    // sagittal: right on the screen is anterior
+    press(&mut a, "3 l j");
+    assert_eq!(a.cursor, [13, 13, 14]);
+    // clamped at the slice edges; the slice itself never moves
+    for _ in 0..40 {
+        press(&mut a, "l k");
+    }
+    assert_eq!(a.cursor, [13, 27, 25]);
+    for _ in 0..40 {
+        press(&mut a, "h j");
+    }
+    assert_eq!(a.cursor, [13, 0, 0]);
+    // radiological: the axial image is mirrored, so l (still right on screen) is towards the patient's left
+    press(&mut a, "1 R");
+    let x = a.cursor[0];
+    press(&mut a, "l");
+    assert_eq!(a.cursor[0], x - 1);
+    press(&mut a, "h h");
+    assert_eq!(a.cursor[0], x + 1);
+    // h and l no longer step volumes; the arrows still do
+    assert_eq!(a.t, 0);
+    press(&mut a, "Right");
+    assert_eq!(a.t, 1);
+    // Ctrl/Alt chords are not cursor keys
+    let k = a.cursor;
+    a.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT));
+    a.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    assert_eq!(a.cursor, k);
+    // J is the sidecar panel now
+    press(&mut a, "J");
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
+}
+
+#[test]
+fn hjkl_in_the_zoom_view_pans_to_keep_the_crosshair_on_screen() {
+    let mut a = app(1);
+    press(&mut a, "z");
+    drawn(&a);
+    for _ in 0..8 {
+        press(&mut a, "+");
+        drawn(&a);
+    }
+    let start = main_view(&a).region;
+    assert!(start.width() < 24.0 && start.height() < 28.0, "zoomed in on both axes: {start:?}");
+    let cur = |a: &App| {
+        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological);
+        (x as f64 + 0.5, y as f64 + 0.5)
+    };
+    let inside = |r: voxbox::app::ViewHit, (x, y): (f64, f64)| {
+        let r = r.region;
+        x - 0.5 >= r.x0 - 1e-9 && x + 0.5 <= r.x1 + 1e-9 && y - 0.5 >= r.y0 - 1e-9 && y + 0.5 <= r.y1 + 1e-9
+    };
+    for keys in ["l", "j", "h", "k"] {
+        for _ in 0..30 {
+            press(&mut a, keys);
+            drawn(&a);
+            assert!(inside(main_view(&a), cur(&a)), "{keys}: {:?} {:?}", cur(&a), main_view(&a).region);
+        }
+    }
+    assert_ne!(main_view(&a).region, start, "the view followed the cursor");
+    // a move that stays in view leaves the view alone
+    press(&mut a, "f");
+    drawn(&a);
+    let r = main_view(&a).region;
+    press(&mut a, "l");
+    drawn(&a);
+    assert_eq!(main_view(&a).region, r);
 }
 
 #[test]
@@ -307,8 +392,8 @@ fn metadata_panel_focus_scroll_and_close() {
     assert_ne!(a.cursor, k, "arrows step slices again");
     press(&mut a, "Tab Tab Tab");
     assert!(a.meta_focus);
-    // j switches the panel to the sidecar tab (the phantom has none)
-    press(&mut a, "j");
+    // J switches the panel to the sidecar tab (the phantom has none)
+    press(&mut a, "J");
     assert_eq!(a.meta, Some(voxbox::app::Meta::Sidecar));
     assert!(draw_once(&a, 140, 30).contains("No JSON sidecar"));
     // clicking a tab on the panel's top border switches to it, and focuses the panel
@@ -350,7 +435,7 @@ fn sidecar_panel_shows_key_fields() {
     let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
     let mut a = App::new("x".into(), ColorMode::TrueColor, 2.0);
     a.set_volume(Box::new(v));
-    press(&mut a, "j");
+    press(&mut a, "J");
     let text = draw_once(&a, 150, 40);
     assert!(text.contains("Key fields"), "{text}");
     assert!(text.contains("0.8 s (800 ms)"), "{text}");

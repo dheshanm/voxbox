@@ -85,7 +85,8 @@ its on-disk (uncompressed) size in memory.
 | `1` `2` `3` | focus Axial / Coronal / Sagittal (shows it if hidden) |
 | `↑` `↓` | next / previous slice in the active pane |
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
-| `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
+| `h` `j` `k` `l` | move the cursor one voxel left / down / up / right in the active pane (vim-style; follows the screen, so radiological view too) |
+| `←` `→`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
 | `:` | go to a voxel: type `i j k`, or `i j k t` for a 4D image, then `Enter` (see below) |
 | `'` | jump: put the cursor anywhere in the active pane by pressing labels on a grid (see below) |
 | `n` / `p` | next / previous file |
@@ -101,7 +102,7 @@ its on-disk (uncompressed) size in memory.
 | `r` | reset the window to the automatic range |
 | `R` | radiological ↔ neurological convention |
 | `i` | NIfTI header panel |
-| `j` | JSON sidecar panel |
+| `J` | JSON sidecar panel |
 | `L` | layers panel |
 | `v` / `V` | show / hide the selected layer (the base too) / all layers over the base |
 | `g` | images ↔ half blocks |
@@ -181,6 +182,7 @@ straight away. That last pick can't be taken back with `Backspace`: to adjust it
 | wheel on the overview | step slices |
 | `0` / `f` | back to the whole slice / centre the view on the cursor |
 | `↑↓` `←→` | step slices and volumes while staying zoomed |
+| `h` `j` `k` `l` | move the cursor; the view pans to keep it on screen |
 | `Tab` `1` `2` `3` | zoom another plane (each plane keeps its own zoom and position) |
 | `z` / `Esc` | back to all panes |
 
@@ -232,7 +234,7 @@ table.
 
 ## Metadata panels
 
-`i` and `j` open a panel on the right; click its tabs to switch between them. While it has focus,
+`i` and `J` open a panel on the right; click its tabs to switch between them. While it has focus,
 `↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back to the panes and `Esc` closes the panel.
 
 ![sidecar panel](metadata.png)
@@ -244,7 +246,7 @@ table.
   - `dim_info` (frequency, phase and slice axes), slice order and timing
   - intent, descrip and aux_file, and header extensions (readable ones previewed)
   - file sizes on disk and in memory
-- **Sidecar (`j`).** Starts with the BIDS fields people check first, with units:
+- **Sidecar (`J`).** Starts with the BIDS fields people check first, with units:
   - TR, TE, flip angle, field strength and scanner
   - phase-encoding direction, echo spacing and readout time
   - SliceTiming, summarised as count, range and distinct values

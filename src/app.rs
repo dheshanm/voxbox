@@ -1453,6 +1453,41 @@ impl App {
         self.step_plane(self.active, d);
     }
 
+    /// Move the cursor within the active pane by (dx, dy) voxels in screen directions (x right, y down), so it
+    /// follows the image however it is drawn (radiological mirrors x). The slice and volume stay put. In the zoom
+    /// view, the view pans just enough to keep the crosshair on screen.
+    fn move_cursor(&mut self, dx: isize, dy: isize) {
+        let p = self.active;
+        let Some(v) = &self.vol else { return };
+        let dims = v.canon.dims;
+        let (ax, ay) = p.axes();
+        let (x, y) = p.cursor_xy(dims, self.cursor, self.radiological);
+        let x = (x as isize + dx).clamp(0, dims[ax] as isize - 1) as usize;
+        let y = (y as isize + dy).clamp(0, dims[ay] as isize - 1) as usize;
+        self.cursor = p.from_xy(dims, self.cursor, x, y, self.radiological);
+        if self.zoom == Some(p)
+            && let (Some(view), Some((cx, cy))) = (self.main_view(p), self.cursor_display(p))
+        {
+            let z = self.zooms[p.index()].factor;
+            let r = view.region;
+            // the whole cursor voxel in view: its centre ± half a voxel
+            let shift = |c: f64, lo: f64, hi: f64| {
+                if c - 0.5 < lo {
+                    c - 0.5 - lo
+                } else if c + 0.5 > hi {
+                    c + 0.5 - hi
+                } else {
+                    0.0
+                }
+            };
+            let (sx, sy) = (shift(cx, r.x0, r.x1), shift(cy, r.y0, r.y1));
+            if sx != 0.0 || sy != 0.0 {
+                let c = view.frame.clamp_center(z, self.zoom_center(p));
+                self.set_zoom(p, z, (c.0 + sx, c.1 + sy));
+            }
+        }
+    }
+
     /// Step the selected image's volume: a 4D layer's own (pinning it there, so the base no longer moves it), else
     /// the base's.
     fn step_volume(&mut self, d: isize) {
@@ -1793,8 +1828,20 @@ impl App {
             KeyCode::PageDown => self.step_slice(-10),
             KeyCode::Home => self.step_slice(isize::MIN / 2),
             KeyCode::End => self.step_slice(isize::MAX / 2),
-            KeyCode::Right | KeyCode::Char('l') => self.step_volume(1),
-            KeyCode::Left | KeyCode::Char('h') => self.step_volume(-1),
+            KeyCode::Right => self.step_volume(1),
+            KeyCode::Left => self.step_volume(-1),
+            // vim-style: move the cursor in the active pane (Ctrl/Alt chords are not these keys)
+            KeyCode::Char(c @ ('h' | 'j' | 'k' | 'l'))
+                if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                let (dx, dy) = match c {
+                    'h' => (-1, 0),
+                    'l' => (1, 0),
+                    'j' => (0, 1),
+                    _ => (0, -1),
+                };
+                self.move_cursor(dx, dy);
+            }
             KeyCode::Char(']') => self.step_volume(10),
             KeyCode::Char('[') => self.step_volume(-10),
             KeyCode::Char('x') if self.zoom.is_none() => self.hide_active(),
@@ -1826,7 +1873,7 @@ impl App {
             KeyCode::Char('s') => self.smooth = !self.smooth,
             KeyCode::Char('S') => self.save_snapshot(),
             KeyCode::Char('i') => self.toggle_meta(Meta::Header),
-            KeyCode::Char('j') => self.toggle_meta(Meta::Sidecar),
+            KeyCode::Char('J') => self.toggle_meta(Meta::Sidecar),
             KeyCode::Char('L') => self.toggle_meta(Meta::Layers),
             // the selected image (the base too); V: every layer over it
             KeyCode::Char('v') => self.toggle_selected(),
