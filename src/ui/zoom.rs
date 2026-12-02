@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::keys::{self, KeyHit};
 use super::panes::{Role, Show, draw_magnifier, draw_view, magnifier_rect, num, pane_title};
 use super::{panel, theme};
 use crate::app::{App, ViewHit};
@@ -78,7 +79,10 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
             let b = panel("zoom");
             let i = b.inner(info_r);
             f.render_widget(b, info_r);
-            f.render_widget(Paragraph::new(info_lines(app, vol, p, main)), i);
+            // the hints' keys are buttons, like the footer's; only those the card shows whole
+            let mut keys = Vec::new();
+            f.render_widget(Paragraph::new(info_lines(app, vol, p, main, i, &mut keys)), i);
+            hits.keys.extend(keys.into_iter().filter(|(r, _)| r.right() <= i.right() && r.y < i.bottom()));
         }
     }
     drop(hits);
@@ -103,7 +107,15 @@ pub fn zoom_label(z: f64) -> String {
     if (z - z.round()).abs() < 0.05 { format!("{}", z.round()) } else { format!("{z:.1}") }
 }
 
-fn info_lines(app: &App, vol: &Volume, p: Plane, main: super::panes::Drawn) -> Vec<Line<'static>> {
+/// The card's lines, drawn from the top-left of `at`; each hint's keys are recorded in `hits` as buttons.
+fn info_lines(
+    app: &App,
+    vol: &Volume,
+    p: Plane,
+    main: super::panes::Drawn,
+    at: Rect,
+    hits: &mut Vec<KeyHit>,
+) -> Vec<Line<'static>> {
     let z = app.zooms[p.index()].factor;
     let k = |s: &str| Span::styled(format!("{s:<8}"), theme::dim());
     let r = main.region;
@@ -124,10 +136,17 @@ fn info_lines(app: &App, vol: &Volume, p: Plane, main: super::panes::Drawn) -> V
     c[ay] = canon_y;
     c[p.normal()] = app.cursor[p.normal()] as f64;
     let wc = vol.canon.world_f(c);
-    let key = |k: &str, d: &str| {
-        vec![Span::styled(format!("{k:>9} "), theme::key()), Span::styled(d.to_string(), theme::dim())]
+    // a hint on the card's line `n`: its keys right-aligned in a 9-wide column, then what they do
+    let mut key = |n: u16, k: &str, d: &str| {
+        let (mut x, y) = (at.x, at.y + n);
+        let pad = 9usize.saturating_sub(Span::raw(k).width());
+        let mut spans = vec![keys::label(" ".repeat(pad), theme::key(), None, &mut x, y, hits)];
+        spans.extend(keys::keys(k, theme::key(), &mut x, y, hits));
+        spans.push(keys::label(" ".into(), theme::key(), None, &mut x, y, hits));
+        spans.push(keys::label(d.to_string(), theme::dim(), keys::single(k), &mut x, y, hits));
+        Line::from(spans)
     };
-    vec![
+    let mut lines = vec![
         Line::from(vec![
             k("zoom"),
             Span::styled(format!("×{}", zoom_label(z)), theme::bold()),
@@ -138,13 +157,15 @@ fn info_lines(app: &App, vol: &Volume, p: Plane, main: super::panes::Drawn) -> V
         Line::from(vec![k("shown"), shown(app.smooth, ppv)]),
         Line::from(vec![k("centre"), Span::raw(format!("{:.1} {:.1} {:.1} mm", wc[0], wc[1], wc[2]))]),
         Line::from(""),
-        Line::from(key("+ - wheel", "zoom")),
-        Line::from(key("drag ⇧←→", "pan")),
-        Line::from(key("overview", "click: jump")),
-        Line::from(key("0  f", "fit · centre")),
-        Line::from(key("z  Esc", "all panes")),
-    ]
-    .into_iter()
-    .map(|l| l.style(Style::new()))
-    .collect()
+    ];
+    for (k, d) in [
+        ("+ - wheel", "zoom"),
+        ("drag ⇧←→", "pan"),
+        ("overview", "click: jump"),
+        ("0  f", "fit · centre"),
+        ("z  Esc", "all panes"),
+    ] {
+        lines.push(key(lines.len() as u16, k, d));
+    }
+    lines.into_iter().map(|l| l.style(Style::new())).collect()
 }

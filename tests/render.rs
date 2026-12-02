@@ -1632,6 +1632,40 @@ fn footer_hints_are_buttons() {
 }
 
 #[test]
+fn zoom_card_hints_are_buttons() {
+    let mut a = app(1);
+    press(&mut a, "z");
+    let text = draw_once(&a, 140, 40);
+    let side_x = a.hits.borrow().zoom_thumb.expect("sidebar drawn").pane.x;
+    // the card's buttons (the sidebar's, not the footer's): each over the key it names
+    let card: Vec<_> = a.hits.borrow().keys.iter().filter(|k| k.0.x >= side_x && k.0.y < 39).copied().collect();
+    let codes: Vec<KeyCode> = card.iter().map(|k| k.1.code).collect();
+    for c in [KeyCode::Char('+'), KeyCode::Char('-'), KeyCode::Char('0'), KeyCode::Char('f'), KeyCode::Esc] {
+        assert!(codes.contains(&c), "{c:?} in {codes:?}");
+    }
+    for (r, k) in &card {
+        let line = text.lines().nth(r.y as usize).unwrap();
+        let under: String = line.chars().skip(r.x as usize).take(r.width as usize).collect();
+        assert!(!under.is_empty() && under.trim() == under, "{k:?} over {under:?}");
+    }
+    let card_button = |a: &App, code: KeyCode| {
+        a.hits.borrow().keys.iter().find(|k| k.1.code == code && k.0.x >= side_x && k.0.y < 39).unwrap().0
+    };
+    // + zooms in, 0 fits again, Esc leaves the zoom view
+    let r = card_button(&a, KeyCode::Char('+'));
+    click_at(&mut a, r);
+    assert!(a.zooms[0].factor > 1.0);
+    draw_once(&a, 140, 40);
+    let r = card_button(&a, KeyCode::Char('0'));
+    click_at(&mut a, r);
+    assert_eq!(a.zooms[0].factor, 1.0);
+    draw_once(&a, 140, 40);
+    let r = card_button(&a, KeyCode::Esc);
+    click_at(&mut a, r);
+    assert!(a.zoom.is_none());
+}
+
+#[test]
 fn hints_dropped_for_width_are_not_buttons() {
     let a = app(1);
     draw_once(&a, 60, 30);
