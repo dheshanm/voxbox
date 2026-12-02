@@ -7,11 +7,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::{panel, panel_focus, theme};
-use crate::app::{App, ImageGeom};
+use crate::app::{App, ImageGeom, Jump};
 use crate::render::Plane;
 use crate::render::cmap;
 use crate::render::fit::Fit;
 use crate::render::gfx::{Job, place, slot};
+use crate::render::glyphs;
 use crate::render::halfblock::SliceView;
 use crate::render::jump::{self, JumpGrid};
 use crate::render::layer::Overlay;
@@ -158,13 +159,13 @@ pub fn draw_view<'a>(
     }
     let (ax, ay) = p.axes();
     let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
-    // jump mode's grid goes on this plane's main view, which magnifies as the grid narrows
-    let jump = app.jump.as_ref().filter(|j| j.plane == p && slot == crate::render::gfx::slot(p, false));
-    let jump = jump.map(|j| j.grid);
-    let show = match jump {
-        Some(g) => jump_show(app, (w, h, sx, sy), i, show, &g),
+    // jump mode's grid goes on this plane's main view, which magnifies once the labels would crowd
+    let jumping = app.jump.as_ref().filter(|j| j.plane == p && slot == crate::render::gfx::slot(p, false));
+    let show = match jumping {
+        Some(j) => jump_show(app, (w, h, sx, sy), i, show, j),
         None => show,
     };
+    let jump = jumping.map(|j| j.grid);
     // image rect (cells), canvas (pixels) and pixel aspect
     let (rect, canvas, pa) = match app.graphics() {
         Some(g) => {
@@ -269,30 +270,35 @@ pub fn draw_view<'a>(
     Some(Drawn { geom, frame, region })
 }
 
-/// How a view shows while jump mode's grid `g` is on it: as asked, or magnified so the grid spans
-/// `jump::FILL` of it (see `jump::magnify`). `i` is the pane inside its border.
-fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show: Show, g: &JumpGrid) -> Show {
-    // the canvas a zoomed view gets (the whole pane, less the letters' margin with images)
-    let frame = match app.graphics() {
+/// How a view shows while jump mode `j` is on it: as asked, until the labels would crowd, then magnified about the
+/// pick (see `jump::view`). `i` is the pane inside its border.
+fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show: Show, j: &Jump) -> Show {
+    // the canvas a zoomed view gets (the whole pane, less the letters' margin with images), and a label's size on it
+    let (frame, label) = match app.graphics() {
         Some(gx) => {
             let area = i.inner(Margin { horizontal: 1, vertical: 1 });
             let (fw, fh) = gx.font();
             let (cw, ch) = (area.width as usize * fw as usize, area.height as usize * fh as usize);
-            ViewFrame { w, h, sx, sy, cw, ch, pa: 1.0 }
+            let (lw, lh) = glyphs::label_px(fw);
+            (ViewFrame { w, h, sx, sy, cw, ch, pa: 1.0 }, (lw as f64, lh as f64))
         }
-        None => ViewFrame { w, h, sx, sy, cw: i.width as usize, ch: i.height as usize * 2, pa: app.cell_aspect / 2.0 },
+        // a text cell: one canvas pixel wide, two high
+        None => (
+            ViewFrame { w, h, sx, sy, cw: i.width as usize, ch: i.height as usize * 2, pa: app.cell_aspect / 2.0 },
+            (1.0, 2.0),
+        ),
     };
     if frame.cw == 0 || frame.ch == 0 {
         return show;
     }
-    let z0 = match show {
-        Show::Fit => 1.0,
-        Show::Zoom(z, _) => z,
+    let (z0, c0) = match show {
+        Show::Fit => (1.0, (w as f64 / 2.0, h as f64 / 2.0)),
+        Show::Zoom(z, c) => (z, c),
     };
-    match jump::magnify(&frame, z0, g) {
-        Some((z, c)) => Show::Zoom(z, c),
-        None => show,
-    }
+    let grids = j.history.iter().map(|h| h.0).chain(std::iter::once(j.grid));
+    let (z, c) = jump::view(&frame, z0, c0, grids, label);
+    // unchanged: keep the view as it was (a fitted image keeps its own rect)
+    if z == z0 && c == c0 { show } else { Show::Zoom(z, c) }
 }
 
 /// Jump mode's labels as text over a half-block image (a pixel font can't be read at two pixels per cell): one

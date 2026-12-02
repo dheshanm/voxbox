@@ -1713,7 +1713,11 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_view_magnifies_as_i
     press(&mut a, "'");
     let g = a.jump.as_ref().unwrap().grid;
     assert!((g.region.x0 - r.x0.max(0.0)).abs() < 1e-9 && (g.region.x1 - r.x1.min(24.0)).abs() < 1e-9);
-    // after a pick the zoomed view shows more magnification than the zoom set, centred on the pick
+    // the first pick leaves the view as it is: its labels still have room
+    press(&mut a, "o");
+    drawn(&a);
+    assert_eq!(main_view(&a).region, r);
+    // the next ones magnify it (more than the zoom set), once the labels would crowd
     press(&mut a, "o");
     drawn(&a);
     let m = main_view(&a);
@@ -1760,6 +1764,37 @@ fn quote_again_ends_jump_mode_and_alt_letters_are_not_labels() {
     a.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
     assert_eq!(a.cursor, at);
     assert!(a.jump.as_ref().unwrap().history.is_empty());
+}
+
+#[test]
+fn jump_mode_keeps_the_pane_still_until_its_labels_would_crowd() {
+    // a 200×200 axial slice in the three-pane layout
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([200, 200, 20, 1], DType::I16, synth::diag([200, 200, 20], [-100.0, 100.0, 10.0]));
+    let p = synth::write_phantom(&dir.path().join("big.nii"), &s).unwrap();
+    let mut a = App::new("big.nii".into(), ColorMode::TrueColor, 2.0);
+    a.set_volume(Box::new(Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap()));
+    let axial = |a: &App| {
+        draw_once(a, 160, 60);
+        let h = a.hits.borrow();
+        let g = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap().2.unwrap();
+        (g.x0, g.y0, g.w, g.h)
+    };
+    let fit = axial(&a);
+    press(&mut a, "'");
+    assert_eq!(axial(&a), fit, "the first grid");
+    press(&mut a, "o");
+    assert_eq!(axial(&a), fit, "the first pick: the labels have room");
+    press(&mut a, "o");
+    let m = axial(&a);
+    assert!(m.2 > fit.2 * 1.5, "the second pick magnifies: {m:?} vs {fit:?}");
+    // Backspace gets the view back with the grid; Enter, the view as it was
+    press(&mut a, "Backspace");
+    assert_eq!(axial(&a), fit);
+    press(&mut a, "o");
+    assert_eq!(axial(&a), m);
+    press(&mut a, "Enter");
+    assert_eq!(axial(&a), fit);
 }
 
 #[test]

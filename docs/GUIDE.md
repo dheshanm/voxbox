@@ -63,7 +63,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
 | `--no-mouse` | keep the terminal's own text selection |
-| `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 1000) |
+| `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 5000) |
 | `--log PATH` | append a debug log (filter with `RUST_LOG`) |
 
 ### Formats
@@ -140,11 +140,13 @@ axis go to its last slice or volume. `Esc` cancels.
 `'` puts a 5×5 grid over the active pane (the zoomed view, in the zoom view), with a label on each of its 36
 intersections: `a` to `z` then `0` to `9`, left to right and top to bottom, so the top-left corner is always `a` and
 the bottom-right `9`. Press a label and the cursor moves there at once (the other panes follow). The grid then
-covers only the cells around that point, with new labels, so the next key places the cursor more precisely; once the
-grid gets small, the pane magnifies so the labels stay readable. A 256-voxel slice takes about five keys (six at
+covers only the cells around that point, with new labels, so the next key places the cursor more precisely. The
+pane stays as it is while the labels have room (usually for the first pick). Once they would crowd, it zooms in
+around your pick, which stays where it is on screen unless the grid needs to shift to fit. Each zoom usually lasts
+two picks, and the pane goes back to how it was when jump mode ends. A 256-voxel slice takes about five keys (six at
 most) to reach any single voxel.
 
-Jump mode ends by itself when no key comes for a second after a pick (`--jump-timeout MS` changes this), leaving
+Jump mode ends by itself when no key comes for 5 seconds after a pick (`--jump-timeout MS` changes this), leaving
 the cursor where it is; the first grid waits until you press something. `Enter` (or `'` again) ends it at once,
 `Backspace` takes the last pick back, and `Esc` cancels and puts the cursor back where it was. While the grid is up,
 every letter and digit is a label, so `q` doesn't quit. A click ends jump mode and then does what it usually does.

@@ -2,7 +2,7 @@
 
 use voxbox::render::cmap::{Colormap, Window};
 use voxbox::render::gfx::{Look, Marks, paint_with};
-use voxbox::render::jump::{CELLS, FILL, JumpGrid, LABELS, magnify};
+use voxbox::render::jump::{CELLS, FILL, JumpGrid, LABELS, view};
 use voxbox::render::slice::Slice;
 use voxbox::render::view::{Frame, Region};
 
@@ -80,23 +80,89 @@ fn repeated_picks_reach_every_voxel_exactly_in_a_few_keys() {
     assert!(worst <= 6, "{worst} keys");
 }
 
+/// The grids after picking `labels` in turn, starting from the whole `w`×`h` slice.
+fn grids(w: usize, h: usize, labels: &str) -> Vec<JumpGrid> {
+    let mut gs = vec![whole(w, h)];
+    for c in labels.chars() {
+        let next = gs.last().unwrap().pick(c).unwrap().1;
+        gs.push(next);
+    }
+    gs
+}
+
+/// The grid lies in the view (zoom `z` centred on `c`).
+fn in_view(f: &Frame, (z, c): (f64, (f64, f64)), g: &JumpGrid) -> bool {
+    let r = f.region(z, c);
+    let e = 1e-9;
+    g.region.x0 >= r.x0 - e && g.region.x1 <= r.x1 + e && g.region.y0 >= r.y0 - e && g.region.y1 <= r.y1 + e
+}
+
+// a 60×40-cell pane of 8×16 px cells, showing a 256×256 slice of 1 mm voxels; labels 14×20 px (an 8 px font)
+const PANE: Frame = Frame { w: 256, h: 256, sx: 1.0, sy: 1.0, cw: 480, ch: 640, pa: 1.0 };
+const LABEL: (f64, f64) = (14.0, 20.0);
+const FIT: (f64, (f64, f64)) = (1.0, (128.0, 128.0));
+
 #[test]
-fn the_view_magnifies_only_once_the_grid_is_too_small_to_label() {
-    // 100×50 voxels of 1 mm on a 200×100 canvas: the whole slice fits exactly at zoom 1
-    let f = Frame { w: 100, h: 50, sx: 1.0, sy: 1.0, cw: 200, ch: 100, pa: 1.0 };
-    let g = whole(100, 50);
-    assert_eq!(magnify(&f, 1.0, &g), None, "the first grid covers the whole view");
-    let (_, next) = g.pick('o').unwrap();
-    let (z, c) = magnify(&f, 1.0, &next).unwrap();
-    assert_eq!(c, (40.0, 20.0), "centred on the pick");
-    // the grid then spans FILL of the view
-    let (ex, _) = f.extent(z);
-    assert!((next.region.width() / ex - FILL).abs() < 1e-9);
-    // already zoomed in further than that: left alone
-    assert_eq!(magnify(&f, z * 2.0, &next), None);
+fn the_view_stays_put_while_the_labels_have_room_then_magnifies_every_other_pick() {
+    let gs = grids(256, 256, "oooo");
+    let at = |k: usize| view(&PANE, FIT.0, FIT.1, gs[..=k].iter().copied(), LABEL);
+    assert_eq!(at(0), FIT, "the first grid");
+    assert_eq!(at(1), FIT, "the first pick: labels still ~38 px apart");
+    let v2 = at(2);
+    assert!(v2.0 > 1.0, "the second pick: labels would be ~15 px apart, so it magnifies");
+    // until the grid spans FILL of the view (here the width is what limits)
+    let (ex, _) = PANE.extent(v2.0);
+    assert!((gs[2].region.width() / ex - FILL).abs() < 1e-9);
+    assert_eq!(at(3), v2, "the third pick: room again at that zoom");
+    assert!(at(4).0 > v2.0, "the fourth pick magnifies again");
+    for (k, g) in gs.iter().enumerate() {
+        assert!(in_view(&PANE, at(k), g), "pick {k}: the grid is in view");
+    }
+}
+
+#[test]
+fn magnifying_zooms_about_the_pick_and_moves_only_as_far_as_it_must() {
+    // a 40-voxel grid a little left of and above the middle: its labels are 15 px apart at zoom 1, so it magnifies,
+    // and there is room to keep its centre where it was on screen
+    let g = JumpGrid::new(Region { x0: 100.0, x1: 140.0, y0: 100.0, y1: 140.0 }, 256, 256);
+    let before = PANE.region(FIT.0, FIT.1);
+    let (z, c) = view(&PANE, FIT.0, FIT.1, [whole(256, 256), g], LABEL);
+    assert!(z > 1.0);
+    let after = PANE.region(z, c);
+    let p = g.region.center();
+    let (a, b) = (before.pixel_of(480, 640, p.0, p.1), after.pixel_of(480, 640, p.0, p.1));
+    assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6, "{a:?} -> {b:?}");
+    // further out, the grid can't stay put and fill the view: it moves until it is just in view, no further
+    let e = 1e-6;
+    for labels in ["oo", "aa", "99", "f9", "a5aa", "3h"] {
+        let gs = grids(256, 256, labels);
+        let g = gs.last().unwrap().region;
+        let v = view(&PANE, FIT.0, FIT.1, gs.iter().copied(), LABEL);
+        let r = PANE.region(v.0, v.1);
+        assert!(in_view(&PANE, v, gs.last().unwrap()), "{labels}: {r:?}");
+        assert!(r.x0 >= -e && r.y0 >= -e && r.x1 <= 256.0 + e && r.y1 <= 256.0 + e, "{labels}: on the slice {r:?}");
+        let touches = |lo: f64, hi: f64, a: f64, b: f64, n: f64| {
+            (lo - a).abs() < e || (hi - b).abs() < e || a.abs() < e || (b - n).abs() < e
+        };
+        if v.0 > 1.0 {
+            assert!(touches(g.x0, g.x1, r.x0, r.x1, 256.0) || touches(g.y0, g.y1, r.y0, r.y1, 256.0), "{labels}");
+        }
+    }
+}
+
+#[test]
+fn the_view_starts_from_the_zoom_it_had() {
+    // already zoomed in (the zoom view): a pick with room keeps that zoom and centre
+    let gs = grids(256, 256, "o");
+    let start = (4.0, (100.0, 90.0));
+    assert_eq!(view(&PANE, start.0, start.1, gs.iter().copied(), LABEL), start);
+    // a 24×28 slice on the same pane: its first pick has room
+    let f = Frame { w: 24, h: 28, ..PANE };
+    let gs = grids(24, 28, "o");
+    assert_eq!(view(&f, 1.0, (12.0, 14.0), gs.iter().copied(), LABEL), (1.0, (12.0, 14.0)));
     // never past the most zoom the view allows
-    let tiny = JumpGrid::new(Region { x0: 10.0, x1: 10.5, y0: 10.0, y1: 10.5 }, 100, 50);
-    assert_eq!(magnify(&f, 1.0, &tiny).unwrap().0, f.max_zoom());
+    let tiny = vec![whole(256, 256), JumpGrid::new(Region { x0: 10.0, x1: 10.5, y0: 10.0, y1: 10.5 }, 256, 256)];
+    assert_eq!(view(&PANE, FIT.0, FIT.1, tiny, LABEL).0, PANE.max_zoom());
 }
 
 #[test]

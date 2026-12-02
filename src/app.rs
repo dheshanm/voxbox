@@ -212,7 +212,7 @@ pub struct Jump {
 }
 
 /// How long jump mode waits for the next label after a pick (`--jump-timeout`).
-pub const JUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
+pub const JUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
 
 /// `I J K` or `I J K T` for the go-to prompt: whole numbers separated by commas or spaces. I, J, K are voxel
 /// (slice) indices as stored in the file, T a volume index, all counted from 0.

@@ -350,7 +350,7 @@ pub fn paint_with(
         r.crosshair(c, cmap.crosshair(), th);
     }
     if let Some(g) = &jump {
-        r.jump_labels(g, cmap.box_color(), [0, 0, 0], (font_w as i64 + 2) / 5);
+        r.jump_labels(g, cmap.box_color(), [0, 0, 0], super::glyphs::label_scale(font_w));
     }
     let mut img = RgbImage::new(cw as u32, ch as u32);
     for (i, p) in r.px.iter().enumerate() {

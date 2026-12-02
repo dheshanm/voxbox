@@ -44,6 +44,23 @@ const FONT: [(char, [&str; H]); 36] = [
     ('9', [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##..", "....."]),
 ];
 
+/// Pixels per font pixel for labels drawn beside text of font width `font_w` (so a label is about a cell).
+pub fn label_scale(font_w: u16) -> i64 {
+    ((font_w as i64 + 2) / 5).max(1)
+}
+
+/// A label's size in pixels (width, height) at `scale` pixels per font pixel: the glyph with a font pixel of margin
+/// all round.
+pub fn label_box(scale: i64) -> (i64, i64) {
+    let s = scale.max(1);
+    ((W as i64 + 2) * s, (H as i64 + 2) * s)
+}
+
+/// A label's size in pixels beside text of font width `font_w`.
+pub fn label_px(font_w: u16) -> (i64, i64) {
+    label_box(label_scale(font_w))
+}
+
 /// Glyph `c` as rows of `.` (blank) and `#` (ink), top first; None for characters the font doesn't have.
 pub fn glyph(c: char) -> Option<&'static [&'static str; H]> {
     FONT.iter().find(|(g, _)| *g == c).map(|(_, rows)| rows)

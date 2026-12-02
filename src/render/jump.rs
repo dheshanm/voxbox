@@ -3,6 +3,9 @@
 //!
 //! Everything is in display slice coordinates (see `render::view`): continuous, voxel `(i, j)` covers
 //! `[i, i+1) × [j, j+1)`, x to the right and y down, as drawn.
+//!
+//! The view stays as it is while the labels have room; once they would crowd, it zooms in about the pick (see
+//! [`view`]).
 
 use super::view::{Frame, Region};
 
@@ -12,8 +15,12 @@ pub const CELLS: usize = 5;
 /// Intersection labels in reading order (left to right, top to bottom): one per intersection.
 pub const LABELS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-/// After a pick the view magnifies (when it must) so the grid spans this much of it, keeping the labels apart.
-pub const FILL: f64 = 0.6;
+/// Room the labels need: neighbouring intersections at least this many label sizes apart, along each axis.
+pub const ROOM: f64 = 1.5;
+
+/// When the view must magnify, the grid then spans this much of it: as far as it can while the edge labels stay
+/// clear of the view's edges. Each pick shrinks the grid 2.5×, so a magnified view usually lasts two picks.
+pub const FILL: f64 = 0.85;
 
 const _: () = assert!(LABELS.len() == (CELLS + 1) * (CELLS + 1));
 
@@ -92,13 +99,57 @@ impl JumpGrid {
     }
 }
 
-/// The zoom and centre (display coordinates) that make `grid` span [`FILL`] of a view framed by `frame`, when
-/// that is more than the view's own zoom `z0`; None when the grid is big enough already. Without this the grid
-/// would shrink on screen with every pick until its labels ran into each other, long before single voxels could
-/// be told apart.
-pub fn magnify(frame: &Frame, z0: f64, grid: &JumpGrid) -> Option<(f64, (f64, f64))> {
-    let (ex, ey) = frame.extent(1.0);
-    let (gw, gh) = (grid.region.width().max(1e-9), grid.region.height().max(1e-9));
-    let z = (ex * FILL / gw).min(ey * FILL / gh).min(frame.max_zoom());
-    (z > z0 * 1.001).then(|| (z, grid.region.center()))
+/// The zoom and centre (display coordinates) to show while `grids` are up: the first grid, then one per pick, the
+/// last being current. The view starts as zoom `z0` centred on `c0` and stays that way while neighbouring labels
+/// (`label`: width and height in canvas pixels) have [`ROOM`]. Once they don't, it zooms in about the grid's
+/// centre, the pick, which so stays put on screen, until the grid spans [`FILL`] of the view (or as far as the
+/// view zooms), moving only as far as it must to keep the grid in view.
+///
+/// A pure function of the picks so far: Backspace gets the earlier view back, and a resize works it out afresh.
+pub fn view(
+    frame: &Frame,
+    z0: f64,
+    c0: (f64, f64),
+    grids: impl IntoIterator<Item = JumpGrid>,
+    label: (f64, f64),
+) -> (f64, (f64, f64)) {
+    // the first grid covers the whole view: magnifying can't help it
+    grids.into_iter().skip(1).fold((z0, c0), |(z, c), g| {
+        if roomy(frame, z, &g, label) {
+            return (z, c);
+        }
+        let (ex, ey) = frame.extent(1.0);
+        let (gw, gh) = (g.region.width().max(1e-9), g.region.height().max(1e-9));
+        let z1 = (ex * FILL / gw).min(ey * FILL / gh).min(frame.max_zoom());
+        if z1 <= z * 1.001 {
+            return (z, c);
+        }
+        // zoom about the grid's centre (as `App::zoom_by` does about its anchor), then shift only as far as needed
+        // to have the grid in view, and the view on the slice
+        let a = g.region.center();
+        let k = z / z1;
+        let c1 = (a.0 + (c.0 - a.0) * k, a.1 + (c.1 - a.1) * k);
+        let (vx, vy) = frame.extent(z1);
+        let fit = |c: f64, e: f64, lo: f64, hi: f64, n: f64| {
+            if e >= n {
+                return n / 2.0; // as `Frame::clamp_center`: an axis the view can't fill stays centred
+            }
+            // centres that keep [lo, hi] in view, within those that keep the view on the slice
+            let (a, b) = ((hi - e / 2.0).max(e / 2.0), (lo + e / 2.0).min(n - e / 2.0));
+            if a <= b { c.clamp(a, b) } else { ((lo + hi) / 2.0).clamp(e / 2.0, n - e / 2.0) }
+        };
+        let c1 = (
+            fit(c1.0, vx, g.region.x0, g.region.x1, frame.w as f64),
+            fit(c1.1, vy, g.region.y0, g.region.y1, frame.h as f64),
+        );
+        (z1, c1)
+    })
+}
+
+/// Whether `g`'s labels have [`ROOM`] at zoom `z`: its cells are wide and tall enough on the canvas.
+fn roomy(frame: &Frame, z: f64, g: &JumpGrid, (lw, lh): (f64, f64)) -> bool {
+    let (ex, ey) = frame.extent(z);
+    let (cx, cy) = g.cell();
+    let (px, py) = (cx * frame.cw as f64 / ex, cy * frame.ch as f64 / ey);
+    px >= ROOM * lw && py >= ROOM * lh
 }

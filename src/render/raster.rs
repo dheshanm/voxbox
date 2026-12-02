@@ -219,7 +219,7 @@ impl Raster {
     /// with its glyph in `fg`, `scale` pixels per font pixel, centred on its intersection and kept on the canvas.
     pub fn jump_labels(&mut self, g: &JumpGrid, bg: [u8; 3], fg: [u8; 3], scale: i64) {
         let s = scale.max(1);
-        let (bw, bh) = ((glyphs::W as i64 + 2) * s, (glyphs::H as i64 + 2) * s);
+        let (bw, bh) = glyphs::label_box(s);
         for (c, (x, y)) in g.points() {
             let Some(rows) = glyphs::glyph(c) else { continue };
             let (px, py) = self.region.pixel_of(self.cw, self.ch, x, y);
