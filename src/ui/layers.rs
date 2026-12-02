@@ -3,6 +3,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::keys::{self, KeyHit};
 use super::panes::num;
 use super::theme;
 use crate::app::App;
@@ -70,18 +71,33 @@ fn head(s: &str, w: usize) -> String {
 }
 
 /// What the panel shows for selection `sel`: the stack, the details and the key grid (kept apart so the caller
-/// can drop the grid when space is short). `rows` gets (selection index, line index) of every line of every
-/// stack row, for the mouse.
+/// can drop the grid when space is short). For the mouse: `rows` gets (selection index, line index) of every line
+/// of every stack row, `dots` the line of each row's show / hide dot, and `buttons` the grid's keys (x from the text's
+/// left, y the grid's line).
 struct Built {
     body: Vec<Line<'static>>,
     keys: Vec<Line<'static>>,
     rows: Vec<(usize, usize)>,
+    dots: Vec<(usize, usize)>,
+    buttons: Vec<KeyHit>,
+}
+
+/// Mouse targets of the layers panel, in its content's coordinates (x from the text's left, y the line).
+#[derive(Default)]
+pub struct Targets {
+    /// (selection index, line) of every line of every stack row.
+    pub rows: Vec<(usize, usize)>,
+    /// (selection index, line) of each row's show / hide dot (columns 0–1).
+    pub dots: Vec<(usize, usize)>,
+    /// The key grid's buttons.
+    pub buttons: Vec<KeyHit>,
 }
 
 fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     let width = width.max(20);
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut rows = Vec::new();
+    let mut dots = Vec::new();
     let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::FAINT));
 
     // the stack, bottom first (the base wherever it has been moved to); two lines a row: name, then its look
@@ -125,6 +141,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
             Span::raw(" ".repeat(indent)),
             Span::styled(head(&look, width.saturating_sub(indent)), if visible { Style::new() } else { theme::dim() }),
         ];
+        dots.push((s, out.len()));
         for spans in [first, second] {
             rows.push((s, out.len()));
             out.push(if on { highlight(spans, width) } else { Line::from(spans) });
@@ -154,7 +171,8 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
 
     out.push(rule());
     details(app, base, sel, width, &mut out);
-    Built { body: out, keys: key_grid(app, base, sel, width), rows }
+    let (keys, buttons) = key_grid(app, base, sel, width);
+    Built { body: out, keys, rows, dots, buttons }
 }
 
 /// A selected row's line: highlighted across the panel.
@@ -298,8 +316,8 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
 }
 
 /// The keys that do something for this selection, packed into as many columns as fit (column-major, each column
-/// as wide as its own entries).
-fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> Vec<Line<'static>> {
+/// as wide as its own entries), and a button for each (y: the grid's line).
+fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> (Vec<Line<'static>>, Vec<KeyHit>) {
     let layer = sel.checked_sub(1).and_then(|i| app.layers.get(i).map(|l| (i, l)));
     let mut items: Vec<(&str, &str)> =
         vec![("↑↓", "select"), ("⇧↑↓", "move"), ("Space", "show / hide"), ("+ -", "opacity")];
@@ -343,18 +361,27 @@ fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> Vec<Line<'sta
             (total <= width || c == 1).then_some((c, nr, widths))
         })
         .unwrap_or((1, n, vec![(0, 0)]));
-    (0..nrows)
-        .map(|r| {
-            let mut spans = Vec::new();
-            for (j, &(kw, dw)) in widths.iter().enumerate().take(cols) {
-                let Some(&(key, what)) = items.get(j * nrows + r) else { break };
-                let last = j + 1 == cols || items.get((j + 1) * nrows + r).is_none();
-                spans.push(Span::styled(format!("{key:>kw$} "), theme::key()));
-                spans.push(Span::styled(if last { what.to_string() } else { format!("{what:<dw$}  ") }, theme::dim()));
+    let mut hits = Vec::new();
+    let mut lines = Vec::new();
+    for r in 0..nrows {
+        let (mut x, y) = (0u16, r as u16);
+        let mut spans = Vec::new();
+        for (j, &(kw, dw)) in widths.iter().enumerate().take(cols) {
+            let Some(&(key, what)) = items.get(j * nrows + r) else { break };
+            let last = j + 1 == cols || items.get((j + 1) * nrows + r).is_none();
+            let pad = kw.saturating_sub(key.chars().count());
+            spans.push(keys::label(" ".repeat(pad), theme::key(), None, &mut x, y, &mut hits));
+            spans.extend(keys::keys(key, theme::key(), &mut x, y, &mut hits));
+            spans.push(keys::label(" ".into(), theme::key(), None, &mut x, y, &mut hits));
+            spans.push(keys::label(what.to_string(), theme::dim(), keys::single(key), &mut x, y, &mut hits));
+            if !last {
+                let gap = dw.saturating_sub(what.chars().count()) + 2;
+                spans.push(keys::label(" ".repeat(gap), theme::dim(), None, &mut x, y, &mut hits));
             }
-            Line::from(spans)
-        })
-        .collect()
+        }
+        lines.push(Line::from(spans));
+    }
+    (lines, hits)
 }
 
 /// Whether the key grid fits under the tallest selection's stack and details in `height` text lines; decided
@@ -366,23 +393,19 @@ fn sizes(app: &App, base: &Volume, width: usize) -> (usize, usize) {
     })
 }
 
-/// The panel's lines for the current selection, fitting `height` text lines when possible. `rows` receives
-/// (selection index, line index) of each layer row's lines, for the mouse.
-pub fn lines(
-    app: &App,
-    base: &Volume,
-    width: usize,
-    height: usize,
-    rows: &mut Vec<(usize, usize)>,
-) -> Vec<Line<'static>> {
+/// The panel's lines for the current selection, fitting `height` text lines when possible, and its mouse targets.
+pub fn lines(app: &App, base: &Volume, width: usize, height: usize, at: &mut Targets) -> Vec<Line<'static>> {
     let (body, keys) = sizes(app, base, width);
     let b = build(app, base, app.sel, width);
-    *rows = b.rows;
+    at.rows = b.rows;
+    at.dots = b.dots;
     let mut out = b.body;
     if body + 1 + keys <= height {
         // keep the grid in the same place for every selection
         out.resize(body, Line::from(""));
         out.push(Line::styled("─".repeat(width.max(20)), Style::new().fg(theme::FAINT)));
+        let top = out.len() as u16;
+        at.buttons = b.buttons.into_iter().map(|(r, k)| (ratatui::layout::Rect { y: r.y + top, ..r }, k)).collect();
         out.extend(b.keys);
     }
     out

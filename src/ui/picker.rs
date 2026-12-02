@@ -7,8 +7,44 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use super::{centered, panel, theme};
+use super::{centered, keys, panel, theme};
 use crate::app::{App, Purpose, Row, Tab};
+
+/// Where each folder name of the title's path sits, and the folder it stands for: `shown` is `full` (the browsed
+/// `dir` as `home` writes it) as drawn from column `x0`, maybe cut at the left (`…/sub-01/anat`). The folder shown
+/// itself and the cut-off part are left out.
+fn crumbs(dir: &std::path::Path, full: &str, shown: &str, x0: u16, y: u16) -> Vec<(std::path::PathBuf, Rect)> {
+    let chars: Vec<char> = full.chars().collect();
+    let n = chars.len();
+    // names as char ranges: the root `/` (or `~`), then each name between slashes
+    let mut segs = Vec::new();
+    let mut start = 0;
+    if chars.first() == Some(&'/') {
+        segs.push((0, 1));
+        start = 1;
+    }
+    for name in chars[start..].split(|c| *c == '/') {
+        if !name.is_empty() {
+            segs.push((start, start + name.len()));
+        }
+        start += name.len() + 1;
+    }
+    // a cut path starts with `…` in place of the first `shift` chars less one
+    let cut = shown != full;
+    let shift = if cut { n + 1 - shown.chars().count() } else { 0 };
+    let col = |i: usize| if cut { 1 + i - shift } else { i } as u16;
+    let ancestors: Vec<&std::path::Path> = dir.ancestors().collect();
+    let m = segs.len();
+    segs.iter()
+        .enumerate()
+        .take(m.saturating_sub(1))
+        .filter_map(|(k, &(s, e))| {
+            let folder = ancestors.get(m - 1 - k)?;
+            let s = s.max(shift);
+            (s < e).then(|| (folder.to_path_buf(), Rect::new(x0 + col(s), y, (e - s) as u16, 1)))
+        })
+        .collect()
+}
 
 /// `s` cut to `w` columns from the left, so the file name stays visible: `…/anat/sub-01_T1w.nii.gz`.
 fn tail(s: &str, w: usize) -> String {
@@ -49,6 +85,9 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let h = (n_rows.max(1) as u16 + 7).clamp(10, area.height.saturating_sub(2).max(10));
     let r = centered(area, w, h);
     f.render_widget(Clear, r);
+    let mut hits = app.hits.borrow_mut();
+    // modal: only the picker's own buttons (a click on the footer under it must not type into the query)
+    hits.keys.clear();
     let inner_w = r.width.saturating_sub(2) as usize;
     let rows = r.height.saturating_sub(7) as usize;
     let verb = match p.purpose {
@@ -57,7 +96,16 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         Purpose::Lut(_) => "colour table",
     };
     let title = if browse {
-        format!("{verb} · {}", tail(&home(&p.browse.dir), inner_w.saturating_sub(verb.len() + 6)))
+        let full = home(&p.browse.dir);
+        let shown = tail(&full, inner_w.saturating_sub(verb.len() + 6));
+        // the title starts after the corner and a space; each folder name in it is a click away
+        let x0 = r.x + 2 + format!("{verb} · ").chars().count() as u16;
+        hits.picker_crumbs = crumbs(&p.browse.dir, &full, &shown, x0, r.y)
+            .into_iter()
+            .map(|(d, c)| (d, c.intersection(r)))
+            .filter(|(_, c)| !c.is_empty())
+            .collect();
+        format!("{verb} · {shown}")
     } else {
         let n = app.picker_files().len();
         let files = if n == 1 { "file" } else { "files" };
@@ -85,6 +133,9 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let first = (sel + 1).saturating_sub(rows);
     let text_w = inner_w.saturating_sub(2);
     let name_w = inner_w.saturating_sub(3);
+    // the next line's screen row (the list's rows are clickable)
+    let line_y = |lines: &Vec<Line>| r.y + 1 + lines.len() as u16;
+    let row_rect = |y: u16| Rect::new(r.x + 1, y, inner_w as u16, 1);
     if browse {
         let b = &p.browse;
         let entries = b.entries.as_deref().unwrap_or_default();
@@ -114,6 +165,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                     }
                 }
             };
+            hits.picker_rows.push((i, row_rect(line_y(&lines))));
             lines.push(row(tail(&text, name_w), style, current, i == sel, text_w));
         }
     } else {
@@ -126,6 +178,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         for (i, &j) in matches.iter().enumerate().skip(first).take(rows) {
             let current = p.purpose == Purpose::Open && p.list.is_none() && j == app.file_idx;
             let name = tail(&list[j].to_string_lossy(), name_w);
+            hits.picker_rows.push((i, row_rect(line_y(&lines))));
             lines.push(row(name, Style::new(), current, i == sel, text_w));
         }
     }
@@ -137,24 +190,29 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         Purpose::AddLayer => "add",
         Purpose::Lut(_) => "use",
     };
-    let mut keys: Vec<(&str, String)> = vec![("↑↓", "select".into()), ("Enter", enter.into())];
+    let mut key_hints: Vec<(&str, String)> = vec![("↑↓", "select".into()), ("Enter", enter.into())];
     if browse {
-        keys.push(("←", "up".into()));
+        key_hints.push(("←", "up".into()));
         if !matches!(p.purpose, Purpose::Lut(_)) {
-            keys.push(("Ctrl-O", "all images in folder".into()));
+            key_hints.push(("Ctrl-O", "all images in folder".into()));
         }
     } else {
-        keys.push(("Ctrl-U", "clear".into()));
+        key_hints.push(("Ctrl-U", "clear".into()));
     }
     if app.has_files_tab() {
-        keys.push(("Tab", if browse { "file list" } else { "browse" }.into()));
+        key_hints.push(("Tab", if browse { "file list" } else { "browse" }.into()));
     }
-    keys.push(("Esc", "close".into()));
+    key_hints.push(("Esc", "close".into()));
+    let (mut x, y) = (r.x + 1, line_y(&lines));
     let mut spans = Vec::new();
-    for (k, d) in keys {
-        spans.push(Span::styled(k, theme::key()));
-        spans.push(Span::styled(format!(" {d}  "), theme::dim()));
+    for (k, d) in key_hints {
+        spans.extend(keys::keys(k, theme::key(), &mut x, y, &mut hits.keys));
+        spans.push(keys::label(" ".into(), theme::dim(), None, &mut x, y, &mut hits.keys));
+        spans.push(keys::label(d, theme::dim(), keys::single(k), &mut x, y, &mut hits.keys));
+        spans.push(keys::label("  ".into(), theme::dim(), None, &mut x, y, &mut hits.keys));
     }
+    // buttons past the right border don't count
+    hits.keys.retain(|k| k.0.right() < r.right());
     lines.push(Line::from(spans));
     f.render_widget(Paragraph::new(lines).block(panel(&title)), r);
 }

@@ -24,11 +24,11 @@ expression: "frame(&a, 100, 30)"
 ┃▀▀│                                                    i  j  L  header / sidecar / layers panel │▀│
 ┃▀▀│ Zoom                                           click a tab  switch panel                    │▀│
 ┃▀▀│      z  Enter  zoom view on / off             ↑↓ PgUp PgDn  scroll (layers: select)         │▀│
-┃▀▀│    + -  wheel  zoom in / out                           Esc  close the panel                 │ │
-┃▀▀│  drag ⇧arrows  pan                                                                          │ │
-┃▀▀│      overview  click / drag: jump                        ?  this help                       │ │
-┃▀▀│          0  f  fit · centre on cursor               Ctrl-L  redraw the screen               │ │
-┃  │                                                  q  Ctrl-C  quit                            │ │
+┃▀▀│  double-click  zoom view on / off                      Esc  close the panel                 │ │
+┃▀▀│    + -  wheel  zoom in / out                                                                │ │
+┃▀▀│  drag ⇧arrows  pan                                       ?  this help                       │ │
+┃▀▀│      overview  click / drag: jump                   Ctrl-L  redraw the screen               │ │
+┃  │          0  f  fit · centre on cursor            q  Ctrl-C  quit                            │ │
 ┃  │ drawing with half blocks (no terminal image support detected)                               │ │
-┗━━│ any key closes                                                                              │─╯
+┗━━│ click a key in the footer, a panel or the picker to press it · any key or click closes      │─╯
  vo╰─────────────────────────────────────────────────────────────────────────────────────────────╯t

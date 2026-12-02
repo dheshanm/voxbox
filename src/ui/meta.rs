@@ -44,11 +44,11 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     f.render_widget(block, r);
     let text = inner.inner(Margin { horizontal: 1, vertical: 0 });
     let width = text_width(r.width);
-    let mut rows = Vec::new();
+    let mut at = super::layers::Targets::default();
     let lines = match m {
         Meta::Header => header_lines(vol, width),
         Meta::Sidecar => sidecar_lines(vol, width),
-        Meta::Layers => super::layers::lines(app, vol, width, text.height as usize, &mut rows),
+        Meta::Layers => super::layers::lines(app, vol, width, text.height as usize, &mut at),
     };
     let max = lines.len().saturating_sub(text.height as usize);
     let scroll = app.meta_scroll[m as usize].min(max);
@@ -57,12 +57,24 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         hits.panel = Some(r);
         hits.panel_max = max;
         hits.panel_tabs = tab_hits;
-        // layer rows on screen, for clicks
-        hits.layer_rows = rows
+        // layer rows, their dots and the key grid's buttons on screen, for clicks
+        let on_screen = |line: usize| {
+            (line >= scroll && line - scroll < text.height as usize).then(|| text.y + (line - scroll) as u16)
+        };
+        hits.layer_rows = at.rows.into_iter().filter_map(|(sel, line)| Some((sel, on_screen(line)?))).collect();
+        hits.layer_dots = at
+            .dots
             .into_iter()
-            .filter(|(_, line)| *line >= scroll && *line - scroll < text.height as usize)
-            .map(|(sel, line)| (sel, text.y + (line - scroll) as u16))
+            .filter_map(|(sel, line)| Some((sel, Rect::new(text.x, on_screen(line)?, 2, 1).intersection(text))))
             .collect();
+        for (r, k) in at.buttons {
+            if let Some(y) = on_screen(r.y as usize) {
+                let b = Rect::new(text.x + r.x, y, r.width, 1).intersection(text);
+                if !b.is_empty() {
+                    hits.keys.push((b, k));
+                }
+            }
+        }
     }
     f.render_widget(Paragraph::new(lines.clone()).scroll((scroll as u16, 0)), text);
     if max > 0 {

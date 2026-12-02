@@ -37,7 +37,9 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hd
   - type a path (`../sub-02`, `~/data`, `/scratch/run1.nii.gz`) and `Enter` goes to that folder or opens that file;
     relative paths are taken from the folder shown;
   - a glob (`**/*bold.nii.gz`) + `Enter`, or `Ctrl-O` on a folder (all images below it), replaces the file list with
-    what it finds.
+    what it finds;
+  - with the mouse: click a row to select it, double-click to go into a folder or open a file, click a folder name
+    in the title to jump back up to it, and click the keys along the bottom (`← up`, `Tab`, `Esc close`, …).
 - Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
   when named directly (their `.hdr` is what gets listed).
 - Only one file is in memory at a time, so stepping through large 4D series is fine; each one loads in the
@@ -113,6 +115,13 @@ its on-disk (uncompressed) size in memory.
 | click / drag on the time-series plot | go to that volume |
 | wheel over the time-series plot | step volumes |
 | click / wheel in the panel | focus / scroll it |
+| double-click a pane | zoom view on that pane (double-click the zoom view to go back to all panes) |
+| click a key in the footer, a panel or the picker | press it (`c` changes the colour map, `? help`, `q quit`, …) |
+| double-click in the file picker | go into a folder, or open a file |
+
+Every key the footer, the layers panel and the file picker show is a button: click the key, or its word when the
+hint has one key (`colors`, `help`). The button under the pointer is highlighted, in terminals that report mouse
+movement. A newcomer can open files, switch panels, change colours, zoom and quit without the keyboard.
 
 Mouse capture blocks the terminal's own text selection. Start with `--no-mouse` to keep it.
 
@@ -140,6 +149,7 @@ axis go to its last slice or volume. `Esc` cancels.
 | `+` `-`, wheel | zoom in / out ×1.25. Keys zoom around the crosshair; the wheel zooms around the pointer. |
 | drag, `Shift` + arrows | pan (drag moves the image with the pointer; arrows move 10% of the view) |
 | click | put the cursor there (a click without dragging) |
+| double-click | back to all panes |
 | click / drag on the overview | jump: centre the view there |
 | wheel on the overview | step slices |
 | `0` / `f` | back to the whole slice / centre the view on the cursor |
@@ -255,7 +265,7 @@ space, from the sform / qform codes; scanner and aligned count as the same).
 | Key (panel focused) | Action |
 |---|---|
 | `↑` `↓`, click | select a row (the base is one of them) |
-| `Space` | show / hide it |
+| `Space`, click its `●` | show / hide it |
 | `+` `-` | opacity ±10% |
 | `Shift-↑` `Shift-↓` | move it down / up the stack (the base too) |
 | `←` `→` | step the selected 4D layer's volume (pins it) |

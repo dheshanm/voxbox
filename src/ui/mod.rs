@@ -1,6 +1,7 @@
 //! Drawing: header line, pane grid (or loading / error screen), footer, help overlay.
 
 pub mod gradients;
+pub mod keys;
 pub mod layers;
 pub mod meta;
 pub mod panes;
@@ -39,6 +40,13 @@ pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B:
 pub fn draw(f: &mut Frame, app: &App) {
     let [head, body, foot] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    {
+        let mut h = app.hits.borrow_mut();
+        h.keys.clear();
+        h.picker_rows.clear();
+        h.picker_crumbs.clear();
+        h.layer_dots.clear();
+    }
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
         (Some(v), _, _) => {
@@ -123,13 +131,22 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
         // nothing to show (started without files, or waiting for the first one)
         (None, None, None) if app.want.is_none() => {
+            let r = centered(body, 40, 6);
+            // each choice is a button across the box
+            let mut hits = app.hits.borrow_mut();
+            let mut choice = |k: &str, what: &str, y: u16| {
+                let mut x = r.x + 1;
+                let key = keys::single(k);
+                let mut spans = keys::keys(k, theme::key(), &mut x, y, &mut hits.keys);
+                spans.push(keys::label(what.to_string(), theme::dim(), key, &mut x, y, &mut hits.keys));
+                Line::from(spans)
+            };
             let lines = vec![
                 Line::styled("no file open", theme::bold()),
                 Line::from(""),
-                Line::from(vec![Span::styled("o", theme::key()), Span::styled("  open a file", theme::dim())]),
-                Line::from(vec![Span::styled("q", theme::key()), Span::styled("  quit", theme::dim())]),
+                choice("o", "  open a file", r.y + 3),
+                choice("q", "  quit", r.y + 4),
             ];
-            let r = centered(body, 40, lines.len() as u16 + 2);
             f.render_widget(Paragraph::new(lines).block(panel("voxbox")), r);
         }
         (None, None, None) => {}
@@ -140,6 +157,13 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     if app.show_help {
         help(f, app, f.area());
+    }
+    // what a click would press, under the pointer
+    if let Some((x, y)) = app.hover
+        && let Some(r) = app.hits.borrow().hover_at(x, y)
+    {
+        let area = f.area();
+        f.buffer_mut().set_style(r.intersection(area), Style::new().add_modifier(Modifier::REVERSED));
     }
 }
 
@@ -294,8 +318,9 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
 }
 
-/// The go-to prompt, in the footer's row (so it covers no image): what was typed, then the ranges or the error.
-fn goto_line(app: &App, g: &crate::app::Goto) -> Line<'static> {
+/// The go-to prompt, in the footer's row `r` (so it covers no image): what was typed, then the ranges or the error.
+/// Its Enter and Esc are buttons (the only ones while it is open).
+fn goto_line(app: &App, g: &crate::app::Goto, r: Rect) -> Line<'static> {
     let mut spans = vec![
         Span::styled(" : ", theme::key()),
         Span::raw(g.query.clone()),
@@ -319,14 +344,23 @@ fn goto_line(app: &App, g: &crate::app::Goto) -> Line<'static> {
             hint += &format!(" · t 0–{}", nt - 1);
         }
     }
-    hint += " · Enter go · Esc cancel";
-    spans.push(Span::styled(hint, theme::dim()));
+    spans.push(Span::styled(hint + " · ", theme::dim()));
+    let mut x = r.x + spans.iter().map(|s| s.width()).sum::<usize>() as u16;
+    let mut hits = app.hits.borrow_mut();
+    hits.keys.clear();
+    for (i, (k, d)) in [("Enter", "go"), ("Esc", "cancel")].into_iter().enumerate() {
+        if i > 0 {
+            spans.push(keys::label(" · ".into(), theme::dim(), None, &mut x, r.y, &mut hits.keys));
+        }
+        spans.extend(keys::keys(k, theme::key(), &mut x, r.y, &mut hits.keys));
+        spans.push(keys::label(format!(" {d}"), theme::dim(), keys::single(k), &mut x, r.y, &mut hits.keys));
+    }
     Line::from(spans)
 }
 
 fn footer(f: &mut Frame, app: &App, r: Rect) {
     if let Some(g) = &app.goto {
-        f.render_widget(Paragraph::new(goto_line(app, g)), r);
+        f.render_widget(Paragraph::new(goto_line(app, g, r)), r);
         return;
     }
     let mut left = match &app.vol {
@@ -403,11 +437,27 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         hints.pop();
         right = spans_of(&hints);
     }
-    if lw + width(&right) < r.width as usize {
-        left.push(Span::raw(" ".repeat(r.width as usize - lw - width(&right))));
-        left.extend(right);
+    // the hints that fit, drawn again as buttons where they land: each key presses that key, and the words do too
+    // when the hint has one key
+    let buttons = |x0: u16| {
+        let mut hits = app.hits.borrow_mut();
+        let mut x = x0;
+        let mut v: Vec<Span> = Vec::new();
+        for (k, d) in hints.iter().chain([("?", "help"), ("q", "quit")].iter()) {
+            v.push(keys::label(" ".into(), theme::key(), None, &mut x, r.y, &mut hits.keys));
+            v.extend(keys::keys(k, theme::key(), &mut x, r.y, &mut hits.keys));
+            v.push(keys::label(" ".into(), theme::dim(), None, &mut x, r.y, &mut hits.keys));
+            v.push(keys::label(d.to_string(), theme::dim(), keys::single(k), &mut x, r.y, &mut hits.keys));
+        }
+        v.push(Span::raw(" "));
+        v
+    };
+    let rw = width(&right);
+    if lw + rw < r.width as usize {
+        left.push(Span::raw(" ".repeat(r.width as usize - lw - rw)));
+        left.extend(buttons(r.x + (r.width as usize - rw) as u16));
     } else if lw == 0 {
-        left = right;
+        left = buttons(r.x);
     }
     f.render_widget(Paragraph::new(Line::from(left)), r);
 }
@@ -436,6 +486,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "Zoom",
         &[
             ("z  Enter", "zoom view on / off"),
+            ("double-click", "zoom view on / off"),
             ("+ -  wheel", "zoom in / out"),
             ("drag ⇧arrows", "pan"),
             ("overview", "click / drag: jump"),
@@ -508,7 +559,12 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     if let Some(n) = &app.gfx_note {
         bottom.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
     }
-    bottom.push(Line::styled("any key closes", theme::dim()));
+    bottom.push(Line::styled(
+        "click a key in the footer, a panel or the picker to press it · any key or click closes",
+        theme::dim(),
+    ));
+    // a click anywhere closes help: nothing under it is a button
+    app.hits.borrow_mut().keys.clear();
     let colw = |c: &[Line]| c.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
     let (lw, rw, bw) = (colw(&left), colw(&right), colw(&bottom));
     let two = area.width >= lw + rw + 7;

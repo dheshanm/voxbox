@@ -1485,3 +1485,139 @@ fn gradient_compass_colours_and_graphics_mode() {
     let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     assert!(row(&f, coronal.bottom() - 1).contains(" g │ 100% ─╯"), "{f}");
 }
+
+/// Where the last frame drew a button for `code` (the first one), if anywhere.
+fn button(a: &App, code: KeyCode) -> Option<ratatui::layout::Rect> {
+    a.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0)
+}
+
+/// Click the button the last frame drew for `code`.
+fn click_button(a: &mut App, code: KeyCode) {
+    let r = button(a, code).unwrap_or_else(|| panic!("no button for {code:?}"));
+    click_at(a, r);
+}
+
+fn click_at(a: &mut App, r: ratatui::layout::Rect) {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    mouse(a, K::Down(MouseButton::Left), r.x, r.y);
+    mouse(a, K::Up(MouseButton::Left), r.x, r.y);
+}
+
+#[test]
+fn footer_hints_are_buttons() {
+    let mut a = app(1);
+    let text = draw_once(&a, 140, 40);
+    let foot = text.lines().last().unwrap().to_string();
+    // every button sits on the footer's row, over the key it names
+    for (r, k) in a.hits.borrow().keys.iter() {
+        assert_eq!(r.y, 39, "{k:?}");
+        let under: String = foot.chars().skip(r.x as usize).take(r.width as usize).collect();
+        assert!(!under.is_empty() && under.trim() == under, "{k:?} over {under:?}: text, not padding");
+        if let KeyCode::Char(c) = k.code
+            && under.chars().count() == 1
+        {
+            assert_eq!(under, c.to_string(), "a one-glyph button is its key");
+        }
+    }
+    // c: next colour map; the description of a one-key hint works too
+    let cmap = a.cmap;
+    click_button(&mut a, KeyCode::Char('c'));
+    assert_ne!(a.cmap, cmap);
+    let colors = foot.find("colors").unwrap();
+    let col = foot[..colors].chars().count() as u16;
+    a.cmap = cmap;
+    click_at(&mut a, ratatui::layout::Rect::new(col + 2, 39, 1, 1));
+    assert_ne!(a.cmap, cmap, "clicking the word `colors` presses c");
+    // i: the header panel
+    draw_once(&a, 140, 40);
+    click_button(&mut a, KeyCode::Char('i'));
+    assert_eq!(a.meta, Some(voxbox::app::Meta::Header));
+    // ?: help, which any click closes
+    draw_once(&a, 140, 40);
+    click_button(&mut a, KeyCode::Char('?'));
+    assert!(a.show_help);
+    draw_once(&a, 140, 40);
+    assert!(a.hits.borrow().keys.is_empty(), "nothing under help is a button");
+    click_at(&mut a, ratatui::layout::Rect::new(3, 3, 1, 1));
+    assert!(!a.show_help);
+    // q: quit
+    draw_once(&a, 140, 40);
+    click_button(&mut a, KeyCode::Char('q'));
+    assert!(a.quit);
+}
+
+#[test]
+fn hints_dropped_for_width_are_not_buttons() {
+    let a = app(1);
+    draw_once(&a, 60, 30);
+    let codes: Vec<KeyCode> = a.hits.borrow().keys.iter().map(|k| k.1.code).collect();
+    assert!(codes.contains(&KeyCode::Char('?')) && codes.contains(&KeyCode::Char('q')));
+    assert!(!codes.contains(&KeyCode::Char('g')), "{codes:?}");
+}
+
+#[test]
+fn the_go_to_prompt_has_only_its_own_buttons() {
+    let mut a = app(1);
+    press(&mut a, "L :");
+    draw_once(&a, 160, 40);
+    let codes: Vec<KeyCode> = a.hits.borrow().keys.iter().map(|k| k.1.code).collect();
+    assert_eq!(codes, [KeyCode::Enter, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc], "key and word of each");
+    click_button(&mut a, KeyCode::Esc);
+    assert!(a.goto.is_none());
+}
+
+#[test]
+fn double_click_toggles_the_zoom_view() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = app(1);
+    draw_once(&a, 140, 40);
+    let axial = a.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Coronal).unwrap().1;
+    let (c, r) = (axial.x + axial.width / 2, axial.y + axial.height / 2);
+    // two clicks far apart in time: just the cursor
+    mouse(&mut a, K::Down(MouseButton::Left), c, r);
+    mouse(&mut a, K::Up(MouseButton::Left), c, r);
+    a.last_click = a.last_click.map(|(t, c, r)| (t - voxbox::app::DOUBLE_CLICK * 2, c, r));
+    mouse(&mut a, K::Down(MouseButton::Left), c, r);
+    mouse(&mut a, K::Up(MouseButton::Left), c, r);
+    assert_eq!(a.zoom, None);
+    // a double-click: the zoom view on that pane
+    mouse(&mut a, K::Down(MouseButton::Left), c, r);
+    mouse(&mut a, K::Up(MouseButton::Left), c, r);
+    assert_eq!(a.zoom, Some(Plane::Coronal));
+    // and in the zoom view, back to all panes
+    draw_once(&a, 140, 40);
+    let main = a.hits.borrow().zoom_main.unwrap().pane;
+    let (c, r) = (main.x + main.width / 2, main.y + main.height / 2);
+    for _ in 0..2 {
+        mouse(&mut a, K::Down(MouseButton::Left), c, r);
+        mouse(&mut a, K::Up(MouseButton::Left), c, r);
+    }
+    assert_eq!(a.zoom, None);
+}
+
+#[test]
+fn the_button_under_the_pointer_is_highlighted() {
+    use crossterm::event::MouseEventKind as K;
+    use ratatui::style::Modifier;
+    let mut a = app(1);
+    draw_once(&a, 140, 40);
+    let b = button(&a, KeyCode::Char('c')).unwrap();
+    mouse(&mut a, K::Moved, b.x, b.y);
+    assert_eq!(a.hover, Some((b.x, b.y)));
+    let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
+    let buf = term.backend().buffer();
+    assert!(buf[(b.x, b.y)].modifier.contains(Modifier::REVERSED));
+    assert!(!buf[(b.x + 2, b.y)].modifier.contains(Modifier::REVERSED), "only the button");
+}
+
+#[test]
+fn with_no_file_open_the_choices_are_buttons() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.set_files(Vec::new());
+    let text = draw_once(&a, 100, 30);
+    let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("open a file")).unwrap();
+    let x = line[..line.find("open a file").unwrap()].chars().count() as u16;
+    click_at(&mut a, ratatui::layout::Rect::new(x + 3, y as u16, 1, 1));
+    assert!(a.picker.is_some(), "the picker opened");
+}

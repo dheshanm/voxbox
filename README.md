@@ -107,7 +107,9 @@ voxbox --detect                             # what your terminal supports
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | | |
 
-The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window. Start-up
+The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window, double-click a
+pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
+with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
 options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--graphics`, `--no-mouse`
 (`voxbox --help` for all).
 

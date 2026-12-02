@@ -1304,3 +1304,31 @@ fn the_gradients_strip_belongs_to_the_base_image() {
     assert!(text.contains("gradients · 2 shells · b0×1 · 700×3"), "{text}");
     assert_eq!(a.hits.borrow().grad.unwrap().nt, 4);
 }
+
+#[test]
+fn the_layers_panel_keys_and_dots_are_buttons() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    load_layer(&mut a, LayerSpec::new(phantom(dir.path(), "two.nii", -6.0).path.clone(), Kind::Scalar), true);
+    press(&mut a, "L");
+    // focus on the panes: a click on the grid must still reach the panel
+    a.meta_focus = false;
+    draw(&a, 160, 40);
+    let (panel, space) = {
+        let h = a.hits.borrow();
+        let space = h.keys.iter().find(|k| k.1.code == KeyCode::Char(' ')).map(|k| k.0).expect("a Space button");
+        (h.panel.unwrap(), space)
+    };
+    assert!(panel.contains((space.x, space.y).into()), "in the panel's key grid");
+    // Space in the grid: the panel takes the focus and the selected layer hides
+    assert!(a.layers.get(0).unwrap().visible);
+    click(&mut a, space.x, space.y);
+    assert!(a.meta_focus);
+    assert!(!a.layers.get(0).unwrap().visible);
+    // the base row's dot: selects it and hides the base
+    draw(&a, 160, 40);
+    let dot = a.hits.borrow().layer_dots.iter().find(|d| d.0 == 0).unwrap().1;
+    click(&mut a, dot.x + 1, dot.y);
+    assert_eq!(a.sel, 0);
+    assert!(!a.layers.base().visible);
+}

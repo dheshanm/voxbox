@@ -299,3 +299,104 @@ fn snapshot_browser() {
     press(&mut a, "Down Down");
     insta::assert_snapshot!(frame(&a, 90, 18));
 }
+
+fn click(a: &mut App, col: u16, row: u16) {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        a.handle_mouse(MouseEvent { kind, column: col, row, modifiers: KeyModifiers::NONE });
+    }
+}
+
+/// Click the row named `name` once (or twice: a double-click), after drawing the picker.
+fn click_row(a: &mut App, name: &str, times: usize) {
+    frame(a, 100, 30);
+    let i = rows(a).iter().position(|r| r == name).unwrap_or_else(|| panic!("{name} not in {:?}", rows(a)));
+    let r = a.hits.borrow().picker_rows.iter().find(|r| r.0 == i).expect("the row is on screen").1;
+    for _ in 0..times {
+        click(a, r.x + 4, r.y);
+    }
+}
+
+fn click_button(a: &mut App, code: KeyCode) {
+    frame(a, 100, 30);
+    let r = a.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0);
+    let r = r.unwrap_or_else(|| panic!("no {code:?} button"));
+    click(a, r.x, r.y);
+}
+
+#[test]
+fn the_picker_works_with_the_mouse() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    // one click selects, nothing more
+    click_row(&mut a, "sub-02/", 1);
+    assert_eq!(sel_name(&a), "sub-02/");
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    // two clicks far apart in time are two single clicks
+    a.last_click = a.last_click.map(|(t, c, r)| (t - voxbox::app::DOUBLE_CLICK * 2, c, r));
+    click_row(&mut a, "sub-02/", 1);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    // a double-click goes into a directory
+    click_row(&mut a, "sub-01/", 2);
+    list(&mut a);
+    assert_eq!(rows(&a), ["../", "anat/"]);
+    // the title's folders: back up to the study, the folder we came from selected
+    frame(&a, 100, 30);
+    let crumb = a.hits.borrow().picker_crumbs.iter().find(|c| c.0 == root).map(|c| c.1).expect("a crumb");
+    click(&mut a, crumb.x, crumb.y);
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(sel_name(&a), "sub-01/");
+    // a double-click on a file opens it
+    click_row(&mut a, "b.nii", 2);
+    assert!(a.picker.is_none());
+    assert_eq!(a.files, [root.join("b.nii")]);
+    assert_eq!(a.want, Some(0));
+}
+
+#[test]
+fn the_pickers_keys_are_buttons_and_the_footer_under_it_is_not() {
+    let (_d, root) = study();
+    let mut a = cold(&root);
+    frame(&a, 100, 30);
+    // the footer row: the picker covers its buttons, so a click there types nothing
+    let footer_hit = a.hits.borrow().keys.iter().any(|k| k.0.y == 29);
+    assert!(!footer_hit, "no footer buttons while the picker is open");
+    click(&mut a, 2, 29);
+    assert_eq!(a.picker.as_ref().unwrap().query, "");
+    // ← up
+    click_button(&mut a, KeyCode::Left);
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
+    // Esc close
+    click_button(&mut a, KeyCode::Esc);
+    assert!(a.picker.is_none());
+}
+
+#[test]
+fn crumbs_sit_on_their_folder_names_even_when_the_path_is_cut() {
+    let (_d, root) = study();
+    let mut a = cold(&root.join("sub-01/anat"));
+    for cols in [100, 44] {
+        let text = frame(&a, cols, 30);
+        let crumbs = a.hits.borrow().picker_crumbs.clone();
+        assert!(!crumbs.is_empty(), "{cols}");
+        for (dir, r) in crumbs {
+            let line = text.lines().nth(r.y as usize).unwrap();
+            let under: String = line.chars().skip(r.x as usize).take(r.width as usize).collect();
+            let name = match dir.file_name() {
+                Some(n) => n.to_string_lossy().to_string(),
+                None => "/".into(),
+            };
+            assert!(name.ends_with(&under) || under == "~", "{cols}: {under:?} for {dir:?}\n{text}");
+            assert!(dir != a.picker.as_ref().unwrap().browse.dir, "the folder shown is not a crumb");
+        }
+    }
+    // a click on the cut path's last crumb goes up one
+    frame(&a, 44, 30);
+    let last = a.hits.borrow().picker_crumbs.last().cloned().unwrap();
+    click(&mut a, last.1.x, last.1.y);
+    list(&mut a);
+    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
+    assert_eq!(sel_name(&a), "anat/");
+}

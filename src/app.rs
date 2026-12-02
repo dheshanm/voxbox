@@ -104,6 +104,28 @@ pub struct Hits {
     pub grad: Option<TsHit>,
     /// Rows of the layers panel: (layer selection, screen row).
     pub layer_rows: Vec<(usize, u16)>,
+    /// The show / hide dot of each layers panel row: (layer selection, where).
+    pub layer_dots: Vec<(usize, Rect)>,
+    /// Key hints the mouse can click (footer, picker, panel): where, and the key a click sends. Only the topmost
+    /// layer's: the picker and the go-to prompt replace the others while open.
+    pub keys: Vec<crate::ui::keys::KeyHit>,
+    /// The picker's visible rows: (row index into `browse_rows` / `picker_matches`, where).
+    pub picker_rows: Vec<(usize, Rect)>,
+    /// The picker title's folder names (browsing): the folder a click goes to, and where.
+    pub picker_crumbs: Vec<(PathBuf, Rect)>,
+}
+
+impl Hits {
+    /// The clickable spot under (col, row) that shows a hover highlight, if any.
+    pub fn hover_at(&self, col: u16, row: u16) -> Option<Rect> {
+        let pos = (col, row).into();
+        self.keys
+            .iter()
+            .map(|k| k.0)
+            .chain(self.picker_crumbs.iter().map(|c| c.1))
+            .chain(self.layer_dots.iter().map(|d| d.1))
+            .find(|r| r.contains(pos))
+    }
 }
 
 /// Where the time-series plot's graph sits: volume `t` is drawn at column `x + (t + 0.5) / nt * width`.
@@ -129,6 +151,9 @@ impl TsHit {
 pub const TS_MIN_AREA: u16 = 20;
 /// Smallest image area (rows) that also gets the gradients strip under the plot.
 pub const GRAD_MIN_AREA: u16 = 26;
+
+/// Two clicks this close in time (and place) are a double-click.
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// A mouse drag in progress.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -332,6 +357,10 @@ pub struct App {
     /// Time-series plot under the image for 4D files (`t` toggles).
     pub show_ts: bool,
     drag: Option<Drag>,
+    /// Where the mouse pointer is (for hover highlights), when the terminal reports motion.
+    pub hover: Option<(u16, u16)>,
+    /// The last left click (time, column, row), to spot double-clicks.
+    pub last_click: Option<(std::time::Instant, u16, u16)>,
     /// Layers over the base image, bottom first. They stay when another file is shown.
     pub layers: Layers,
     /// Selected layer: 0 is the base image, i is `layers[i - 1]`. The display keys (w b c r, right-drag) act on it.
@@ -388,6 +417,8 @@ impl App {
             browse_dir: None,
             show_ts: true,
             drag: None,
+            hover: None,
+            last_click: None,
             layers: Layers::default(),
             sel: 0,
             want_layers: Vec::new(),
@@ -984,6 +1015,13 @@ impl App {
             self.submit_path(&q);
             return;
         }
+        self.files_activate();
+    }
+
+    /// The selected row of the files tab is chosen (whatever is typed).
+    fn files_activate(&mut self) {
+        let matches = self.picker_matches();
+        let Some(p) = &self.picker else { return };
         let Some(&i) = matches.get(p.sel) else { return };
         match p.purpose {
             Purpose::Open => {
@@ -994,6 +1032,41 @@ impl App {
                 let path = self.picker_files()[i].clone();
                 self.choose(path);
             }
+        }
+    }
+
+    /// A double-clicked picker row: a directory (or `..`) is entered, a file chosen.
+    fn picker_activate(&mut self) {
+        match self.picker.as_ref().map(|p| p.tab) {
+            Some(Tab::Browse) => self.browse_activate(),
+            Some(Tab::Files) => self.files_activate(),
+            None => {}
+        }
+    }
+
+    /// A left click in the picker: a folder of the title goes there (selecting the folder we came from), a row is
+    /// selected, and chosen on a double-click. Clicks elsewhere do nothing.
+    fn picker_click(&mut self, col: u16, row: u16, double: bool) {
+        let pos = (col, row).into();
+        let (crumb, hit) = {
+            let h = self.hits.borrow();
+            (
+                h.picker_crumbs.iter().find(|c| c.1.contains(pos)).map(|c| c.0.clone()),
+                h.picker_rows.iter().find(|r| r.1.contains(pos)).map(|r| r.0),
+            )
+        };
+        if let Some(dir) = crumb {
+            let from = self.picker.as_ref().map(|p| p.browse.dir.clone());
+            let child = from.and_then(|f| f.ancestors().find(|a| a.parent() == Some(&dir)).map(Path::to_path_buf));
+            self.navigate(dir, child);
+            return;
+        }
+        let Some(i) = hit else { return };
+        if let Some(p) = self.picker.as_mut() {
+            p.sel = i;
+        }
+        if double {
+            self.picker_activate();
         }
     }
 
@@ -1611,7 +1684,7 @@ impl App {
     /// Mouse in the zoom view: wheel zooms at the pointer, drag pans, click moves the cursor; on the overview,
     /// click/drag moves the box and the wheel steps slices. Returns false for events it doesn't take (right-drag
     /// window/level, the panel) so the normal handling applies.
-    fn zoom_mouse(&mut self, m: MouseEvent) -> bool {
+    fn zoom_mouse(&mut self, m: MouseEvent, double: bool) -> bool {
         let (col, row) = (m.column, m.row);
         let (main, thumb) = {
             let h = self.hits.borrow();
@@ -1630,7 +1703,11 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(v) = at(main) {
+                if double && at(main).is_some() {
+                    // back to all panes
+                    self.drag = None;
+                    self.zoom = None;
+                } else if let Some(v) = at(main) {
                     let z = self.zooms[v.plane.index()].factor;
                     let start = v.frame.clamp_center(z, self.zoom_center(v.plane));
                     self.drag = Some(Drag::Pan { col, row, start, moved: false });
@@ -1706,19 +1783,26 @@ impl App {
         self.set_zoom(thumb.plane, z, (x, y));
     }
 
+    /// A left click at (col, row) now: is it the second of a double-click? (Same row, at most a column apart,
+    /// within [`DOUBLE_CLICK`].) A double-click is consumed, so a third click starts afresh.
+    fn double_click(&mut self, col: u16, row: u16) -> bool {
+        let now = std::time::Instant::now();
+        let double = self.last_click.is_some_and(|(t, c, r)| {
+            r == row && c.abs_diff(col) <= 1 && now.saturating_duration_since(t) <= DOUBLE_CLICK
+        });
+        self.last_click = if double { None } else { Some((now, col, row)) };
+        double
+    }
+
     pub fn handle_mouse(&mut self, m: MouseEvent) {
-        if self.goto.is_some() {
-            return;
+        let (col, row) = (m.column, m.row);
+        if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
+            self.hover = Some((col, row));
+            if m.kind == MouseEventKind::Moved {
+                return;
+            }
         }
-        if self.picker.is_some() {
-            let d = match m.kind {
-                MouseEventKind::ScrollUp => KeyCode::Up,
-                MouseEventKind::ScrollDown => KeyCode::Down,
-                _ => return,
-            };
-            self.picker_key(KeyEvent::new(d, KeyModifiers::NONE));
-            return;
-        }
+        let double = m.kind == MouseEventKind::Down(MouseButton::Left) && self.double_click(col, row);
         if self.show_help {
             if matches!(m.kind, MouseEventKind::Down(_)) {
                 self.show_help = false;
@@ -1726,14 +1810,45 @@ impl App {
             }
             return;
         }
-        let (col, row) = (m.column, m.row);
+        // a key hint: the click is that keypress (in the panel, with the panel focused, as its keys need)
+        if m.kind == MouseEventKind::Down(MouseButton::Left) {
+            let (key, in_panel) = {
+                let h = self.hits.borrow();
+                let pos = (col, row).into();
+                (h.keys.iter().find(|k| k.0.contains(pos)).map(|k| k.1), h.panel.is_some_and(|r| r.contains(pos)))
+            };
+            if let Some(k) = key {
+                if in_panel && self.picker.is_none() && self.goto.is_none() {
+                    self.meta_focus = true;
+                }
+                self.handle_key(k);
+                return;
+            }
+        }
+        if self.goto.is_some() {
+            return;
+        }
+        if self.picker.is_some() {
+            match m.kind {
+                MouseEventKind::ScrollUp => self.picker_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
+                MouseEventKind::ScrollDown => self.picker_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+                MouseEventKind::Down(MouseButton::Left) => self.picker_click(col, row, double),
+                _ => {}
+            }
+            return;
+        }
         let in_panel = self.hits.borrow().panel.is_some_and(|r| r.contains((col, row).into()));
         // the plot or the gradients strip under it: both pick the volume
         let ts = {
             let h = self.hits.borrow();
             [h.ts, h.grad].into_iter().flatten().find(|h| h.panel.contains((col, row).into()))
         };
-        if !in_panel && ts.is_none() && self.drag != Some(Drag::Volume) && self.zoom.is_some() && self.zoom_mouse(m) {
+        if !in_panel
+            && ts.is_none()
+            && self.drag != Some(Drag::Volume)
+            && self.zoom.is_some()
+            && self.zoom_mouse(m, double)
+        {
             return;
         }
         if self.ts_mouse(m, ts) {
@@ -1752,10 +1867,20 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if in_panel {
                     // a click on a tab switches to it; anywhere in the panel focuses it
-                    let tab =
-                        self.hits.borrow().panel_tabs.iter().find(|(_, r)| r.contains((col, row).into())).map(|t| t.0);
+                    let (tab, dot) = {
+                        let h = self.hits.borrow();
+                        let pos = (col, row).into();
+                        (
+                            h.panel_tabs.iter().find(|(_, r)| r.contains(pos)).map(|t| t.0),
+                            h.layer_dots.iter().find(|(_, r)| r.contains(pos)).map(|d| d.0),
+                        )
+                    };
                     if let Some(t) = tab {
                         self.meta = Some(t);
+                    } else if let Some(sel) = dot {
+                        // the dot: select that row and show / hide it
+                        self.sel = sel;
+                        self.toggle_selected();
                     } else if self.meta == Some(Meta::Layers) {
                         let hit = self.hits.borrow().layer_rows.iter().find(|(_, y)| *y == row).map(|r| r.0);
                         if let Some(sel) = hit {
@@ -1768,6 +1893,11 @@ impl App {
                     if let Some(g) = g {
                         self.point(p, g, col, row);
                         self.drag = Some(Drag::Cursor(p));
+                    }
+                    // a double-click opens the zoom view on this pane
+                    if double {
+                        self.drag = None;
+                        self.zoom = Some(p);
                     }
                 }
             }
