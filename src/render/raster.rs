@@ -3,7 +3,7 @@
 
 use super::cmap::{Colormap, Window};
 use super::glyphs;
-use super::jump::JumpGrid;
+use super::jump::{JumpGrid, JumpMark};
 use super::layer::{Overlay, colorize, sample_canvas};
 use super::resample::resample_region;
 use super::slice::Slice;
@@ -185,6 +185,16 @@ impl Raster {
 }
 
 impl Raster {
+    /// Jump mode's grid as `m` says: with its lines (see [`Raster::jump_grid`]; the labels are drawn separately),
+    /// or only its outline.
+    pub fn jump_mark(&mut self, m: &JumpMark, color: [u8; 3], th: i64) {
+        if m.labels {
+            self.jump_grid(&m.grid, color, th);
+        } else {
+            self.overview_box(m.grid.region, color, th);
+        }
+    }
+
     /// Jump mode: dim the slice outside the grid (when it covers less than the slice), then draw its lines, `th`
     /// pixels thick, half-blended over the image so the anatomy under them still shows.
     pub fn jump_grid(&mut self, g: &JumpGrid, color: [u8; 3], th: i64) {

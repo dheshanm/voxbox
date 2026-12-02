@@ -94,6 +94,8 @@ pub struct Hits {
     pub zoom_thumb: Option<ViewHit>,
     /// Each pane's whole rectangle (border included) and its image geometry.
     pub panes: Vec<(Plane, Rect, Option<ImageGeom>)>,
+    /// Jump mode's magnifier, when open: its whole rectangle and its image geometry (of the jump plane).
+    pub jump_mag: Option<(Rect, ImageGeom)>,
     pub panel: Option<Rect>,
     /// The panel's clickable tabs (on its top border).
     pub panel_tabs: Vec<(Meta, Rect)>,
@@ -994,21 +996,22 @@ impl App {
     fn jump_key(&mut self, k: KeyEvent, now: std::time::Instant) {
         let Some(j) = self.jump.as_mut() else { return };
         let Some(v) = &self.vol else {
-            self.jump = None;
+            self.end_jump();
             return;
         };
-        match k.code {
+        let end = match k.code {
             KeyCode::Esc => {
                 self.cursor = j.origin;
-                self.jump = None;
+                true
             }
-            KeyCode::Enter | KeyCode::Char('\'') => self.jump = None,
+            KeyCode::Enter | KeyCode::Char('\'') => true,
             KeyCode::Backspace => {
                 if let Some((g, c)) = j.history.pop() {
                     j.grid = g;
                     self.cursor = c;
                     j.deadline = (!j.history.is_empty()).then(|| now + self.jump_timeout);
                 }
+                false
             }
             KeyCode::Char(c) if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
                 let Some((pt, next)) = j.grid.pick(c) else { return };
@@ -1017,18 +1020,27 @@ impl App {
                 j.grid = next;
                 j.deadline = Some(now + self.jump_timeout);
                 self.cursor = j.plane.from_xy(v.canon.dims, self.cursor, x, y, self.radiological);
-                if next.done() {
-                    self.jump = None;
-                }
+                next.done()
             }
-            _ => {}
+            _ => false,
+        };
+        if end {
+            self.end_jump();
+        }
+    }
+
+    /// End jump mode, leaving the cursor where it is. Images the magnifier covered are sent again: sixel and iTerm2
+    /// images don't always repaint cleanly where another image was.
+    fn end_jump(&mut self) {
+        if self.jump.take().is_some() && self.hits.borrow().jump_mag.is_some() {
+            self.clear |= self.graphics().is_some();
         }
     }
 
     /// End jump mode if its time is up (the cursor stays where the last pick put it).
     pub fn tick(&mut self, now: std::time::Instant) {
         if self.jump.as_ref().is_some_and(|j| j.deadline.is_some_and(|d| now >= d)) {
-            self.jump = None;
+            self.end_jump();
         }
     }
 
@@ -1934,9 +1946,21 @@ impl App {
         if self.goto.is_some() {
             return;
         }
-        // a click or the wheel ends jump mode where it got to, then does what it always does
+        // a click in the magnifier puts the cursor there and ends jump mode (without a drag: the magnifier goes, and
+        // what comes back under the pointer is another pane); a double-click can't then open the zoom view
+        if self.jump.is_some() && m.kind == MouseEventKind::Down(MouseButton::Left) {
+            let mag = self.hits.borrow().jump_mag.filter(|(r, _)| r.contains((col, row).into()));
+            if let (Some((_, g)), Some(j)) = (mag, &self.jump) {
+                let p = j.plane;
+                self.point(p, g, col, row);
+                self.end_jump();
+                self.last_click = None;
+                return;
+            }
+        }
+        // any other click, or the wheel, ends jump mode where it got to, then does what it always does
         if self.jump.is_some() && !matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
-            self.jump = None;
+            self.end_jump();
         }
         if self.picker.is_some() {
             match m.kind {

@@ -140,11 +140,15 @@ axis go to its last slice or volume. `Esc` cancels.
 `'` puts a 5×5 grid over the active pane (the zoomed view, in the zoom view), with a label on each of its 36
 intersections: `a` to `z` then `0` to `9`, left to right and top to bottom, so the top-left corner is always `a` and
 the bottom-right `9`. Press a label and the cursor moves there at once (the other panes follow). The grid then
-covers only the cells around that point, with new labels, so the next key places the cursor more precisely. The
-pane stays as it is while the labels have room (usually for the first pick). Once they would crowd, it zooms in
-around your pick, which stays where it is on screen unless the grid needs to shift to fit. Each zoom usually lasts
-two picks, and the pane goes back to how it was when jump mode ends. A 256-voxel slice takes about five keys (six at
-most) to reach any single voxel.
+covers only the cells around that point, with new labels, so the next key places the cursor more precisely. A
+256-voxel slice takes about five keys (six at most) to reach any single voxel.
+
+The pane itself never moves. Once its labels would crowd (usually from the second pick), a **magnifier** opens
+beside it, over the other panes (in the zoom view, over the sidebar). The magnifier shows the grid enlarged, with
+its labels, while the pane keeps its view and outlines the area the magnifier shows. The magnifier zooms in further
+as the grid narrows, usually every other pick. Clicking in it puts the cursor on that spot. It closes when jump
+mode ends, and the other panes come back. If there's no room beside the pane (only one pane shown, or a narrow zoom
+view), the pane magnifies in place instead and goes back to how it was when jump mode ends.
 
 Jump mode ends by itself when no key comes for 5 seconds after a pick (`--jump-timeout MS` changes this), leaving
 the cursor where it is; the first grid waits until you press something. `Enter` (or `'` again) ends it at once,

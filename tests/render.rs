@@ -1703,7 +1703,7 @@ fn jump_mode_ends_by_itself_after_a_pick_and_on_a_click() {
 }
 
 #[test]
-fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_view_magnifies_as_it_narrows() {
+fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_magnifier_takes_the_sidebar() {
     let mut a = app(1);
     press(&mut a, "z");
     drawn(&a);
@@ -1713,19 +1713,26 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_view_magnifies_as_i
     press(&mut a, "'");
     let g = a.jump.as_ref().unwrap().grid;
     assert!((g.region.x0 - r.x0.max(0.0)).abs() < 1e-9 && (g.region.x1 - r.x1.min(24.0)).abs() < 1e-9);
-    // the first pick leaves the view as it is: its labels still have room
+    // the first pick: the labels still have room on the view
     press(&mut a, "o");
     drawn(&a);
     assert_eq!(main_view(&a).region, r);
-    // the next ones magnify it (more than the zoom set), once the labels would crowd
+    assert!(a.hits.borrow().jump_mag.is_none());
+    // the next would crowd them: the magnifier takes the sidebar, and the zoomed view stays as it is
     press(&mut a, "o");
     drawn(&a);
-    let m = main_view(&a);
-    assert!(m.region.width() < r.width() * 0.9, "{:?} vs {r:?}", m.region);
-    // and when jump mode ends it goes back
+    assert_eq!(main_view(&a).region, r);
+    {
+        let h = a.hits.borrow();
+        let (m, _) = h.jump_mag.expect("the magnifier is open");
+        assert!(m.x >= main_view(&a).pane.right(), "beside the view: {m:?}");
+        assert!(h.zoom_thumb.is_none(), "in place of the overview");
+    }
+    // when jump mode ends the sidebar is back
     press(&mut a, "Enter");
     drawn(&a);
-    assert!((main_view(&a).region.width() - r.width()).abs() < 1e-9);
+    assert_eq!(main_view(&a).region, r);
+    assert!(a.hits.borrow().jump_mag.is_none() && a.hits.borrow().zoom_thumb.is_some());
     assert_eq!(a.zoom, Some(Plane::Axial));
 }
 
@@ -1766,35 +1773,114 @@ fn quote_again_ends_jump_mode_and_alt_letters_are_not_labels() {
     assert!(a.jump.as_ref().unwrap().history.is_empty());
 }
 
-#[test]
-fn jump_mode_keeps_the_pane_still_until_its_labels_would_crowd() {
-    // a 200×200 axial slice in the three-pane layout
+/// A 200×200×20 volume: an axial slice big enough for jump mode's magnifier to open.
+fn big_app() -> App {
     let dir = tempfile::tempdir().unwrap();
     let s = Spec::new([200, 200, 20, 1], DType::I16, synth::diag([200, 200, 20], [-100.0, 100.0, 10.0]));
     let p = synth::write_phantom(&dir.path().join("big.nii"), &s).unwrap();
+    let mut v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    v.path = "data/big.nii".into();
     let mut a = App::new("big.nii".into(), ColorMode::TrueColor, 2.0);
-    a.set_volume(Box::new(Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap()));
-    let axial = |a: &App| {
-        draw_once(a, 160, 60);
-        let h = a.hits.borrow();
-        let g = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap().2.unwrap();
-        (g.x0, g.y0, g.w, g.h)
-    };
-    let fit = axial(&a);
+    a.set_volume(Box::new(v));
+    a
+}
+
+/// Drawn at 160×60: the axial pane (its rect and image geometry), the planes shown, and the magnifier's rect.
+#[allow(clippy::type_complexity)]
+fn jump_layout(a: &App) -> ((ratatui::layout::Rect, (f64, f64, f64, f64)), Vec<Plane>, Option<ratatui::layout::Rect>) {
+    draw_once(a, 160, 60);
+    let h = a.hits.borrow();
+    let (_, r, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).copied().unwrap();
+    let g = g.unwrap();
+    ((r, (g.x0, g.y0, g.w, g.h)), h.panes.iter().map(|p| p.0).collect(), h.jump_mag.map(|m| m.0))
+}
+
+#[test]
+fn jump_mode_opens_a_magnifier_beside_the_pane_once_its_labels_would_crowd() {
+    let mut a = big_app();
+    let (axial, planes, _) = jump_layout(&a);
+    assert_eq!(planes.len(), 3);
     press(&mut a, "'");
-    assert_eq!(axial(&a), fit, "the first grid");
+    assert_eq!(jump_layout(&a), (axial, planes.clone(), None), "the first grid");
     press(&mut a, "o");
-    assert_eq!(axial(&a), fit, "the first pick: the labels have room");
+    assert_eq!(jump_layout(&a), (axial, planes.clone(), None), "the first pick: the labels have room");
+    // the second would crowd them: the magnifier opens over the other panes, and the axial pane stays as it was
     press(&mut a, "o");
-    let m = axial(&a);
-    assert!(m.2 > fit.2 * 1.5, "the second pick magnifies: {m:?} vs {fit:?}");
-    // Backspace gets the view back with the grid; Enter, the view as it was
+    let (at, shown, mag) = jump_layout(&a);
+    assert_eq!(at, axial);
+    let m = mag.expect("the magnifier is open");
+    assert!(!m.intersects(axial.0), "{m:?} beside {:?}", axial.0);
+    assert!(shown.len() < 3, "the panes under it are not drawn: {shown:?}");
+    // Backspace closes it with the grid it came with; Enter, too, and all three panes are back
     press(&mut a, "Backspace");
-    assert_eq!(axial(&a), fit);
+    assert_eq!(jump_layout(&a), (axial, planes.clone(), None));
     press(&mut a, "o");
-    assert_eq!(axial(&a), m);
+    assert_eq!(jump_layout(&a).2, Some(m));
     press(&mut a, "Enter");
-    assert_eq!(axial(&a), fit);
+    assert_eq!(jump_layout(&a), (axial, planes, None));
+}
+
+#[test]
+fn a_click_in_the_magnifier_puts_the_cursor_there_and_ends_jump_mode() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = big_app();
+    press(&mut a, "' o o");
+    jump_layout(&a);
+    let (m, g) = a.hits.borrow().jump_mag.unwrap();
+    let (col, row) = (m.x + m.width / 2 + 3, m.y + m.height / 2 - 2);
+    let want = g.voxel(col, row);
+    mouse(&mut a, K::Down(MouseButton::Left), col, row);
+    assert!(a.jump.is_none());
+    assert_eq!(Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological), want);
+    // no drag goes on from it, and a second click is not a double-click
+    let at = a.cursor;
+    mouse(&mut a, K::Drag(MouseButton::Left), col + 5, row + 3);
+    assert_eq!(a.cursor, at);
+    assert!(a.last_click.is_none());
+}
+
+#[test]
+fn with_no_room_beside_it_the_pane_magnifies_in_place() {
+    let mut a = big_app();
+    a.visible = [true, false, false];
+    let (axial, _, _) = jump_layout(&a);
+    press(&mut a, "'");
+    // pick until the labels would crowd: never a magnifier, the pane itself magnifies
+    let mut magnified = false;
+    for _ in 0..4 {
+        press(&mut a, "o");
+        let (at, _, mag) = jump_layout(&a);
+        assert!(mag.is_none());
+        magnified |= at.1.2 > axial.1.2 * 1.5;
+    }
+    assert!(a.jump.is_some() && magnified);
+    press(&mut a, "Enter");
+    assert_eq!(jump_layout(&a).0, axial);
+}
+
+#[test]
+fn with_images_the_magnifier_is_an_image_too_and_the_screen_is_redrawn_when_it_closes() {
+    let mut a = big_app();
+    with_iterm2(&mut a);
+    press(&mut a, "' o o");
+    let before = images(&a, 160, 60).len();
+    assert!(a.hits.borrow().jump_mag.is_some());
+    assert!(before >= 2, "the pane and the magnifier: {before}");
+    a.clear = false;
+    press(&mut a, "Enter");
+    assert!(a.clear, "the images under the magnifier are sent again");
+    // a jump that never opened the magnifier doesn't redraw everything
+    jump_layout(&a);
+    a.clear = false;
+    press(&mut a, "' o Enter");
+    assert!(!a.clear);
+}
+
+#[test]
+fn snapshot_jump_magnifier() {
+    let mut a = big_app();
+    press(&mut a, "' o o");
+    insta::assert_snapshot!(frame(&a, 160, 50));
 }
 
 #[test]

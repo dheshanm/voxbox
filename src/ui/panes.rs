@@ -11,10 +11,10 @@ use crate::app::{App, ImageGeom, Jump};
 use crate::render::Plane;
 use crate::render::cmap;
 use crate::render::fit::Fit;
-use crate::render::gfx::{Job, place, slot};
+use crate::render::gfx::{JUMP_SLOT, Job, place, slot};
 use crate::render::glyphs;
 use crate::render::halfblock::SliceView;
-use crate::render::jump::{self, JumpGrid};
+use crate::render::jump::{self, JumpGrid, JumpMark};
 use crate::render::layer::Overlay;
 use crate::render::slice;
 use crate::render::view::{Frame as ViewFrame, Region};
@@ -87,25 +87,41 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
 }
 
 /// Draw the planes where `arr` puts them; the info cell too when `info` (the caller may put something else there).
+///
+/// In jump mode, once the labels on the jump plane's pane would crowd, the magnifier takes the place of the panes
+/// (and info cell) beside it, and that pane keeps its view, showing only the grid's outline.
 pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, info: bool) {
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
-    for (p, r) in &arr.panes {
+    let jumping = app.jump.as_ref().and_then(|j| arr.panes.iter().find(|(p, _)| *p == j.plane).map(|(_, r)| (j, *r)));
+    let area = arr.panes.iter().map(|(_, r)| *r).chain(arr.info).reduce(|a, b| a.union(b));
+    let mag = jumping.zip(area).and_then(|((j, r), area)| magnifier(app, vol, j, area, r, Show::Fit));
+    let covered = |r: Rect| mag.is_some_and(|m| m.intersects(r));
+    for (p, r) in arr.panes.iter().filter(|(_, r)| !covered(*r)) {
         let title = pane_title(app, vol, *p, "");
         let active = *p == app.active && !app.meta_focus;
-        let drawn = draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), true, &mut jobs);
+        let jump = jumping
+            .filter(|(j, _)| j.plane == *p)
+            .map(|(j, _)| (j, if mag.is_some() { Role::Outline } else { Role::Labels }));
+        let drawn =
+            draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), true, jump, &mut jobs);
         hits.push((*p, *r, drawn.map(|d| d.geom)));
     }
+    let mag_hit = match (mag, jumping) {
+        (Some(m), Some((j, _))) => draw_magnifier(f, app, vol, j, m, &mut jobs).map(|g| (m, g)),
+        _ => None,
+    };
     {
         let mut h = app.hits.borrow_mut();
         h.panes = hits;
         h.zoom_main = None;
         h.zoom_thumb = None;
+        h.jump_mag = mag_hit;
     }
     if let Some(g) = app.graphics() {
         g.draw(f, &jobs);
     }
-    if let Some(r) = arr.info.filter(|_| info) {
+    if let Some(r) = arr.info.filter(|r| info && !covered(*r)) {
         let b = panel("info");
         let i = b.inner(r);
         f.render_widget(b, r);
@@ -134,8 +150,20 @@ pub struct Drawn {
     pub region: Region,
 }
 
+/// How a view shows jump mode's grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Role {
+    /// Lines and labels, magnifying in place once the labels would crowd.
+    Labels,
+    /// Lines and labels on a view already framed for them (the magnifier).
+    Magnifier,
+    /// Only the outline: the pane beside the magnifier, which keeps its view.
+    Outline,
+}
+
 /// Draw one view: border and title, its slice (half blocks right away, or a protocol-image job), orientation
 /// letters and, with `compass`, the diffusion gradient compass. `overview` outlines that region (thumbnail).
+/// `jump`: jump mode's grid, and how this view shows it.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_view<'a>(
     f: &mut Frame,
@@ -149,6 +177,7 @@ pub fn draw_view<'a>(
     overview: Option<Region>,
     slot: usize,
     compass: bool,
+    jump: Option<(&Jump, Role)>,
     jobs: &mut Vec<Job<'a>>,
 ) -> Option<Drawn> {
     let block = panel_focus(title, active);
@@ -159,13 +188,11 @@ pub fn draw_view<'a>(
     }
     let (ax, ay) = p.axes();
     let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
-    // jump mode's grid goes on this plane's main view, which magnifies once the labels would crowd
-    let jumping = app.jump.as_ref().filter(|j| j.plane == p && slot == crate::render::gfx::slot(p, false));
-    let show = match jumping {
-        Some(j) => jump_show(app, (w, h, sx, sy), i, show, j),
-        None => show,
+    let show = match jump {
+        Some((j, Role::Labels)) => jump_show(app, (w, h, sx, sy), i, show, j),
+        _ => show,
     };
-    let jump = jumping.map(|j| j.grid);
+    let jump = jump.map(|(j, role)| JumpMark { grid: j.grid, labels: role != Role::Outline });
     // image rect (cells), canvas (pixels) and pixel aspect
     let (rect, canvas, pa) = match app.graphics() {
         Some(g) => {
@@ -244,8 +271,8 @@ pub fn draw_view<'a>(
             jump,
         };
         f.render_widget(view, rect);
-        if let Some(g) = &jump {
-            jump_labels(f, app, g, &geom, rect);
+        if let Some(m) = jump.filter(|m| m.labels) {
+            jump_labels(f, app, &m.grid, &geom, rect);
         }
     }
     // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
@@ -299,6 +326,59 @@ fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show:
     let (z, c) = jump::view(&frame, z0, c0, grids, label);
     // unchanged: keep the view as it was (a fitted image keeps its own rect)
     if z == z0 && c == c0 { show } else { Show::Zoom(z, c) }
+}
+
+/// Smallest magnifier (cells, border included): room for a useful grid.
+pub const MAG_MIN: (u16, u16) = (24, 10);
+
+/// Where jump mode's magnifier `j` goes, if it is open: beside `pane` (the jump plane's, showing `show`) within
+/// `area`, once the labels on that pane would crowd and when there is room for it (see [`magnifier_rect`]).
+pub fn magnifier(app: &App, vol: &Volume, j: &Jump, area: Rect, pane: Rect, show: Show) -> Option<Rect> {
+    let (ax, ay) = j.plane.axes();
+    let c = &vol.canon;
+    let dims = (c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay]);
+    let i = inner(pane);
+    let crowded = i.width > 0 && i.height > 0 && jump_show(app, dims, i, show, j) != show;
+    crowded.then(|| magnifier_rect(area, pane)).flatten()
+}
+
+/// The largest part of `area` beside `pane` (left of, right of, above or below it, preferred in that order when as
+/// large), if at least [`MAG_MIN`].
+pub fn magnifier_rect(area: Rect, pane: Rect) -> Option<Rect> {
+    let (l, r) = (pane.x.max(area.x), pane.right().min(area.right()));
+    let (t, b) = (pane.y.max(area.y), pane.bottom().min(area.bottom()));
+    [
+        Rect { width: l.saturating_sub(area.x), ..area },
+        Rect { x: r, width: area.right().saturating_sub(r), ..area },
+        Rect { height: t.saturating_sub(area.y), ..area },
+        Rect { y: b, height: area.bottom().saturating_sub(b), ..area },
+    ]
+    .into_iter()
+    .filter(|s| s.width >= MAG_MIN.0 && s.height >= MAG_MIN.1)
+    // the largest; of equals, the first (left, right, above, below)
+    .min_by_key(|s| std::cmp::Reverse(s.area()))
+}
+
+/// Draw jump mode's magnifier into `r`: the jump plane, framed so its grid's labels have room, titled with how far
+/// it is magnified. Its image geometry, for the mouse.
+pub fn draw_magnifier<'a>(
+    f: &mut Frame,
+    app: &'a App,
+    vol: &'a Volume,
+    j: &Jump,
+    r: Rect,
+    jobs: &mut Vec<Job<'a>>,
+) -> Option<ImageGeom> {
+    let (ax, ay) = j.plane.axes();
+    let c = &vol.canon;
+    let show = jump_show(app, (c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay]), inner(r), Show::Fit, j);
+    let z = match show {
+        Show::Fit => 1.0,
+        Show::Zoom(z, _) => z,
+    };
+    let title = format!("jump · ×{}", super::zoom::zoom_label(z));
+    let jump = Some((j, Role::Magnifier));
+    draw_view(f, app, vol, j.plane, r, &title, true, show, None, JUMP_SLOT, false, jump, jobs).map(|d| d.geom)
 }
 
 /// Jump mode's labels as text over a half-block image (a pixel font can't be read at two pixels per cell): one
@@ -419,4 +499,26 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
         lines.push(Line::from(vec![k("descrip"), Span::styled(h.descrip.clone(), theme::dim())]));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_magnifier_takes_the_largest_strip_beside_the_pane_if_big_enough() {
+        let area = Rect::new(0, 0, 160, 60);
+        // three panes in a row, the middle one jumping: the two sides are as wide; the earlier (left) wins a tie
+        assert_eq!(magnifier_rect(area, Rect::new(53, 0, 54, 60)), Some(Rect::new(0, 0, 53, 60)));
+        // the left pane jumping: everything right of it
+        assert_eq!(magnifier_rect(area, Rect::new(0, 0, 53, 60)), Some(Rect::new(53, 0, 107, 60)));
+        // a 2×2 grid, top-left jumping: the right column and the bottom row are as big; right wins (earlier)
+        assert_eq!(magnifier_rect(area, Rect::new(0, 0, 80, 30)), Some(Rect::new(80, 0, 80, 60)));
+        // bottom-right of a tall stack: above it
+        assert_eq!(magnifier_rect(area, Rect::new(0, 40, 160, 20)), Some(Rect::new(0, 0, 160, 40)));
+        // the pane fills the area, or what's left is too small
+        assert_eq!(magnifier_rect(area, area), None);
+        assert_eq!(magnifier_rect(area, Rect::new(0, 0, 140, 60)), None);
+        assert_eq!(magnifier_rect(area, Rect::new(0, 0, 160, 52)), None);
+    }
 }

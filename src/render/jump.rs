@@ -24,6 +24,14 @@ pub const FILL: f64 = 0.85;
 
 const _: () = assert!(LABELS.len() == (CELLS + 1) * (CELLS + 1));
 
+/// How a view shows jump mode's grid: whole, with its lines and labels, or (on the pane beside the magnifier, see
+/// `ui::panes`) only its outline, showing where the magnifier looks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JumpMark {
+    pub grid: JumpGrid,
+    pub labels: bool,
+}
+
 /// A grid over `region` of a `w`×`h` slice. The region always lies on the slice.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JumpGrid {

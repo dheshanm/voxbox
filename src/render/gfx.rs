@@ -17,7 +17,7 @@ use ratatui_image::{Image, Resize};
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
-use super::jump::JumpGrid;
+use super::jump::JumpMark;
 use super::layer::{BaseStyle, Layer, Overlay};
 use super::raster::Raster;
 use super::slice::{self, Slice};
@@ -233,7 +233,7 @@ struct Key {
     radiological: bool,
     crosshair: bool,
     smooth: bool,
-    jump: Option<[u64; 4]>,
+    jump: Option<([u64; 4], bool)>,
     /// `Layers::generation`: any change to the layers redraws.
     layers: u64,
 }
@@ -243,8 +243,11 @@ struct Cached {
     proto: Option<Protocol>,
 }
 
-/// Cache slots: each plane's main view and its overview thumbnail.
-pub const SLOTS: usize = 6;
+/// Cache slots: each plane's main view and its overview thumbnail, then jump mode's magnifier.
+pub const SLOTS: usize = 7;
+
+/// The slot of jump mode's magnifier (see `ui::panes`).
+pub const JUMP_SLOT: usize = 6;
 
 pub fn slot(plane: Plane, thumbnail: bool) -> usize {
     plane.index() * 2 + thumbnail as usize
@@ -301,7 +304,7 @@ pub struct Look {
 pub struct Marks {
     pub cursor: Option<(usize, usize)>,
     pub overview: Option<Region>,
-    pub jump: Option<JumpGrid>,
+    pub jump: Option<JumpMark>,
 }
 
 /// Draw `region` of a slice into a `cw`×`ch` RGB canvas: resampled and coloured, then the overview box and the
@@ -322,7 +325,7 @@ pub fn paint(
 }
 
 /// `paint`, with layers drawn over the slice (under the overview box and crosshair), and the jump grid: its lines
-/// under the crosshair, its labels (about a terminal cell each, from the font width) over everything.
+/// (or outline) under the crosshair, its labels (about a terminal cell each, from the font width) over everything.
 pub fn paint_with(
     s: &Slice,
     canvas: (usize, usize),
@@ -343,14 +346,14 @@ pub fn paint_with(
     if let Some(b) = overview {
         r.overview_box(b, cmap.box_color(), (th * 2).max(2));
     }
-    if let Some(g) = &jump {
-        r.jump_grid(g, cmap.box_color(), th);
+    if let Some(m) = &jump {
+        r.jump_mark(m, cmap.box_color(), th);
     }
     if let Some(c) = cursor {
         r.crosshair(c, cmap.crosshair(), th);
     }
-    if let Some(g) = &jump {
-        r.jump_labels(g, cmap.box_color(), [0, 0, 0], super::glyphs::label_scale(font_w));
+    if let Some(m) = jump.filter(|m| m.labels) {
+        r.jump_labels(&m.grid, cmap.box_color(), [0, 0, 0], super::glyphs::label_scale(font_w));
     }
     let mut img = RgbImage::new(cw as u32, ch as u32);
     for (i, p) in r.px.iter().enumerate() {
@@ -379,7 +382,7 @@ pub struct Job<'a> {
     pub crosshair: bool,
     pub smooth: bool,
     /// Jump mode's grid, on the view it is over.
-    pub jump: Option<JumpGrid>,
+    pub jump: Option<JumpMark>,
     /// Layers over the base, and their `Layers::generation`.
     pub layers: &'a [Layer],
     pub layers_gen: u64,
@@ -419,7 +422,7 @@ impl Gfx {
             radiological: j.radiological,
             crosshair: j.crosshair,
             smooth: j.smooth,
-            jump: j.jump.map(|g| g.region.bits()),
+            jump: j.jump.map(|m| (m.grid.region.bits(), m.labels)),
             layers: j.layers_gen,
         }
     }

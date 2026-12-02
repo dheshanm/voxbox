@@ -2,7 +2,7 @@
 
 use voxbox::render::cmap::{Colormap, Window};
 use voxbox::render::gfx::{Look, Marks, paint_with};
-use voxbox::render::jump::{CELLS, FILL, JumpGrid, LABELS, view};
+use voxbox::render::jump::{CELLS, FILL, JumpGrid, JumpMark, LABELS, view};
 use voxbox::render::slice::Slice;
 use voxbox::render::view::{Frame, Region};
 
@@ -173,7 +173,7 @@ fn the_grid_and_its_labels_are_drawn_into_images() {
     let canvas = (200, 200);
     let plain = paint_with(&s, canvas, region, look, Marks::default(), None, 10);
     let g = whole(100, 100);
-    let marks = Marks { jump: Some(g), ..Marks::default() };
+    let marks = Marks { jump: Some(JumpMark { grid: g, labels: true }), ..Marks::default() };
     let img = paint_with(&s, canvas, region, look, marks, None, 10);
     let box_c = Colormap::Gray.box_color();
     // the middle of a cell is untouched
@@ -190,4 +190,23 @@ fn the_grid_and_its_labels_are_drawn_into_images() {
     // labels at the corners are pulled onto the canvas
     assert_eq!(img.get_pixel(0, 0).0, box_c);
     assert_eq!(img.get_pixel(199, 199).0, box_c);
+}
+
+#[test]
+fn beside_the_magnifier_only_the_grid_outline_is_drawn() {
+    let s = Slice { w: 100, h: 100, sx: 1.0, sy: 1.0, px: vec![0.5; 100 * 100] };
+    let region = Region { x0: 0.0, x1: 100.0, y0: 0.0, y1: 100.0 };
+    let look = Look { window: Window { lo: 0.0, hi: 1.0 }, cmap: Colormap::Gray, smooth: false };
+    let canvas = (200, 200);
+    let plain = paint_with(&s, canvas, region, look, Marks::default(), None, 10);
+    // the grid over voxels 20..60 = pixels 40..120
+    let g = JumpGrid::new(Region { x0: 20.0, x1: 60.0, y0: 20.0, y1: 60.0 }, 100, 100);
+    let marks = Marks { jump: Some(JumpMark { grid: g, labels: false }), ..Marks::default() };
+    let img = paint_with(&s, canvas, region, look, marks, None, 10);
+    // its edge is boxed; inside, no grid lines (x = 28 voxels = 56 px) and no labels: the image as it was
+    assert_ne!(img.get_pixel(40, 80).0, plain.get_pixel(40, 80).0);
+    for (x, y) in [(56, 80), (80, 80), (56, 56)] {
+        assert_eq!(img.get_pixel(x, y), plain.get_pixel(x, y), "({x}, {y})");
+    }
+    assert!(!img.pixels().any(|p| p.0 == [0, 0, 0]), "no label ink");
 }

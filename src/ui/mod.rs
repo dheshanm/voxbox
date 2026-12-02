@@ -43,6 +43,8 @@ pub fn draw(f: &mut Frame, app: &App) {
     {
         let mut h = app.hits.borrow_mut();
         h.keys.clear();
+        // set again by whichever layout draws the magnifier
+        h.jump_mag = None;
         h.picker_rows.clear();
         h.picker_crumbs.clear();
         h.layer_dots.clear();

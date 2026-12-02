@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::panes::{Show, draw_view, num, pane_title};
+use super::panes::{Role, Show, draw_magnifier, draw_view, magnifier, num, pane_title};
 use super::{panel, theme};
 use crate::app::{App, ViewHit};
 use crate::render::Plane;
@@ -30,13 +30,22 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     let title = pane_title(app, vol, p, &format!(" · ×{}", zoom_label(z)));
     let active = !app.meta_focus;
     let center = app.zoom_center(p);
-    let main =
-        draw_view(f, app, vol, p, main_r, &title, active, Show::Zoom(z, center), None, slot(p, false), true, &mut jobs);
+    let show = Show::Zoom(z, center);
+    // jump mode: once the labels would crowd, the magnifier takes the sidebar and the main view keeps its view
+    let jumping = app.jump.as_ref().filter(|j| j.plane == p);
+    let mag = jumping.and_then(|j| magnifier(app, vol, j, body, main_r, show));
+    let jump = jumping.map(|j| (j, if mag.is_some() { Role::Outline } else { Role::Labels }));
+    let main = draw_view(f, app, vol, p, main_r, &title, active, show, None, slot(p, false), true, jump, &mut jobs);
+    let mag_hit = match (mag, jumping) {
+        (Some(m), Some(j)) => draw_magnifier(f, app, vol, j, m, &mut jobs).map(|g| (m, g)),
+        _ => None,
+    };
     let mut hits = app.hits.borrow_mut();
     hits.panes = vec![(p, main_r, main.map(|d| d.geom))];
     hits.zoom_main = main.map(|d| ViewHit { plane: p, pane: main_r, geom: d.geom, frame: d.frame, region: d.region });
     hits.zoom_thumb = None;
-    if let (Some(side), Some(main)) = (side, main) {
+    hits.jump_mag = mag_hit;
+    if let (Some(side), Some(main)) = (side.filter(|s| mag.is_none_or(|m| !m.intersects(*s))), main) {
         // thumbnail tall enough for the slice's shape at the sidebar's width (cells are ~2:1), within limits
         let (ax, ay) = p.axes();
         let (wmm, hmm) =
@@ -47,8 +56,21 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         let th = want.clamp(8, (body.height * 3 / 5).max(8)).min(side.height.saturating_sub(7).max(5));
         let [thumb_r, info_r] = Layout::vertical([Constraint::Length(th), Constraint::Min(0)]).areas(side);
         let overview = (z > 1.0 + 1e-9).then_some(main.region);
-        let thumb =
-            draw_view(f, app, vol, p, thumb_r, "overview", false, Show::Fit, overview, slot(p, true), false, &mut jobs);
+        let thumb = draw_view(
+            f,
+            app,
+            vol,
+            p,
+            thumb_r,
+            "overview",
+            false,
+            Show::Fit,
+            overview,
+            slot(p, true),
+            false,
+            None,
+            &mut jobs,
+        );
         hits.zoom_thumb =
             thumb.map(|d| ViewHit { plane: p, pane: thumb_r, geom: d.geom, frame: d.frame, region: d.region });
         if info_r.height >= 3 {
