@@ -83,6 +83,10 @@ pub struct Args {
     #[arg(long)]
     pub smooth: bool,
 
+    /// How long jump mode (`'`) waits for the next label after a pick before it ends, in milliseconds.
+    #[arg(long, value_name = "MS", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(100..=10_000))]
+    pub jump_timeout: u64,
+
     /// Don't capture the mouse (keeps the terminal's own text selection; no click/scroll/drag in voxbox).
     #[arg(long)]
     pub no_mouse: bool,

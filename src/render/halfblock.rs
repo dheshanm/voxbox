@@ -7,6 +7,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 
 use super::cmap::{self, ColorMode, Colormap, Window};
+use super::jump::JumpGrid;
 use super::layer::Overlay;
 use super::raster::Raster;
 use super::slice::Slice;
@@ -27,6 +28,8 @@ pub struct SliceView<'a> {
     pub overview: Option<Region>,
     /// Layers drawn over the slice.
     pub overlay: Option<Overlay<'a>>,
+    /// Jump mode's grid lines (its labels are text, drawn over the widget by the caller).
+    pub jump: Option<JumpGrid>,
 }
 
 impl SliceView<'_> {
@@ -39,6 +42,9 @@ impl SliceView<'_> {
         }
         if let Some(b) = self.overview {
             r.overview_box(b, self.cmap.box_color(), 1);
+        }
+        if let Some(g) = &self.jump {
+            r.jump_grid(g, self.cmap.box_color(), 1);
         }
         if let Some(c) = self.crosshair {
             r.crosshair(c, self.cmap.crosshair(), 1);

@@ -9,9 +9,11 @@ use ratatui::widgets::{Block, Paragraph};
 use super::{panel, panel_focus, theme};
 use crate::app::{App, ImageGeom};
 use crate::render::Plane;
+use crate::render::cmap;
 use crate::render::fit::Fit;
 use crate::render::gfx::{Job, place, slot};
 use crate::render::halfblock::SliceView;
+use crate::render::jump::{self, JumpGrid};
 use crate::render::layer::Overlay;
 use crate::render::slice;
 use crate::render::view::{Frame as ViewFrame, Region};
@@ -156,6 +158,13 @@ pub fn draw_view<'a>(
     }
     let (ax, ay) = p.axes();
     let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
+    // jump mode's grid goes on this plane's main view, which magnifies as the grid narrows
+    let jump = app.jump.as_ref().filter(|j| j.plane == p && slot == crate::render::gfx::slot(p, false));
+    let jump = jump.map(|j| j.grid);
+    let show = match jump {
+        Some(g) => jump_show(app, (w, h, sx, sy), i, show, &g),
+        None => show,
+    };
     // image rect (cells), canvas (pixels) and pixel aspect
     let (rect, canvas, pa) = match app.graphics() {
         Some(g) => {
@@ -204,6 +213,7 @@ pub fn draw_view<'a>(
             radiological: app.radiological,
             crosshair: app.crosshair,
             smooth: app.smooth,
+            jump,
             layers: app.layers.list(),
             layers_gen: app.layers.generation(),
             base_style: app.layers.base(),
@@ -230,8 +240,12 @@ pub fn draw_view<'a>(
                 radiological: app.radiological,
                 smooth: app.smooth,
             }),
+            jump,
         };
         f.render_widget(view, rect);
+        if let Some(g) = &jump {
+            jump_labels(f, app, g, &geom, rect);
+        }
     }
     // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
     let (l, rr, t, b) = p.labels(app.radiological);
@@ -253,6 +267,49 @@ pub fn draw_view<'a>(
         }
     }
     Some(Drawn { geom, frame, region })
+}
+
+/// How a view shows while jump mode's grid `g` is on it: as asked, or magnified so the grid spans
+/// `jump::FILL` of it (see `jump::magnify`). `i` is the pane inside its border.
+fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show: Show, g: &JumpGrid) -> Show {
+    // the canvas a zoomed view gets (the whole pane, less the letters' margin with images)
+    let frame = match app.graphics() {
+        Some(gx) => {
+            let area = i.inner(Margin { horizontal: 1, vertical: 1 });
+            let (fw, fh) = gx.font();
+            let (cw, ch) = (area.width as usize * fw as usize, area.height as usize * fh as usize);
+            ViewFrame { w, h, sx, sy, cw, ch, pa: 1.0 }
+        }
+        None => ViewFrame { w, h, sx, sy, cw: i.width as usize, ch: i.height as usize * 2, pa: app.cell_aspect / 2.0 },
+    };
+    if frame.cw == 0 || frame.ch == 0 {
+        return show;
+    }
+    let z0 = match show {
+        Show::Fit => 1.0,
+        Show::Zoom(z, _) => z,
+    };
+    match jump::magnify(&frame, z0, g) {
+        Some((z, c)) => Show::Zoom(z, c),
+        None => show,
+    }
+}
+
+/// Jump mode's labels as text over a half-block image (a pixel font can't be read at two pixels per cell): one
+/// cell each, at its intersection, kept inside the image `rect`.
+fn jump_labels(f: &mut Frame, app: &App, g: &JumpGrid, geom: &ImageGeom, rect: Rect) {
+    let st =
+        Style::new().fg(Color::Black).bg(cmap::term_color(app.cmap.box_color(), app.mode)).add_modifier(Modifier::BOLD);
+    let buf = f.buffer_mut();
+    for (c, (x, y)) in g.points() {
+        let col = (geom.x0 + x / geom.sw as f64 * geom.w).floor();
+        let row = (geom.y0 + y / geom.sh as f64 * geom.h).floor();
+        let col = (col.max(rect.x as f64) as u16).min(rect.right().saturating_sub(1));
+        let row = (row.max(rect.y as f64) as u16).min(rect.bottom().saturating_sub(1));
+        if let Some(cell) = buf.cell_mut((col, row)) {
+            cell.set_char(c).set_style(st);
+        }
+    }
 }
 
 pub fn num(v: f64) -> String {

@@ -66,6 +66,7 @@ fn named(word: &str) -> Option<KeyEvent> {
         "Tab" => KeyCode::Tab,
         "Esc" => KeyCode::Esc,
         "Enter" => KeyCode::Enter,
+        "Backspace" => KeyCode::Backspace,
         "Space" => KeyCode::Char(' '),
         "PgUp" => KeyCode::PageUp,
         "PgDn" => KeyCode::PageDown,

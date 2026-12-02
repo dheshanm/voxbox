@@ -367,8 +367,18 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         Some(v) => panes::cursor_spans(app, v),
         None => vec![],
     };
-    // in priority order: hints are dropped from the end until the line fits ("? help" always stays)
-    let mut hints: Vec<(&str, &str)> = if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
+    // in priority order: hints are dropped from the end until the line fits ("? help" always stays, except in jump
+    // mode, where every letter is a label)
+    let jumping = app.jump.is_some();
+    let tail: &[(&str, &str)] = if jumping { &[] } else { &[("?", "help"), ("q", "quit")] };
+    let mut hints: Vec<(&str, &str)> = if jumping {
+        let mut h = vec![("a–z 0–9", "pick")];
+        if app.jump.as_ref().is_some_and(|j| !j.history.is_empty()) {
+            h.push(("Backspace", "back"));
+        }
+        h.extend([("Enter '", "done"), ("Esc", "cancel")]);
+        h
+    } else if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
         let mut h = vec![("↑↓", "select"), ("Space", "show"), ("+ -", "opacity")];
         if app.selected().is_some_and(|l| l.style.is_labels()) {
             h.extend([("e", "outline"), ("T", "table")]);
@@ -391,7 +401,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     } else if app.vol.is_none() {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
-        let mut h = vec![("Tab", "pane"), ("↑↓", "slice"), (":", "go to")];
+        let mut h = vec![("Tab", "pane"), ("↑↓", "slice"), (":", "go to"), ("'", "jump")];
         let base_4d = app.vol.as_ref().is_some_and(|v| v.nt > 1);
         if base_4d || app.selected().is_some_and(|l| l.vol.nt > 1) {
             h.push(("←→", "volume"));
@@ -423,7 +433,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     };
     let spans_of = |hs: &[(&str, &str)]| {
         let mut v: Vec<Span> = Vec::new();
-        for (k, d) in hs.iter().chain([("?", "help"), ("q", "quit")].iter()) {
+        for (k, d) in hs.iter().chain(tail) {
             v.push(Span::styled(format!(" {k}"), theme::key()));
             v.push(Span::styled(format!(" {d}"), theme::dim()));
         }
@@ -443,7 +453,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         let mut hits = app.hits.borrow_mut();
         let mut x = x0;
         let mut v: Vec<Span> = Vec::new();
-        for (k, d) in hints.iter().chain([("?", "help"), ("q", "quit")].iter()) {
+        for (k, d) in hints.iter().chain(tail) {
             v.push(keys::label(" ".into(), theme::key(), None, &mut x, r.y, &mut hits.keys));
             v.extend(keys::keys(k, theme::key(), &mut x, r.y, &mut hits.keys));
             v.push(keys::label(" ".into(), theme::dim(), None, &mut x, r.y, &mut hits.keys));
@@ -475,6 +485,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("← →  h l", "volume (selected layer, 4D)"),
             ("[ ]", "±10 volumes"),
             (":", "go to voxel i j k [t]"),
+            ("'", "jump: pick labels on a grid"),
             ("n p", "next / previous file"),
             ("o", "pick a file, or browse"),
             ("click, drag", "put the cursor there"),

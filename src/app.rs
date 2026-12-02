@@ -10,6 +10,7 @@ use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Colormap, Window};
 use crate::render::gfx::Gfx;
+use crate::render::jump::JumpGrid;
 use crate::render::layer::{Kind, Layer, LayerSpec, LayerT, Layers, Style};
 use crate::render::view::{Frame, Region};
 use crate::vol::Volume;
@@ -195,6 +196,24 @@ pub struct Goto {
     pub note: Option<String>,
 }
 
+/// Jump mode (`'`): a labelled grid over one view. Each label pressed moves the cursor there at once and narrows the
+/// grid around it; [`App::tick`] ends it once no key has come for `App::jump_timeout`.
+#[derive(Debug, Clone)]
+pub struct Jump {
+    /// The plane whose main view the grid is over.
+    pub plane: Plane,
+    pub grid: JumpGrid,
+    /// The grid and the cursor before each pick, for Backspace.
+    pub history: Vec<(JumpGrid, [usize; 3])>,
+    /// The cursor before `'`, for Esc.
+    pub origin: [usize; 3],
+    /// When jump mode ends by itself; None until the first pick (the first grid waits).
+    pub deadline: Option<std::time::Instant>,
+}
+
+/// How long jump mode waits for the next label after a pick (`--jump-timeout`).
+pub const JUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
+
 /// `I J K` or `I J K T` for the go-to prompt: whole numbers separated by commas or spaces. I, J, K are voxel
 /// (slice) indices as stored in the file, T a volume index, all counted from 0.
 pub fn parse_goto(s: &str) -> Result<([usize; 3], Option<usize>), String> {
@@ -345,6 +364,10 @@ pub struct App {
     pub picker: Option<Picker>,
     /// The go-to prompt, if open.
     pub goto: Option<Goto>,
+    /// Jump mode, if on.
+    pub jump: Option<Jump>,
+    /// How long jump mode waits for the next label after a pick.
+    pub jump_timeout: std::time::Duration,
     /// A path, directory or glob typed in the picker, for the main loop to expand (`files::expand`), which then
     /// calls `on_expanded`.
     pub expand: Option<String>,
@@ -411,6 +434,8 @@ impl App {
             carry: None,
             picker: None,
             goto: None,
+            jump: None,
+            jump_timeout: JUMP_TIMEOUT,
             expand: None,
             want_listing: None,
             next_list_id: 0,
@@ -450,6 +475,7 @@ impl App {
         self.vol = Some(v);
         self.loading = None;
         self.error = None;
+        self.jump = None;
     }
 
     /// A load finished. Results of superseded loads, or of a load the user has already moved past (another file is
@@ -934,6 +960,81 @@ impl App {
             self.center_on_cursor(p);
         }
         self.goto = None;
+    }
+
+    /// `'`: jump mode on the active view (the zoomed one in the zoom view), its grid over the part of the slice in
+    /// view. That part comes from the zoom as it is now, not as it was last drawn: a zoom or pan key handled in the
+    /// same batch as `'` has not been drawn yet.
+    fn start_jump(&mut self) {
+        let Some(v) = &self.vol else { return };
+        let p = self.zoom.unwrap_or(self.active);
+        let (ax, ay) = p.axes();
+        let (w, h) = (v.canon.dims[ax], v.canon.dims[ay]);
+        let whole = Region { x0: 0.0, x1: w as f64, y0: 0.0, y1: h as f64 };
+        let region = match self.zoom {
+            Some(_) => {
+                let z = self.zooms[p.index()].factor;
+                self.main_view(p).map_or(whole, |m| m.frame.region(z, self.zoom_center(p)))
+            }
+            None => whole,
+        };
+        self.meta_focus = false;
+        self.jump = Some(Jump {
+            plane: p,
+            grid: JumpGrid::new(region, w, h),
+            history: Vec::new(),
+            origin: self.cursor,
+            deadline: None,
+        });
+    }
+
+    /// A key in jump mode: a label picks its intersection, Backspace takes the last pick back, Enter (or `'` again)
+    /// keeps the cursor where it is, Esc puts it back where it was. Other keys do nothing, and neither do labels
+    /// with Ctrl or Alt held.
+    fn jump_key(&mut self, k: KeyEvent, now: std::time::Instant) {
+        let Some(j) = self.jump.as_mut() else { return };
+        let Some(v) = &self.vol else {
+            self.jump = None;
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => {
+                self.cursor = j.origin;
+                self.jump = None;
+            }
+            KeyCode::Enter | KeyCode::Char('\'') => self.jump = None,
+            KeyCode::Backspace => {
+                if let Some((g, c)) = j.history.pop() {
+                    j.grid = g;
+                    self.cursor = c;
+                    j.deadline = (!j.history.is_empty()).then(|| now + self.jump_timeout);
+                }
+            }
+            KeyCode::Char(c) if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                let Some((pt, next)) = j.grid.pick(c) else { return };
+                let (x, y) = j.grid.voxel(pt);
+                j.history.push((j.grid, self.cursor));
+                j.grid = next;
+                j.deadline = Some(now + self.jump_timeout);
+                self.cursor = j.plane.from_xy(v.canon.dims, self.cursor, x, y, self.radiological);
+                if next.done() {
+                    self.jump = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// End jump mode if its time is up (the cursor stays where the last pick put it).
+    pub fn tick(&mut self, now: std::time::Instant) {
+        if self.jump.as_ref().is_some_and(|j| j.deadline.is_some_and(|d| now >= d)) {
+            self.jump = None;
+        }
+    }
+
+    /// How long until jump mode ends by itself, if it will.
+    pub fn jump_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.jump.as_ref()?.deadline.map(|d| d.saturating_duration_since(now))
     }
 
     fn close_picker(&mut self) {
@@ -1541,6 +1642,10 @@ impl App {
             self.goto_key(k);
             return;
         }
+        if self.jump.is_some() {
+            self.jump_key(k, std::time::Instant::now());
+            return;
+        }
         if self.picker.is_some() {
             self.picker_key(k);
             return;
@@ -1597,6 +1702,7 @@ impl App {
             KeyCode::Char('?') => self.show_help = true,
             KeyCode::Char('o') => self.open_picker(Purpose::Open),
             KeyCode::Char(':') if self.vol.is_some() => self.goto = Some(Goto::default()),
+            KeyCode::Char('\'') => self.start_jump(),
             KeyCode::Char('n') => self.step_file(1),
             KeyCode::Char('p') => self.step_file(-1),
             KeyCode::Tab => self.cycle(false),
@@ -1827,6 +1933,10 @@ impl App {
         }
         if self.goto.is_some() {
             return;
+        }
+        // a click or the wheel ends jump mode where it got to, then does what it always does
+        if self.jump.is_some() && !matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
+            self.jump = None;
         }
         if self.picker.is_some() {
             match m.kind {

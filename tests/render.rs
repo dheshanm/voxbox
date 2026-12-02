@@ -1621,3 +1621,150 @@ fn with_no_file_open_the_choices_are_buttons() {
     click_at(&mut a, ratatui::layout::Rect::new(x + 3, y as u16, 1, 1));
     assert!(a.picker.is_some(), "the picker opened");
 }
+
+// ---- jump mode ----
+
+/// The cursor in the axial pane's display coordinates (x right, y down, as drawn).
+fn axial_xy(a: &App) -> (usize, usize) {
+    Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological)
+}
+
+#[test]
+fn jump_mode_moves_the_cursor_with_every_label_and_narrows_the_grid() {
+    // the axial slice of the phantom is 24×28 voxels
+    let mut a = app(1);
+    let k = a.cursor[2];
+    press(&mut a, "'");
+    let j = a.jump.as_ref().expect("jump mode on");
+    assert_eq!((j.plane, j.grid.region.width(), j.grid.region.height()), (Plane::Axial, 24.0, 28.0));
+    assert!(j.deadline.is_none(), "the first grid waits");
+    let t0 = std::time::Instant::now();
+    a.tick(t0 + std::time::Duration::from_secs(60));
+    assert!(a.jump.is_some());
+    // the top-left label: the cursor is there at once, and the axial slice stays
+    press(&mut a, "a");
+    assert_eq!((axial_xy(&a), a.cursor[2]), ((0, 0), k));
+    assert!(a.jump.as_ref().unwrap().deadline.is_some());
+    // Backspace takes it back, Esc puts the cursor where it was before '
+    press(&mut a, "Backspace");
+    assert_eq!(a.cursor, a.jump.as_ref().unwrap().origin);
+    let start = a.cursor;
+    press(&mut a, "9");
+    assert_eq!(axial_xy(&a), (23, 27), "the bottom-right label: the last voxels");
+    press(&mut a, "Esc");
+    assert!(a.jump.is_none());
+    assert_eq!(a.cursor, start);
+    // three picks of the middle-ish label: each is finer, and the third is as fine as it gets, so it ends
+    press(&mut a, "' o");
+    assert_eq!(axial_xy(&a), (9, 11), "'o' is at (2/5 of 24, 2/5 of 28)");
+    press(&mut a, "o");
+    assert_eq!(axial_xy(&a), (8, 10));
+    assert!(a.jump.is_some());
+    press(&mut a, "o");
+    assert!(a.jump.is_none(), "the next grid would be under 2 voxels across");
+    // labels are not keys: q picks, it doesn't quit; Enter keeps the cursor
+    press(&mut a, "' q");
+    assert!(!a.quit && a.jump.is_some());
+    let at = a.cursor;
+    press(&mut a, "Enter");
+    assert!(a.jump.is_none() && !a.quit);
+    assert_eq!(a.cursor, at);
+}
+
+#[test]
+fn jump_mode_ends_by_itself_after_a_pick_and_on_a_click() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = app(1);
+    press(&mut a, "' h");
+    let at = a.cursor;
+    let now = std::time::Instant::now();
+    assert!(a.jump_wait(now).unwrap() <= a.jump_timeout);
+    a.tick(now);
+    assert!(a.jump.is_some(), "not yet");
+    a.tick(now + a.jump_timeout + std::time::Duration::from_millis(1));
+    assert!(a.jump.is_none());
+    assert_eq!(a.cursor, at, "the cursor stays where the pick put it");
+    // a click ends it too, and then puts the cursor where it was clicked as usual
+    press(&mut a, "'");
+    draw_once(&a, 120, 40);
+    let (c, r, _) = {
+        let h = a.hits.borrow();
+        let (_, _, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).copied().unwrap();
+        let g = g.unwrap();
+        (g.x0.floor() as u16, g.y0.floor() as u16, g)
+    };
+    mouse(&mut a, K::Down(MouseButton::Left), c, r);
+    assert!(a.jump.is_none());
+    assert_eq!(axial_xy(&a), (0, 0));
+    // no volume, no jump mode
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    press(&mut a, "'");
+    assert!(a.jump.is_none());
+}
+
+#[test]
+fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_view_magnifies_as_it_narrows() {
+    let mut a = app(1);
+    press(&mut a, "z");
+    drawn(&a);
+    press(&mut a, "+ + +");
+    drawn(&a);
+    let r = main_view(&a).region;
+    press(&mut a, "'");
+    let g = a.jump.as_ref().unwrap().grid;
+    assert!((g.region.x0 - r.x0.max(0.0)).abs() < 1e-9 && (g.region.x1 - r.x1.min(24.0)).abs() < 1e-9);
+    // after a pick the zoomed view shows more magnification than the zoom set, centred on the pick
+    press(&mut a, "o");
+    drawn(&a);
+    let m = main_view(&a);
+    assert!(m.region.width() < r.width() * 0.9, "{:?} vs {r:?}", m.region);
+    // and when jump mode ends it goes back
+    press(&mut a, "Enter");
+    drawn(&a);
+    assert!((main_view(&a).region.width() - r.width()).abs() < 1e-9);
+    assert_eq!(a.zoom, Some(Plane::Axial));
+}
+
+#[test]
+fn jump_mode_in_the_zoom_view_covers_the_zoom_as_it_is_not_as_last_drawn() {
+    let mut a = app(1);
+    press(&mut a, "z");
+    drawn(&a);
+    press(&mut a, "+ + +");
+    drawn(&a);
+    // a zoom key and ' in the same batch: no redraw between them
+    press(&mut a, "+ '");
+    let g = a.jump.as_ref().unwrap().grid.region;
+    press(&mut a, "Esc");
+    drawn(&a);
+    let r = main_view(&a).region;
+    let on = |lo: f64, hi: f64, n: f64| (lo.max(0.0), hi.min(n));
+    assert_eq!((g.x0, g.x1), on(r.x0, r.x1, 24.0), "{g:?} vs shown {r:?}");
+    assert_eq!((g.y0, g.y1), on(r.y0, r.y1, 28.0), "{g:?} vs shown {r:?}");
+}
+
+#[test]
+fn quote_again_ends_jump_mode_and_alt_letters_are_not_labels() {
+    let mut a = app(1);
+    press(&mut a, "' h");
+    let at = a.cursor;
+    press(&mut a, "'");
+    assert!(a.jump.is_none());
+    assert_eq!(a.cursor, at, "the cursor stays where the pick put it");
+    // ' on the first grid: off again, nothing moved
+    press(&mut a, "' '");
+    assert!(a.jump.is_none());
+    assert_eq!(a.cursor, at);
+    // Alt with a label picks nothing
+    press(&mut a, "'");
+    a.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+    assert_eq!(a.cursor, at);
+    assert!(a.jump.as_ref().unwrap().history.is_empty());
+}
+
+#[test]
+fn snapshot_jump_mode() {
+    let mut a = app(1);
+    press(&mut a, "'");
+    insta::assert_snapshot!(frame(&a, 120, 40));
+}

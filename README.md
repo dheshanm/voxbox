@@ -105,12 +105,12 @@ voxbox --detect                             # what your terminal supports
 | `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
-| `:` | go to voxel: type `i j k` (and `t` for 4D) | | |
+| `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window, double-click a
 pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
-options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--graphics`, `--no-mouse`
+options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--graphics`, `--no-mouse`, `--jump-timeout MS`
 (`voxbox --help` for all).
 
 **[User guide →](docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,

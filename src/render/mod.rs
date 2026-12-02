@@ -3,7 +3,9 @@
 pub mod cmap;
 pub mod fit;
 pub mod gfx;
+pub mod glyphs;
 pub mod halfblock;
+pub mod jump;
 pub mod layer;
 pub mod raster;
 pub mod resample;

@@ -63,6 +63,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
 | `--no-mouse` | keep the terminal's own text selection |
+| `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 1000) |
 | `--log PATH` | append a debug log (filter with `RUST_LOG`) |
 
 ### Formats
@@ -85,6 +86,7 @@ its on-disk (uncompressed) size in memory.
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `←` `→` / `h` `l`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
 | `:` | go to a voxel: type `i j k`, or `i j k t` for a 4D image, then `Enter` (see below) |
+| `'` | jump: put the cursor anywhere in the active pane by pressing labels on a grid (see below) |
 | `n` / `p` | next / previous file |
 | `o` | file picker: filter the files, browse folders (`Tab`), or enter a path or glob |
 | `x` / `X` | hide the active pane / show all panes |
@@ -132,6 +134,23 @@ press `Enter`: the cursor jumps there. The numbers are the ones the status line 
 in the file, counted from 0), the same as `--at vox:I,J,K`. For a 4D image a fourth number picks the volume, also
 from 0 (`48 60 32 12`); it applies to the selected layer when that is 4D, as `←` `→` do. Numbers past the end of an
 axis go to its last slice or volume. `Esc` cancels.
+
+### Jump to a spot
+
+`'` puts a 5×5 grid over the active pane (the zoomed view, in the zoom view), with a label on each of its 36
+intersections: `a` to `z` then `0` to `9`, left to right and top to bottom, so the top-left corner is always `a` and
+the bottom-right `9`. Press a label and the cursor moves there at once (the other panes follow). The grid then
+covers only the cells around that point, with new labels, so the next key places the cursor more precisely; once the
+grid gets small, the pane magnifies so the labels stay readable. A 256-voxel slice takes about five keys (six at
+most) to reach any single voxel.
+
+Jump mode ends by itself when no key comes for a second after a pick (`--jump-timeout MS` changes this), leaving
+the cursor where it is; the first grid waits until you press something. `Enter` (or `'` again) ends it at once,
+`Backspace` takes the last pick back, and `Esc` cancels and puts the cursor back where it was. While the grid is up,
+every letter and digit is a label, so `q` doesn't quit. A click ends jump mode and then does what it usually does.
+
+Once the next grid would be under 2 voxels across, there is nothing finer to pick, so jump mode ends with that pick
+straight away. That last pick can't be taken back with `Backspace`: to adjust it, press `'` and pick again.
 
 ## Zoom
 

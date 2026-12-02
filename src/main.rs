@@ -139,6 +139,7 @@ fn run(args: Args) -> Result<()> {
     app.smooth = args.smooth;
     app.cmap = args.cmap;
     app.start = args.startup();
+    app.jump_timeout = Duration::from_millis(args.jump_timeout);
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();
@@ -172,16 +173,20 @@ fn run(args: Args) -> Result<()> {
             }
             let ptick = if app.loading.is_some() || !app.layer_loads.is_empty() { &progress } else { &no_tick };
             let wake = settle.wait(Instant::now()).map_or_else(never, after);
+            // jump mode ends by itself once no key has come for a while
+            let jwake = app.jump_wait(Instant::now()).map_or_else(never, after);
             select! {
                 recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
                 recv(rx) -> m => if let Ok(m) = m { app.on_msg(m) },
                 recv(ptick) -> _ => {}
                 recv(wake) -> _ => {}
+                recv(jwake) -> _ => {}
             }
             // apply queued keys before redrawing, so held-down arrows don't lag behind
             while let Ok(ev) = key_rx.try_recv() {
                 handle(&mut app, &mut settle, ev);
             }
+            app.tick(Instant::now());
             if app.quit {
                 return Ok(());
             }
@@ -207,6 +212,8 @@ fn run(args: Args) -> Result<()> {
 
 fn handle(app: &mut App, settle: &mut Settle, ev: Event) {
     tracing::debug!("event {ev:?}");
+    // a key that comes after jump mode's time is up is an ordinary key, not a label of the grid that was showing
+    app.tick(Instant::now());
     match ev {
         Event::Key(k) if k.kind != KeyEventKind::Release => app.handle_key(k),
         Event::Mouse(m) => app.handle_mouse(m),

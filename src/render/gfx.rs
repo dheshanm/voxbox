@@ -17,6 +17,7 @@ use ratatui_image::{Image, Resize};
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
+use super::jump::JumpGrid;
 use super::layer::{BaseStyle, Layer, Overlay};
 use super::raster::Raster;
 use super::slice::{self, Slice};
@@ -232,6 +233,7 @@ struct Key {
     radiological: bool,
     crosshair: bool,
     smooth: bool,
+    jump: Option<[u64; 4]>,
     /// `Layers::generation`: any change to the layers redraws.
     layers: u64,
 }
@@ -294,11 +296,12 @@ pub struct Look {
     pub smooth: bool,
 }
 
-/// What is drawn on top: the crosshair at `cursor` (slice voxel coordinates) and the overview box.
+/// What is drawn on top: the crosshair at `cursor` (slice voxel coordinates), the overview box and the jump grid.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Marks {
     pub cursor: Option<(usize, usize)>,
     pub overview: Option<Region>,
+    pub jump: Option<JumpGrid>,
 }
 
 /// Draw `region` of a slice into a `cw`×`ch` RGB canvas: resampled and coloured, then the overview box and the
@@ -315,10 +318,11 @@ pub fn paint(
     overview: Option<Region>,
     font_w: u16,
 ) -> RgbImage {
-    paint_with(s, canvas, region, Look { window, cmap, smooth }, Marks { cursor, overview }, None, font_w)
+    paint_with(s, canvas, region, Look { window, cmap, smooth }, Marks { cursor, overview, jump: None }, None, font_w)
 }
 
-/// `paint`, with layers drawn over the slice (under the overview box and crosshair).
+/// `paint`, with layers drawn over the slice (under the overview box and crosshair), and the jump grid: its lines
+/// under the crosshair, its labels (about a terminal cell each, from the font width) over everything.
 pub fn paint_with(
     s: &Slice,
     canvas: (usize, usize),
@@ -329,7 +333,7 @@ pub fn paint_with(
     font_w: u16,
 ) -> RgbImage {
     let Look { window, cmap, smooth } = look;
-    let Marks { cursor, overview } = marks;
+    let Marks { cursor, overview, jump } = marks;
     let (cw, ch) = canvas;
     let mut r = Raster::new(s, region, cw, ch, window, cmap, smooth);
     let th = (font_w as i64 / 8).max(1); // ~1 px at 1×, 2 px on HiDPI
@@ -339,8 +343,14 @@ pub fn paint_with(
     if let Some(b) = overview {
         r.overview_box(b, cmap.box_color(), (th * 2).max(2));
     }
+    if let Some(g) = &jump {
+        r.jump_grid(g, cmap.box_color(), th);
+    }
     if let Some(c) = cursor {
         r.crosshair(c, cmap.crosshair(), th);
+    }
+    if let Some(g) = &jump {
+        r.jump_labels(g, cmap.box_color(), [0, 0, 0], (font_w as i64 + 2) / 5);
     }
     let mut img = RgbImage::new(cw as u32, ch as u32);
     for (i, p) in r.px.iter().enumerate() {
@@ -368,6 +378,8 @@ pub struct Job<'a> {
     pub radiological: bool,
     pub crosshair: bool,
     pub smooth: bool,
+    /// Jump mode's grid, on the view it is over.
+    pub jump: Option<JumpGrid>,
     /// Layers over the base, and their `Layers::generation`.
     pub layers: &'a [Layer],
     pub layers_gen: u64,
@@ -407,6 +419,7 @@ impl Gfx {
             radiological: j.radiological,
             crosshair: j.crosshair,
             smooth: j.smooth,
+            jump: j.jump.map(|g| g.region.bits()),
             layers: j.layers_gen,
         }
     }
@@ -428,7 +441,7 @@ impl Gfx {
             smooth: j.smooth,
         });
         let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
-        let marks = Marks { cursor: cur, overview: j.overview };
+        let marks = Marks { cursor: cur, overview: j.overview, jump: j.jump };
         let img = paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), fs.width);
         let size = Size::new(j.rect.width, j.rect.height);
         let proto = if picker.protocol_type() == ProtocolType::Iterm2 {

@@ -2,6 +2,8 @@
 //! renderer encodes it, the half-block renderer packs it two pixels per cell.
 
 use super::cmap::{Colormap, Window};
+use super::glyphs;
+use super::jump::JumpGrid;
 use super::layer::{Overlay, colorize, sample_canvas};
 use super::resample::resample_region;
 use super::slice::Slice;
@@ -178,6 +180,69 @@ impl Raster {
                 self.set(l + d, y, color);
                 self.set(r - d, y, color);
             }
+        }
+    }
+}
+
+impl Raster {
+    /// Jump mode: dim the slice outside the grid (when it covers less than the slice), then draw its lines, `th`
+    /// pixels thick, half-blended over the image so the anatomy under them still shows.
+    pub fn jump_grid(&mut self, g: &JumpGrid, color: [u8; 3], th: i64) {
+        self.overview_box(g.region, color, th);
+        let (ax, ay) = self.region.pixel_of(self.cw, self.ch, g.region.x0, g.region.y0);
+        let (bx, by) = self.region.pixel_of(self.cw, self.ch, g.region.x1, g.region.y1);
+        let (l, t, r, b) = (ax.round() as i64, ay.round() as i64, bx.round() as i64 - 1, by.round() as i64 - 1);
+        if r < l || b < t {
+            return;
+        }
+        // each line starts at its rounded position, pulled in so the outer ones stay inside the grid
+        let start = |p: f64, lo: i64, hi: i64| (p.round() as i64 - th / 2).clamp(lo, (hi - th + 1).max(lo));
+        for x in g.xs() {
+            let x0 = start(self.region.pixel_of(self.cw, self.ch, x, 0.0).0, l, r);
+            for x in x0..x0 + th {
+                for y in t..=b {
+                    self.mix(x, y, color, 0.55);
+                }
+            }
+        }
+        for y in g.ys() {
+            let y0 = start(self.region.pixel_of(self.cw, self.ch, 0.0, y).1, t, b);
+            for y in y0..y0 + th {
+                for x in l..=r {
+                    self.mix(x, y, color, 0.55);
+                }
+            }
+        }
+    }
+
+    /// Jump mode labels, drawn into the pixels (for protocol images, where text can't go): each one a `bg` box
+    /// with its glyph in `fg`, `scale` pixels per font pixel, centred on its intersection and kept on the canvas.
+    pub fn jump_labels(&mut self, g: &JumpGrid, bg: [u8; 3], fg: [u8; 3], scale: i64) {
+        let s = scale.max(1);
+        let (bw, bh) = ((glyphs::W as i64 + 2) * s, (glyphs::H as i64 + 2) * s);
+        for (c, (x, y)) in g.points() {
+            let Some(rows) = glyphs::glyph(c) else { continue };
+            let (px, py) = self.region.pixel_of(self.cw, self.ch, x, y);
+            let x0 = (px.round() as i64 - bw / 2).clamp(0, (self.cw as i64 - bw).max(0));
+            let y0 = (py.round() as i64 - bh / 2).clamp(0, (self.ch as i64 - bh).max(0));
+            for dy in 0..bh {
+                for dx in 0..bw {
+                    let (gx, gy) = (dx / s - 1, dy / s - 1);
+                    let ink = gx >= 0
+                        && gy >= 0
+                        && rows.get(gy as usize).and_then(|r| r.as_bytes().get(gx as usize)) == Some(&b'#');
+                    self.set(x0 + dx, y0 + dy, if ink { fg } else { bg });
+                }
+            }
+        }
+    }
+
+    /// Blend `c` at opacity `a` over pixel (x, y), if it is on the canvas (background becomes `c` at that opacity
+    /// over black).
+    fn mix(&mut self, x: i64, y: i64, c: [u8; 3], a: f32) {
+        if (0..self.cw as i64).contains(&x) && (0..self.ch as i64).contains(&y) {
+            let p = &mut self.px[y as usize * self.cw + x as usize];
+            *p = Some(blend(p.unwrap_or([0, 0, 0]), c, a));
         }
     }
 }

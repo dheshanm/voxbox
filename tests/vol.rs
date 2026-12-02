@@ -369,6 +369,7 @@ fn shrinking_averages_instead_of_aliasing() {
         crosshair: None,
         overview: None,
         overlay: None,
+        jump: None,
     };
     for c in view.canvas(4, 2) {
         assert_eq!(c, Some(Color::Rgb(128, 128, 128)));
