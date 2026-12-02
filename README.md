@@ -21,7 +21,7 @@ without X11 forwarding or a desktop session.
 - **Zoom** into any plane with an overview inset, down to individual voxels shown crisp for QC.
 - **Layers:** statistical maps, masks and segmentations over the image (`--overlay`, `--labels`), on any grid, with
   FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor; a layers panel (`L`) to show,
-  hide, reorder and adjust them.
+  hide, reorder and adjust them, with a window box under it for exact values and fine steps over a histogram.
 - **Header and sidecar panels:** every NIfTI header field spelled out, and the BIDS JSON sidecar (with inherited
   sidecars) with the fields people check first: TR, TE, phase encoding, slice timing.
 - **Many files at once** for QC: `n` / `p` step through them at the same world position; `o` opens a picker that
@@ -112,8 +112,8 @@ voxbox --detect                             # version, terminal support, and how
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
 | `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
 
-The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window, double-click a
-pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
+The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window (or click it in
+the header for the window box), double-click a pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
 options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--snapshot`, `--graphics`, `--no-mouse`, `--jump-timeout MS`
 (`voxbox --help` for all).

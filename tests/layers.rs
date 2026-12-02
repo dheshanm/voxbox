@@ -1227,11 +1227,15 @@ fn the_key_grid_gives_way_on_a_short_terminal_and_messages_wrap() {
     let mut a = app_with(dir.path());
     press(&mut a, "L");
     // no layers: the message is wrapped in the slim panel, not cut
-    let text = draw(&a, 120, 40);
+    let text = draw(&a, 120, 50);
     for w in ["No layers.", "segmentation),", "--labels."] {
         assert!(text.contains(w), "{w}\n{text}");
     }
     assert!(text.contains("window, colours"), "{text}");
+    // the window box under the panel goes before the key grid does
+    let text = draw(&a, 120, 40);
+    assert!(text.contains("No layers.") && text.contains("window · base.nii"), "{text}");
+    assert!(!text.contains("window, colours"), "{text}");
     let text = draw(&a, 120, 16);
     assert!(text.contains("No layers.") && !text.contains("window, colours"), "{text}");
 }
@@ -1249,7 +1253,10 @@ fn the_layers_panel_takes_the_spare_grid_cell() {
         let (c, s) = (at(Plane::Coronal), at(Plane::Sagittal));
         (h.panel.unwrap(), ratatui::layout::Rect { x: c.x, y: s.y, width: c.width, height: s.height }, h.ts.unwrap())
     };
-    assert_eq!(panel, cell, "in place of the info box\n{text}");
+    // in place of the info box, with the window box at its bottom
+    let win = a.hits.borrow().win.as_ref().unwrap().area;
+    assert_eq!((panel.x, panel.y, panel.width), (cell.x, cell.y, cell.width), "{text}");
+    assert_eq!((win.x, win.width, win.y, win.bottom()), (cell.x, cell.width, panel.bottom(), cell.bottom()), "{text}");
     assert!(!text.contains("info"), "{text}");
     assert_eq!(ts.panel.width, 120, "the time series runs the whole width");
     press(&mut a, "Down");

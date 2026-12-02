@@ -104,6 +104,7 @@ its on-disk (uncompressed) size in memory.
 | `w` / `W` | more / less contrast (narrower / wider window) of the selected layer |
 | `b` / `B` | brighter / darker |
 | `r` | reset the window to the automatic range |
+| `L`, then `Tab` | the window box under the layers panel: fine steps and exact values (see [The window box](#the-window-box)) |
 | `R` | radiological ↔ neurological convention |
 | `i` | NIfTI header panel |
 | `J` | JSON sidecar panel |
@@ -121,6 +122,8 @@ its on-disk (uncompressed) size in memory.
 | click / drag in a pane | put the cursor there (the other panes follow) |
 | wheel over a pane | step that pane's slices (in zoom view: zoom at the pointer) |
 | right-drag | window: left/right for contrast, up/down for brightness |
+| click the window in the header | open the window box (`gray 0 … 919`, or the selected layer's) |
+| drag / wheel in the window box | move an end of the window, or the whole window; nudge a field (see [The window box](#the-window-box)) |
 | click / drag on the time-series plot | go to that volume |
 | wheel over the time-series plot | step volumes |
 | click / wheel in the panel | focus / scroll it |
@@ -330,6 +333,58 @@ Overlays are nearest-neighbour (trilinear with `s`) and label maps always neares
 resolution, so a fine label map stays sharp over a coarse base. A layer on exactly the base's grid is sampled the way
 the base is.
 
+### The window box
+
+Under the layers panel, the **window box** adjusts the selected image's window finely or to exact values. It opens
+and closes with the panel (`L`), and acts on whichever row is selected, as `w` `b` `r` do: the base, or an overlay.
+`Tab` goes from the list to the box (and on to the panes); clicking the window in the header line opens the panel
+with the box focused.
+
+```
+┏ window · sub-01_T1w.nii.gz ━━━━━━━━━━ gray ┓
+┃     ▄    ▁            ▄▂    ▇█         ▅   ┃   histogram of the shown volume
+┃    ▇█  ▁▇█▁          ▅██    ██        ▆██  ┃
+┃  ┃██████████████████████████████████████┃  ┃   the colour each value is drawn in; ┃ marks lo and hi
+┃ [lo 0]  hi 919   centre 459.5   width 919  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+```
+
+- **The histogram** is of the image's non-zero voxels (zero is usually background), between their 0.5th and 99.9th
+  percentiles, widened to take in the window; the part inside the window is highlighted. Heights are square roots of
+  the counts, so tissue stays visible beside a tall peak.
+- **The ramp** under it shows the colour each value gets. For an overlay, values below `lo` are transparent (that is
+  its threshold) and shown as `·`.
+- **The fields** are the window's ends, centre and width. The selected one is in brackets while the box has the focus.
+
+| Key (box focused) | Action |
+|---|---|
+| `←` `→` | choose a field: lo, hi, centre, width (as they run across the box) |
+| `↑` `↓` | turn it up / down by 1% of the window's width (the width: by 1%, around the centre), as the wheel does |
+| `Shift-↑` `Shift-↓` | by 10% |
+| a digit, `.`, `-` | type a value for the field; `Enter` sets it, `Esc` cancels |
+| `Enter` | type a value, starting from the current one |
+| `r` | the automatic range (as `r` anywhere) |
+| `f` | the full data range (minimum to maximum) |
+| `Esc` | back to the list |
+
+Steps are relative to the window, so the narrower it is, the finer they get. A typed value that would put `lo` at or
+above `hi`, or a width of 0, is refused and the box says why, with the text kept to fix. The other display keys still
+work while the box has the focus (`c` changes the colour map and the ramp follows), but the list's keys don't (`d`
+can't remove a layer from here).
+
+| Mouse | Action |
+|---|---|
+| drag a `┃` | move that end of the window |
+| drag between them | move the whole window (brightness) |
+| click outside the window | bring its nearer end there (and drag on) |
+| wheel over the histogram | nudge the nearer end by 1% |
+| wheel over a field | nudge that field by 1% |
+| click a field | select it; click it again to type a value |
+
+The footer's hints are buttons too (`↑` `↓` nudge, `r` `f`, `Enter`, `Esc`), so the box needs no keyboard. On a short
+terminal the box drops the histogram and keeps the fields, then goes; the panel's key grid gives way before it does.
+A label map has no window: the box says so.
+
 ## How the image is shown
 
 - **Orientation.** The volume is shown in RAS+ space. It uses the sform if set, else the qform, else pixdim. The
@@ -342,7 +397,8 @@ the base is.
 - **Aspect.** Voxel size (mm) is honoured, so anisotropic voxels look right. Images use the cell size the terminal
   reports. If half blocks look squashed with your font, adjust `--cell-aspect` (cell height / width, default 2).
 - **Window.** The display range starts at the 2nd to 99.5th percentile of the first volume's non-zero voxels. Adjust
-  it with `w`/`b` or a right-drag, and reset it with `r`. The header shows the colormap and the current window.
+  it with `w`/`b` or a right-drag, finely or to exact values in the [window box](#the-window-box) (`L`, then
+  `Tab`), and reset it with `r`. The header shows the colormap and the current window.
 - **Voxels.** Enlarged voxels are shown as they are: crisp squares (nearest neighbour), for QC. `s` or `--smooth`
   switches to bilinear interpolation; the header then shows `bilinear` in amber.
 - **Downsampling.** When a slice is larger than its pane, each pixel averages the voxels it covers. That keeps a

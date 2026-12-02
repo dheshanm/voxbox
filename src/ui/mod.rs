@@ -8,6 +8,7 @@ pub mod panes;
 pub mod picker;
 pub mod theme;
 pub mod timeseries;
+pub mod window;
 pub mod zoom;
 
 use ratatui::backend::{Backend, ClearType};
@@ -48,6 +49,8 @@ pub fn draw(f: &mut Frame, app: &App) {
         h.picker_rows.clear();
         h.picker_crumbs.clear();
         h.layer_dots.clear();
+        h.win = None;
+        h.header_window = None;
     }
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
@@ -82,19 +85,25 @@ pub fn draw(f: &mut Frame, app: &App) {
                         }
                     }
                 };
+                // the cell needs room for the window box under the panel too (else the column, which is taller)
                 let cell = arr.as_ref().and_then(|a| a.info).filter(|c| {
-                    c.width >= 40 && layers::body_height(app, v, meta::text_width(c.width)) + 2 <= c.height as usize
+                    c.width >= 40
+                        && layers::body_height(app, v, meta::text_width(c.width)) + 2 + window::FULL as usize
+                            <= c.height as usize
                 });
-                match (arr, cell) {
+                let (panel, win) = match (arr, cell) {
                     (Some(arr), Some(cell)) => {
                         panes::draw_arranged(f, app, v, &arr, false);
-                        meta::draw(f, app, v, cell);
+                        window::split_fill(app, v, cell)
                     }
                     _ => {
                         images_draw(f, app, v, left);
-                        let h = layers::height(app, v, meta::text_width(pw), col.height);
-                        meta::draw(f, app, v, Rect { height: h, ..col });
+                        window::split(app, v, col)
                     }
+                };
+                meta::draw(f, app, v, panel);
+                if let Some(w) = win {
+                    window::draw(f, app, v, w);
                 }
             } else if app.meta.is_some() && body.width >= 60 {
                 let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
@@ -103,7 +112,15 @@ pub fn draw(f: &mut Frame, app: &App) {
                 meta::draw(f, app, v, right);
             } else if app.meta.is_some() {
                 app.hits.borrow_mut().panes.clear();
-                meta::draw(f, app, v, body);
+                if app.meta == Some(crate::app::Meta::Layers) {
+                    let (panel, win) = window::split_fill(app, v, body);
+                    meta::draw(f, app, v, panel);
+                    if let Some(w) = win {
+                        window::draw(f, app, v, w);
+                    }
+                } else {
+                    meta::draw(f, app, v, body);
+                }
             } else {
                 body_draw(f, app, v, body);
             }
@@ -270,7 +287,10 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
     }
     if let Some(v) = &app.vol {
         spans.push(sep());
-        // what w / b / c change: the base, or the selected layer (named, so the target is never hidden)
+        // what w / b / c change: the base, or the selected layer (named, so the target is never hidden); a click on
+        // it opens the window box
+        let x0 = r.x + spans.iter().map(|s| s.width() as u16).sum::<u16>();
+        let n0 = spans.len();
         match app.selected() {
             None => spans.push(Span::raw(format!(
                 "{} {} … {}",
@@ -283,6 +303,9 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
                 spans.push(Span::raw(layers::style_summary(l, app.t, v.nt)));
             }
         }
+        let w: u16 = spans[n0..].iter().map(|s| s.width() as u16).sum();
+        let hr = Rect::new(x0, r.y, w, 1).intersection(r);
+        app.hits.borrow_mut().header_window = (!hr.is_empty()).then_some(hr);
         // say plainly when the display is interpolated rather than the raw voxels
         if app.smooth {
             spans.push(Span::styled(" bilinear", Style::new().fg(theme::WARN)));
@@ -394,12 +417,30 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         }
         h.extend([("Enter '", "done"), ("Esc", "cancel")]);
         h
+    } else if app.win_focused() && app.win_edit.typing.is_some() {
+        vec![("0–9 . -", "type"), ("Backspace", "erase"), ("Enter", "set"), ("Esc", "cancel")]
+    } else if app.win_focused() {
+        if app.sel_window().is_some() {
+            vec![
+                ("←→", "field"),
+                ("↑↓", "nudge 1%"),
+                ("⇧↑↓", "10%"),
+                ("Enter", "type"),
+                ("Esc", "layers"),
+                ("r", "auto"),
+                ("f", "full range"),
+                ("Tab", "panes"),
+            ]
+        } else {
+            vec![("Esc", "layers"), ("Tab", "panes")]
+        }
     } else if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
         let mut h = vec![("↑↓", "select"), ("Space", "show"), ("+ -", "opacity")];
         if app.selected().is_some_and(|l| l.style.is_labels()) {
             h.extend([("e", "outline"), ("T", "table")]);
         }
-        h.extend([("a", "add"), ("d", "remove"), ("Tab", "panes"), ("Esc", "close")]);
+        let win = app.hits.borrow().win.is_some();
+        h.extend([("a", "add"), ("d", "remove"), ("Tab", if win { "window" } else { "panes" }), ("Esc", "close")]);
         h
     } else if app.meta_focus && app.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
@@ -530,6 +571,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("b  B", "brighter / darker"),
             ("right-drag", "↔ contrast, ↕ brightness"),
             ("r", "reset the window"),
+            ("L  Tab", "window box: fine / exact"),
             ("R", "radiological / neurological"),
             ("g", "images ↔ half blocks"),
             ("s", "crisp voxels ↔ bilinear"),

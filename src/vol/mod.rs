@@ -26,6 +26,34 @@ pub fn display_pct_label() -> String {
     format!("p{}–p{}", DISPLAY_PCT[0] * 100.0, DISPLAY_PCT[1] * 100.0)
 }
 
+/// Percentiles of the non-zero voxels a `Histogram` spans.
+pub const HIST_PCT: [f64; 2] = [0.005, 0.999];
+/// Bins of a `Histogram` (fine: the window box sums them into its columns).
+pub const HIST_BINS: usize = 1024;
+
+/// Counts of a volume's values in `bins.len()` equal bins over `axis` (lo, hi).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Histogram {
+    pub axis: (f32, f32),
+    pub bins: Vec<u32>,
+}
+
+impl Histogram {
+    /// The count of values in [a, b): the bins whose centres fall there.
+    pub fn count(&self, a: f32, b: f32) -> u32 {
+        let (lo, hi) = self.axis;
+        let n = self.bins.len();
+        let w = (hi - lo) / n as f32;
+        // bin i's centre is lo + (i + 0.5) w
+        let first = ((a - lo) / w - 0.5).ceil().max(0.0);
+        let end = ((b - lo) / w - 0.5).ceil().min(n as f32);
+        if first.is_nan() || end.is_nan() || first >= end {
+            return 0;
+        }
+        self.bins[first as usize..end as usize].iter().sum()
+    }
+}
+
 pub struct Volume {
     pub path: PathBuf,
     pub hdr: Header,
@@ -149,8 +177,13 @@ impl Volume {
 
     /// A strided sample (at most ~1M voxels) of the finite values of volume `t`, optionally without exact zeros.
     fn sample(&self, t: usize, nonzero: bool) -> Vec<f32> {
+        self.sample_max(t, nonzero, 1_000_000)
+    }
+
+    /// The same, of at most ~`max` voxels.
+    fn sample_max(&self, t: usize, nonzero: bool, max: usize) -> Vec<f32> {
         let n = self.canon.vol_stride;
-        let step = (n / 1_000_000).max(1);
+        let step = (n / max.max(1)).max(1);
         let base = t * n;
         (0..n)
             .step_by(step)
@@ -203,6 +236,36 @@ impl Volume {
         };
         let (lo, hi) = (pct(DISPLAY_PCT[0]), pct(DISPLAY_PCT[1]));
         if hi > lo { (lo, hi) } else { (lo - 1.0, lo) }
+    }
+
+    /// The distribution of volume `t`'s non-zero values (zero is usually background, and would dwarf the rest):
+    /// `HIST_BINS` counts over its `HIST_PCT` percentiles, so a few outliers don't squash it into one column. None
+    /// when every voxel is zero (or not finite).
+    pub fn histogram(&self, t: usize) -> Option<Histogram> {
+        // a quarter of the display range's sample: plenty for a few dozen columns, and quick enough to redo for each
+        // volume of a series as it is stepped through
+        let mut s = self.sample_max(t, true, 250_000);
+        if s.is_empty() {
+            return None;
+        }
+        let mut pct = |p: f64| {
+            let k = ((s.len() - 1) as f64 * p).round() as usize;
+            *s.select_nth_unstable_by(k, f32::total_cmp).1
+        };
+        let (mut lo, mut hi) = (pct(HIST_PCT[0]), pct(HIST_PCT[1]));
+        if hi <= lo {
+            // nearly constant: the whole range, or a unit around the one value
+            let (a, b) = (pct(0.0), pct(1.0));
+            (lo, hi) = if b > a { (a, b) } else { (a - 1.0, a + 1.0) };
+        }
+        let mut bins = vec![0u32; HIST_BINS];
+        let k = HIST_BINS as f32 / (hi - lo);
+        for v in s {
+            if (lo..=hi).contains(&v) {
+                bins[(((v - lo) * k) as usize).min(HIST_BINS - 1)] += 1;
+            }
+        }
+        Some(Histogram { axis: (lo, hi), bins })
     }
 
     /// File name for titles.

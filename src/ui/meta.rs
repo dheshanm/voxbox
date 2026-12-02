@@ -39,7 +39,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         spans.extend([span, Span::raw(" ")]);
     }
     let title = Line::from(spans);
-    let block = panel_focus("", app.meta_focus).title(title);
+    let block = panel_focus("", app.meta_focus && !app.win_focused()).title(title);
     let inner = block.inner(r);
     f.render_widget(block, r);
     let text = inner.inner(Margin { horizontal: 1, vertical: 0 });
