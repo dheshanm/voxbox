@@ -154,6 +154,15 @@ pub fn view(
     })
 }
 
+/// The zoom and centre that frame grid `g`: spanning [`FILL`] of the view, or the whole slice when that is
+/// larger (never zoomed out past the fit, nor in past the view's limit). Where the magnifier starts.
+pub fn framing(frame: &Frame, g: &JumpGrid) -> (f64, (f64, f64)) {
+    let (ex, ey) = frame.extent(1.0);
+    let (gw, gh) = (g.region.width().max(1e-9), g.region.height().max(1e-9));
+    let z = (ex * FILL / gw).min(ey * FILL / gh).clamp(1.0, frame.max_zoom());
+    (z, g.region.center())
+}
+
 /// Whether `g`'s labels have [`ROOM`] at zoom `z`: its cells are wide and tall enough on the canvas.
 fn roomy(frame: &Frame, z: f64, g: &JumpGrid, (lw, lh): (f64, f64)) -> bool {
     let (ex, ey) = frame.extent(z);

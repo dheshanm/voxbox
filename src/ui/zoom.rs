@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::panes::{Role, Show, draw_magnifier, draw_view, magnifier, num, pane_title};
+use super::panes::{Role, Show, draw_magnifier, draw_view, magnifier_rect, num, pane_title};
 use super::{panel, theme};
 use crate::app::{App, ViewHit};
 use crate::render::Plane;
@@ -31,9 +31,9 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     let active = !app.meta_focus;
     let center = app.zoom_center(p);
     let show = Show::Zoom(z, center);
-    // jump mode: once the labels would crowd, the magnifier takes the sidebar and the main view keeps its view
+    // jump mode: the magnifier takes the sidebar and the main view keeps its view
     let jumping = app.jump.as_ref().filter(|j| j.plane == p);
-    let mag = jumping.and_then(|j| magnifier(app, vol, j, body, main_r, show));
+    let mag = jumping.and_then(|_| magnifier_rect(body, main_r));
     let jump = jumping.map(|j| (j, if mag.is_some() { Role::Outline } else { Role::Labels }));
     let main = draw_view(f, app, vol, p, main_r, &title, active, show, None, slot(p, false), true, jump, &mut jobs);
     let mag_hit = match (mag, jumping) {

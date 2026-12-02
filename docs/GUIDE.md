@@ -143,10 +143,10 @@ the bottom-right `9`. Press a label and the cursor moves there at once (the othe
 covers only the cells around that point, with new labels, so the next key places the cursor more precisely. A
 256-voxel slice takes about five keys (six at most) to reach any single voxel.
 
-The pane itself never moves. Once its labels would crowd (usually from the second pick), a **magnifier** opens
-beside it, over the other panes (in the zoom view, over the sidebar). The magnifier shows the grid enlarged, with
-its labels, while the pane keeps its view and outlines the area the magnifier shows. The magnifier zooms in further
-as the grid narrows, usually every other pick. Clicking in it puts the cursor on that spot. It closes when jump
+The pane itself never moves. As soon as you press `'`, a **magnifier** opens beside it, over the other panes (in
+the zoom view, over the sidebar). The magnifier shows the grid enlarged, with its labels, while the pane keeps its
+view and outlines the area the magnifier shows. The magnifier zooms in further as the grid narrows, usually every
+other pick. Clicking in it puts the cursor on that spot. It closes when jump
 mode ends, and the other panes come back. If there's no room beside the pane (only one pane shown, or a narrow zoom
 view), the pane magnifies in place instead and goes back to how it was when jump mode ends.
 

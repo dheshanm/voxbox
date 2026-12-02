@@ -1713,20 +1713,22 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_magnifier_takes_the
     press(&mut a, "'");
     let g = a.jump.as_ref().unwrap().grid;
     assert!((g.region.x0 - r.x0.max(0.0)).abs() < 1e-9 && (g.region.x1 - r.x1.min(24.0)).abs() < 1e-9);
-    // the first pick: the labels still have room on the view
-    press(&mut a, "o");
-    drawn(&a);
-    assert_eq!(main_view(&a).region, r);
-    assert!(a.hits.borrow().jump_mag.is_none());
-    // the next would crowd them: the magnifier takes the sidebar, and the zoomed view stays as it is
-    press(&mut a, "o");
-    drawn(&a);
-    assert_eq!(main_view(&a).region, r);
-    {
+    // the magnifier takes the sidebar from the start, framed on the grid (the part of the slice in view), and
+    // the zoomed view stays as it is through the picks
+    for keys in ["", "o", "o"] {
+        press(&mut a, keys);
+        drawn(&a);
+        assert_eq!(main_view(&a).region, r);
         let h = a.hits.borrow();
-        let (m, _) = h.jump_mag.expect("the magnifier is open");
+        let (m, g) = h.jump_mag.expect("the magnifier is open");
         assert!(m.x >= main_view(&a).pane.right(), "beside the view: {m:?}");
         assert!(h.zoom_thumb.is_none(), "in place of the overview");
+        // the grid's corners are inside the magnifier's image
+        let gr = a.jump.as_ref().unwrap().grid.region;
+        for (x, y) in [(gr.x0, gr.y0), (gr.x1, gr.y1)] {
+            let (c, r) = (g.x0 + x / g.sw as f64 * g.w, g.y0 + y / g.sh as f64 * g.h);
+            assert!(c >= m.x as f64 && c <= m.right() as f64 && r >= m.y as f64 && r <= m.bottom() as f64, "{keys:?}");
+        }
     }
     // when jump mode ends the sidebar is back
     press(&mut a, "Enter");
@@ -1796,26 +1798,22 @@ fn jump_layout(a: &App) -> ((ratatui::layout::Rect, (f64, f64, f64, f64)), Vec<P
 }
 
 #[test]
-fn jump_mode_opens_a_magnifier_beside_the_pane_once_its_labels_would_crowd() {
+fn jump_mode_opens_a_magnifier_beside_the_pane_and_the_pane_stays_still() {
     let mut a = big_app();
     let (axial, planes, _) = jump_layout(&a);
     assert_eq!(planes.len(), 3);
+    // from the first grid on: the magnifier over the other panes, the axial pane as it was
     press(&mut a, "'");
-    assert_eq!(jump_layout(&a), (axial, planes.clone(), None), "the first grid");
-    press(&mut a, "o");
-    assert_eq!(jump_layout(&a), (axial, planes.clone(), None), "the first pick: the labels have room");
-    // the second would crowd them: the magnifier opens over the other panes, and the axial pane stays as it was
-    press(&mut a, "o");
     let (at, shown, mag) = jump_layout(&a);
     assert_eq!(at, axial);
     let m = mag.expect("the magnifier is open");
     assert!(!m.intersects(axial.0), "{m:?} beside {:?}", axial.0);
     assert!(shown.len() < 3, "the panes under it are not drawn: {shown:?}");
-    // Backspace closes it with the grid it came with; Enter, too, and all three panes are back
-    press(&mut a, "Backspace");
-    assert_eq!(jump_layout(&a), (axial, planes.clone(), None));
-    press(&mut a, "o");
-    assert_eq!(jump_layout(&a).2, Some(m));
+    for keys in ["o", "o", "Backspace", "o"] {
+        press(&mut a, keys);
+        assert_eq!(jump_layout(&a), (axial, shown.clone(), Some(m)), "after {keys}");
+    }
+    // when jump mode ends all three panes are back
     press(&mut a, "Enter");
     assert_eq!(jump_layout(&a), (axial, planes, None));
 }
@@ -1869,10 +1867,14 @@ fn with_images_the_magnifier_is_an_image_too_and_the_screen_is_redrawn_when_it_c
     a.clear = false;
     press(&mut a, "Enter");
     assert!(a.clear, "the images under the magnifier are sent again");
-    // a jump that never opened the magnifier doesn't redraw everything
-    jump_layout(&a);
+    // a jump with no room for the magnifier doesn't redraw everything
+    a.visible = [true, false, false];
+    images(&a, 160, 60);
     a.clear = false;
-    press(&mut a, "' o Enter");
+    press(&mut a, "' o");
+    images(&a, 160, 60);
+    assert!(a.hits.borrow().jump_mag.is_none());
+    press(&mut a, "Enter");
     assert!(!a.clear);
 }
 

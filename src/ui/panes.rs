@@ -88,14 +88,14 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
 
 /// Draw the planes where `arr` puts them; the info cell too when `info` (the caller may put something else there).
 ///
-/// In jump mode, once the labels on the jump plane's pane would crowd, the magnifier takes the place of the panes
-/// (and info cell) beside it, and that pane keeps its view, showing only the grid's outline.
+/// In jump mode the magnifier takes the place of the panes (and info cell) beside the jump plane's pane, which keeps
+/// its view and shows only the grid's outline. With no room beside it, that pane shows the labels itself.
 pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, info: bool) {
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
     let jumping = app.jump.as_ref().and_then(|j| arr.panes.iter().find(|(p, _)| *p == j.plane).map(|(_, r)| (j, *r)));
     let area = arr.panes.iter().map(|(_, r)| *r).chain(arr.info).reduce(|a, b| a.union(b));
-    let mag = jumping.zip(area).and_then(|((j, r), area)| magnifier(app, vol, j, area, r, Show::Fit));
+    let mag = jumping.zip(area).and_then(|((_, r), area)| magnifier_rect(area, r));
     let covered = |r: Rect| mag.is_some_and(|m| m.intersects(r));
     for (p, r) in arr.panes.iter().filter(|(_, r)| !covered(*r)) {
         let title = pane_title(app, vol, *p, "");
@@ -297,10 +297,9 @@ pub fn draw_view<'a>(
     Some(Drawn { geom, frame, region })
 }
 
-/// How a view shows while jump mode `j` is on it: as asked, until the labels would crowd, then magnified about the
-/// pick (see `jump::view`). `i` is the pane inside its border.
-fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show: Show, j: &Jump) -> Show {
-    // the canvas a zoomed view gets (the whole pane, less the letters' margin with images), and a label's size on it
+/// The frame a zoomed view gets inside `i` (a pane inside its border: the whole of it, less the letters' margin
+/// with images), and a label's size on its canvas; None when there is no room.
+fn jump_frame(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect) -> Option<(ViewFrame, (f64, f64))> {
     let (frame, label) = match app.graphics() {
         Some(gx) => {
             let area = i.inner(Margin { horizontal: 1, vertical: 1 });
@@ -315,9 +314,14 @@ fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show:
             (1.0, 2.0),
         ),
     };
-    if frame.cw == 0 || frame.ch == 0 {
-        return show;
-    }
+    (frame.cw > 0 && frame.ch > 0).then_some((frame, label))
+}
+
+/// How a view shows while jump mode `j` is on it: as asked, until the labels would crowd, then magnified about the
+/// pick (see `jump::view`). `i` is the pane inside its border.
+fn jump_show(app: &App, dims: (usize, usize, f64, f64), i: Rect, show: Show, j: &Jump) -> Show {
+    let Some((frame, label)) = jump_frame(app, dims, i) else { return show };
+    let (w, h) = (dims.0, dims.1);
     let (z0, c0) = match show {
         Show::Fit => (1.0, (w as f64 / 2.0, h as f64 / 2.0)),
         Show::Zoom(z, c) => (z, c),
@@ -331,18 +335,7 @@ fn jump_show(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect, show:
 /// Smallest magnifier (cells, border included): room for a useful grid.
 pub const MAG_MIN: (u16, u16) = (24, 10);
 
-/// Where jump mode's magnifier `j` goes, if it is open: beside `pane` (the jump plane's, showing `show`) within
-/// `area`, once the labels on that pane would crowd and when there is room for it (see [`magnifier_rect`]).
-pub fn magnifier(app: &App, vol: &Volume, j: &Jump, area: Rect, pane: Rect, show: Show) -> Option<Rect> {
-    let (ax, ay) = j.plane.axes();
-    let c = &vol.canon;
-    let dims = (c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay]);
-    let i = inner(pane);
-    let crowded = i.width > 0 && i.height > 0 && jump_show(app, dims, i, show, j) != show;
-    crowded.then(|| magnifier_rect(area, pane)).flatten()
-}
-
-/// The largest part of `area` beside `pane` (left of, right of, above or below it, preferred in that order when as
+/// Where jump mode's magnifier goes, beside the jump plane's `pane` within `area`: the largest part of `area` beside `pane` (left of, right of, above or below it, preferred in that order when as
 /// large), if at least [`MAG_MIN`].
 pub fn magnifier_rect(area: Rect, pane: Rect) -> Option<Rect> {
     let (l, r) = (pane.x.max(area.x), pane.right().min(area.right()));
@@ -359,8 +352,9 @@ pub fn magnifier_rect(area: Rect, pane: Rect) -> Option<Rect> {
     .min_by_key(|s| std::cmp::Reverse(s.area()))
 }
 
-/// Draw jump mode's magnifier into `r`: the jump plane, framed so its grid's labels have room, titled with how far
-/// it is magnified. Its image geometry, for the mouse.
+/// Draw jump mode's magnifier into `r`: the jump plane, starting framed on the first grid (see `jump::framing`),
+/// then magnifying as its labels need (`jump::view`), titled with how far it is magnified. Its image geometry, for
+/// the mouse.
 pub fn draw_magnifier<'a>(
     f: &mut Frame,
     app: &'a App,
@@ -371,7 +365,16 @@ pub fn draw_magnifier<'a>(
 ) -> Option<ImageGeom> {
     let (ax, ay) = j.plane.axes();
     let c = &vol.canon;
-    let show = jump_show(app, (c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay]), inner(r), Show::Fit, j);
+    let dims = (c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay]);
+    let first = j.history.first().map_or(j.grid, |h| h.0);
+    let start = match jump_frame(app, dims, inner(r)) {
+        Some((frame, _)) => {
+            let (z, c) = jump::framing(&frame, &first);
+            if z > 1.0 { Show::Zoom(z, c) } else { Show::Fit }
+        }
+        None => Show::Fit,
+    };
+    let show = jump_show(app, dims, inner(r), start, j);
     let z = match show {
         Show::Fit => 1.0,
         Show::Zoom(z, _) => z,

@@ -2,7 +2,7 @@
 
 use voxbox::render::cmap::{Colormap, Window};
 use voxbox::render::gfx::{Look, Marks, paint_with};
-use voxbox::render::jump::{CELLS, FILL, JumpGrid, JumpMark, LABELS, view};
+use voxbox::render::jump::{CELLS, FILL, JumpGrid, JumpMark, LABELS, framing, view};
 use voxbox::render::slice::Slice;
 use voxbox::render::view::{Frame, Region};
 
@@ -209,4 +209,15 @@ fn beside_the_magnifier_only_the_grid_outline_is_drawn() {
         assert_eq!(img.get_pixel(x, y), plain.get_pixel(x, y), "({x}, {y})");
     }
     assert!(!img.pixels().any(|p| p.0 == [0, 0, 0]), "no label ink");
+}
+
+#[test]
+fn the_magnifier_starts_framed_on_the_first_grid() {
+    // the whole slice: fitted, as no zoom shows more of it
+    assert_eq!(framing(&PANE, &whole(256, 256)), (1.0, (128.0, 128.0)));
+    // part of it (the zoom view's first grid): centred on it, spanning FILL of the view
+    let g = JumpGrid::new(Region { x0: 40.0, x1: 104.0, y0: 100.0, y1: 164.0 }, 256, 256);
+    let (z, c) = framing(&PANE, &g);
+    assert_eq!(c, (72.0, 132.0));
+    assert!((g.region.width() / PANE.extent(z).0 - FILL).abs() < 1e-9);
 }
