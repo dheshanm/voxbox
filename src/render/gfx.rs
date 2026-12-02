@@ -71,7 +71,7 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     if choice == Choice::Off {
         return none(None);
     }
-    let mut picker = match Picker::from_query_stdio_with_options(query_options()) {
+    let mut picker = match settled(|| Picker::from_query_stdio_with_options(query_options())) {
         Ok(p) => p,
         Err(e) => return none(Some(format!("terminal query failed: {e}"))),
     };
@@ -136,6 +136,39 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
         }
         None => (None, det),
     }
+}
+
+/// Run ratatui-image's terminal query and leave the terminal's settings as they were.
+///
+/// The query runs on a thread that turns off echo and line editing, and it reports its answer *before* it turns them
+/// back on (or never, if the terminal doesn't answer). In the viewer the terminal is already raw, so that is harmless.
+/// Outside it (`--detect`, `--snapshot -`) the next raw-mode switch (ours, for XTVERSION) would record the
+/// half-changed settings as the terminal's own and "restore" them at exit, leaving the shell without echo or line
+/// input. So: wait briefly for the thread to put them back, then put them back ourselves.
+#[cfg(unix)]
+fn settled<T>(query: impl FnOnce() -> T) -> T {
+    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+    use std::time::{Duration, Instant};
+
+    let stdin = std::io::stdin();
+    let raw = crossterm::terminal::is_raw_mode_enabled().unwrap_or(true);
+    let before = if raw { None } else { tcgetattr(&stdin).ok() };
+    let r = query();
+    if let Some(before) = before {
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline && tcgetattr(&stdin).is_ok_and(|t| t.local_modes != before.local_modes) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if let Err(e) = tcsetattr(&stdin, OptionalActions::Now, &before) {
+            tracing::warn!("could not restore the terminal settings: {e}");
+        }
+    }
+    r
+}
+
+#[cfg(not(unix))]
+fn settled<T>(query: impl FnOnce() -> T) -> T {
+    query()
 }
 
 /// Terminals whose kitty graphics include Unicode placeholders (`U=1`), which ratatui-image's kitty mode relies on.
@@ -355,13 +388,32 @@ pub fn paint_with(
     if let Some(m) = jump.filter(|m| m.labels) {
         r.jump_labels(&m.grid, cmap.box_color(), [0, 0, 0], super::glyphs::label_scale(font_w));
     }
-    let mut img = RgbImage::new(cw as u32, ch as u32);
+    to_image(&r)
+}
+
+/// The raster as an image; background (outside the slice) is black.
+pub fn to_image(r: &Raster) -> RgbImage {
+    let mut img = RgbImage::new(r.cw as u32, r.ch as u32);
     for (i, p) in r.px.iter().enumerate() {
         if let Some(c) = p {
-            img.put_pixel((i % cw) as u32, (i / cw) as u32, Rgb(*c));
+            img.put_pixel((i % r.cw) as u32, (i / r.cw) as u32, Rgb(*c));
         }
     }
     img
+}
+
+/// Encode `img` to fill `size` cells: iTerm2 images sized in cells, others through ratatui-image. `in_place`: drawn
+/// over an image of the same size and place, so the erase prefix is dropped (see `without_erase`).
+fn protocol(picker: &Picker, img: RgbImage, size: Size, in_place: bool) -> Option<Protocol> {
+    let proto = if picker.protocol_type() == ProtocolType::Iterm2 {
+        iterm2_in_cells(&img, size, picker.tmux_detected(), !in_place)
+    } else {
+        picker
+            .new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None))
+            .map(|p| if in_place { without_erase(p) } else { p })
+            .map_err(|e| e.to_string())
+    };
+    proto.inspect_err(|e| tracing::warn!("image encoding failed: {e}")).ok()
 }
 
 /// One image to draw: where (cells), its canvas (pixels, exactly `rect` × font size), which slice region it shows,
@@ -446,16 +498,24 @@ impl Gfx {
         let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
         let marks = Marks { cursor: cur, overview: j.overview, jump: j.jump };
         let img = paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), fs.width);
-        let size = Size::new(j.rect.width, j.rect.height);
-        let proto = if picker.protocol_type() == ProtocolType::Iterm2 {
-            iterm2_in_cells(&img, size, picker.tmux_detected(), !in_place)
+        protocol(picker, img, Size::new(j.rect.width, j.rect.height), in_place)
+    }
+
+    /// A finished image (a snapshot) as large as fits in `area`, keeping its proportions: the cells it takes, at the
+    /// top left of `area`, and the encoded image for them.
+    pub fn inline(&self, img: &RgbImage, area: Rect) -> Option<(Rect, Protocol)> {
+        let font = self.font();
+        let p = place(area, font, img.width() as usize, img.height() as usize, 1.0, 1.0)?;
+        let fitted = if (p.dw, p.dh) == img.dimensions() {
+            img.clone()
         } else {
-            picker
-                .new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None))
-                .map(|p| if in_place { without_erase(p) } else { p })
-                .map_err(|e| e.to_string())
+            image::imageops::resize(img, p.dw, p.dh, image::imageops::FilterType::Triangle)
         };
-        proto.inspect_err(|e| tracing::warn!("image encoding failed: {e}")).ok()
+        // the canvas is exactly the cells' pixels, so no protocol rescales it; the image sits at its top left
+        let mut canvas = RgbImage::new(p.cw, p.ch);
+        image::imageops::replace(&mut canvas, &fitted, 0, 0);
+        let rect = Rect::new(area.x, area.y, p.rect.width, p.rect.height);
+        protocol(&self.picker, canvas, Size::new(rect.width, rect.height), false).map(|pr| (rect, pr))
     }
 
     /// Encode the images whose content changed (in parallel), then draw every job's image.

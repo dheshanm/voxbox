@@ -42,6 +42,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     };
     let mut hits = app.hits.borrow_mut();
     hits.panes = vec![(p, main_r, main.map(|d| d.geom))];
+    hits.shown = main.map(|d| (p, d.frame, d.region)).into_iter().collect();
     hits.zoom_main = main.map(|d| ViewHit { plane: p, pane: main_r, geom: d.geom, frame: d.frame, region: d.region });
     hits.zoom_thumb = None;
     hits.jump_mag = mag_hit;

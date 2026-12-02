@@ -369,6 +369,20 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         Some(v) => panes::cursor_spans(app, v),
         None => vec![],
     };
+    // a message (a snapshot saved) takes the hints' place for a moment
+    if let Some(fl) = app.flash.as_ref().filter(|_| app.jump.is_none()) {
+        let st = Style::new().fg(if fl.error { theme::CRIT } else { theme::ACCENT });
+        let msg = Span::styled(format!(" {} ", fl.text), st);
+        let (lw, mw) = (left.iter().map(|s| s.width()).sum::<usize>(), msg.width());
+        if lw + mw < r.width as usize {
+            left.push(Span::raw(" ".repeat(r.width as usize - lw - mw)));
+        } else {
+            left.clear();
+        }
+        left.push(msg);
+        f.render_widget(Paragraph::new(Line::from(left)), r);
+        return;
+    }
     // in priority order: hints are dropped from the end until the line fits ("? help" always stays, except in jump
     // mode, where every letter is a label)
     let jumping = app.jump.is_some();
@@ -533,7 +547,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "close the panel"),
         ],
     ),
-    ("", &[("?", "this help"), ("Ctrl-L", "redraw the screen"), ("q  Ctrl-C", "quit")]),
+    ("", &[("S", "save the slice as PNG"), ("?", "this help"), ("Ctrl-L", "redraw the screen"), ("q  Ctrl-C", "quit")]),
 ];
 
 fn help(f: &mut Frame, app: &App, area: Rect) {

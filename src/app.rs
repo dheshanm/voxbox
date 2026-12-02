@@ -13,6 +13,7 @@ use crate::render::gfx::Gfx;
 use crate::render::jump::JumpGrid;
 use crate::render::layer::{Kind, Layer, LayerSpec, LayerT, Layers, Style};
 use crate::render::view::{Frame, Region};
+use crate::snapshot;
 use crate::vol::Volume;
 
 /// What the metadata panel shows.
@@ -94,6 +95,8 @@ pub struct Hits {
     pub zoom_thumb: Option<ViewHit>,
     /// Each pane's whole rectangle (border included) and its image geometry.
     pub panes: Vec<(Plane, Rect, Option<ImageGeom>)>,
+    /// Each pane's image as drawn: its canvas (pixels and pixel aspect) and the slice region on it (`S` saves it).
+    pub shown: Vec<(Plane, Frame, Region)>,
     /// Jump mode's magnifier, when open: its whole rectangle and its image geometry (of the jump plane).
     pub jump_mag: Option<(Rect, ImageGeom)>,
     pub panel: Option<Rect>,
@@ -396,7 +399,22 @@ pub struct App {
     next_layer_id: u64,
     /// The last layer that could not be loaded (header and layers panel).
     pub layer_error: Option<String>,
+    /// Where `S` saves snapshots (the working directory).
+    pub snap_dir: PathBuf,
+    /// A short message in the footer (a saved snapshot), until it expires.
+    pub flash: Option<Flash>,
 }
+
+/// A message shown in the footer for a few seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flash {
+    pub text: String,
+    pub error: bool,
+    pub until: std::time::Instant,
+}
+
+/// How long a footer message stays.
+pub const FLASH_TIME: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl App {
     pub fn new(file: String, mode: ColorMode, cell_aspect: f64) -> Self {
@@ -452,6 +470,8 @@ impl App {
             layer_loads: Vec::new(),
             next_layer_id: 0,
             layer_error: None,
+            snap_dir: PathBuf::from("."),
+            flash: None,
         }
     }
 
@@ -523,6 +543,19 @@ impl App {
                 (path, id)
             })
             .collect()
+    }
+
+    /// Load the queued layers here and now, without background threads (`--snapshot` has no event loop). Stops at
+    /// the first that can't be loaded.
+    pub fn load_layers_now(&mut self) -> Result<(), String> {
+        for (path, id) in self.begin_layer_loads() {
+            let r = Volume::open(&path, &std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0))).map(Box::new);
+            self.on_layer(id, r);
+            if let Some(e) = self.layer_error.take() {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     pub fn layer_started(&mut self, id: u64, l: Loading) {
@@ -1042,6 +1075,38 @@ impl App {
         if self.jump.as_ref().is_some_and(|j| j.deadline.is_some_and(|d| now >= d)) {
             self.end_jump();
         }
+        if self.flash.as_ref().is_some_and(|f| now >= f.until) {
+            self.flash = None;
+        }
+    }
+
+    /// How long until the footer message goes, if one is showing.
+    pub fn flash_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.flash.as_ref().map(|f| f.until.saturating_duration_since(now))
+    }
+
+    /// `S`: save what the active pane (the zoomed view, when open) shows as a PNG in `snap_dir`, at a resolution of its
+    /// own (`snapshot::pane_image`), crosshair included. The footer says where it went (or why it couldn't).
+    pub fn save_snapshot(&mut self) {
+        let Some(vol) = self.vol.as_deref() else { return };
+        let plane = self.zoom.unwrap_or(self.active);
+        let shown = self.hits.borrow().shown.iter().find(|(p, ..)| *p == plane).map(|&(_, f, r)| (f, r));
+        let t = (vol.nt > 1).then_some(self.t);
+        let n = self.cursor[plane.normal()] + 1;
+        let name = snapshot::default_name(&snapshot::stem(vol), plane, n, t, self.zoom.is_some());
+        let r = shown
+            .ok_or_else(|| format!("the {} pane is not on screen", plane.title()))
+            .and_then(|(frame, region)| snapshot::pane_image(self, plane, frame, region))
+            .and_then(|img| {
+                let path = snapshot::free_path(&self.snap_dir, &name);
+                snapshot::save(&img, &path).map(|()| path)
+            });
+        let (text, error) = match r {
+            Ok(p) => (format!("saved {}", p.display()), false),
+            Err(e) => (format!("snapshot failed: {e}"), true),
+        };
+        tracing::info!("{text}");
+        self.flash = Some(Flash { text, error, until: std::time::Instant::now() + FLASH_TIME });
     }
 
     /// How long until jump mode ends by itself, if it will.
@@ -1759,6 +1824,7 @@ impl App {
                 self.clear = true;
             }
             KeyCode::Char('s') => self.smooth = !self.smooth,
+            KeyCode::Char('S') => self.save_snapshot(),
             KeyCode::Char('i') => self.toggle_meta(Meta::Header),
             KeyCode::Char('j') => self.toggle_meta(Meta::Sidecar),
             KeyCode::Char('L') => self.toggle_meta(Meta::Layers),

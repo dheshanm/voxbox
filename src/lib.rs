@@ -10,5 +10,6 @@ pub mod dump;
 pub mod files;
 pub mod load;
 pub mod render;
+pub mod snapshot;
 pub mod ui;
 pub mod vol;

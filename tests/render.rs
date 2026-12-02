@@ -1891,3 +1891,17 @@ fn snapshot_jump_mode() {
     press(&mut a, "'");
     insta::assert_snapshot!(frame(&a, 120, 40));
 }
+
+#[test]
+fn a_message_takes_the_footers_hints_for_a_while() {
+    let mut a = app(1);
+    let until = std::time::Instant::now() + voxbox::app::FLASH_TIME;
+    a.flash = Some(voxbox::app::Flash { text: "saved ./phantom_axial_014.png".into(), error: false, until });
+    let text = frame(&a, 100, 30);
+    let last = text.lines().last().unwrap();
+    assert!(last.contains("saved ./phantom_axial_014.png") && !last.contains("help"), "{last}");
+    assert!(a.flash_wait(until - std::time::Duration::from_secs(1)).is_some());
+    a.tick(until);
+    let last = frame(&a, 100, 30).lines().last().unwrap().to_string();
+    assert!(!last.contains("saved") && last.contains("help"), "{last}");
+}

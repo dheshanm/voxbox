@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-version = "0.3.12"
+version = "0.3.13"
 edition = "2024"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 license = "Unlicense"
@@ -30,7 +30,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "termios"] }
 
 [dev-dependencies]
 insta = "1"

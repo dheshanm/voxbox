@@ -1,0 +1,234 @@
+//! Snapshots: slices drawn to PNG, from the command line (`--snapshot`) and from the viewer (`S`).
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use voxbox::app::App;
+use voxbox::render::Plane;
+use voxbox::render::cmap::ColorMode;
+use voxbox::render::layer::{Kind, LayerSpec};
+use voxbox::render::slice;
+use voxbox::render::view::{Frame, Region};
+use voxbox::snapshot::{self, View};
+use voxbox::vol::synth::{self, Spec};
+use voxbox::vol::{DType, Volume};
+
+/// A 24×28×26 phantom with anisotropic voxels (6 × 7 × 6.5 mm), written to `dir`.
+fn phantom_file(dir: &Path, name: &str) -> std::path::PathBuf {
+    let s = Spec::new([24, 28, 26, 1], DType::I16, synth::diag([24, 28, 26], [6.0, 7.0, 6.5]));
+    synth::write_phantom(&dir.join(name), &s).unwrap()
+}
+
+fn app(dir: &Path) -> App {
+    let p = phantom_file(dir, "phantom.nii");
+    let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
+    a.set_volume(Box::new(Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap()));
+    a.snap_dir = dir.to_path_buf();
+    a
+}
+
+fn view(plane: Plane, slice: Option<usize>, scale: u32) -> View {
+    View { plane, slice, scale, radiological: false }
+}
+
+fn key(a: &mut App, c: char) {
+    a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+}
+
+/// Draw a frame (half blocks: the test backend has no image protocol), as the viewer does before any key.
+fn draw(a: &App, cols: u16, rows: u16) -> ratatui::buffer::Buffer {
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, a)).unwrap();
+    term.backend().buffer().clone()
+}
+
+/// The part of the slice a pane shows, and the size `S` saves it at.
+fn expected(frame: Frame, region: Region, sx: f64, sy: f64) -> (Region, u32, (u32, u32)) {
+    let part = Region {
+        x0: region.x0.max(0.0),
+        x1: region.x1.min(frame.w as f64),
+        y0: region.y0.max(0.0),
+        y1: region.y1.min(frame.h as f64),
+    };
+    let k = snapshot::view_scale(frame, region, part, sx, sy);
+    let ((cw, ch), _) = snapshot::canvas(part, sx, sy, k);
+    (part, k, (cw as u32, ch as u32))
+}
+
+#[test]
+fn a_snapshot_is_the_slice_at_its_own_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path());
+    // by default one pixel per voxel: axial 24 × 28 voxels of 6 × 7 mm -> 6 mm pixels: 24 × 32.67
+    let spec = snapshot::Spec::parse("x.png").unwrap();
+    let img = snapshot::render(&a, &View::of(&spec)).unwrap();
+    assert_eq!(img.dimensions(), (24, 33));
+    let img = snapshot::render(&a, &view(Plane::Axial, None, 4)).unwrap();
+    assert_eq!(img.dimensions(), (24 * 4, (28.0 * 7.0 / 6.0 * 4.0_f64).round() as u32));
+
+    // each voxel is a block of the slice's windowed value
+    let img = snapshot::render(&a, &view(Plane::Coronal, Some(10), 3)).unwrap();
+    let mut c = a.cursor;
+    c[Plane::Coronal.normal()] = 10;
+    let s = slice::extract(a.vol.as_deref().unwrap(), Plane::Coronal, c, 0, false);
+    assert_eq!(img.dimensions(), (24 * 3, (26.0 * 6.5 / 6.0 * 3.0_f64).round() as u32));
+    for (x, y) in [(12, 13), (3, 20), (20, 5)] {
+        let want = a.cmap.rgb(a.window.norm(s.px[y * s.w + x]).unwrap());
+        let (px, py) = ((x * 3 + 1) as u32, ((y as f64 + 0.5) * img.height() as f64 / s.h as f64) as u32);
+        assert_eq!(img.get_pixel(px, py).0, want, "voxel ({x}, {y})");
+    }
+    // a slice past the end is an error, not a clamp
+    let e = snapshot::render(&a, &view(Plane::Axial, Some(26), 1)).unwrap_err();
+    assert!(e.contains("slice=27: Axial has 26 slices"), "{e}");
+}
+
+#[test]
+fn layers_are_drawn_over_the_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    let plain = snapshot::render(&a, &view(Plane::Axial, None, 2)).unwrap();
+    let p = dir.path().join("phantom.nii");
+    let spec = LayerSpec::parse(&format!("{}:cmap=hot,lo=100,hi=1000", p.display()), Kind::Scalar).unwrap();
+    a.add_layer(spec, false);
+    a.load_layers_now().unwrap();
+    assert_eq!(a.layers.len(), 1);
+    let over = snapshot::render(&a, &view(Plane::Axial, None, 2)).unwrap();
+    assert_eq!(over.dimensions(), plain.dimensions());
+    assert_ne!(over, plain);
+
+    a.add_layer(LayerSpec::parse("missing.nii.gz", Kind::Scalar).unwrap(), false);
+    assert!(a.load_layers_now().is_err());
+}
+
+#[test]
+fn s_saves_what_the_pane_shows_in_high_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    key(&mut a, '2');
+    // nothing drawn yet: nothing to save
+    key(&mut a, 'S');
+    assert!(a.flash.as_ref().is_some_and(|f| f.error), "{:?}", a.flash);
+
+    // half blocks: a few dozen pixels on screen, but the file is crisp voxels, 1024+ px
+    draw(&a, 120, 40);
+    key(&mut a, 'S');
+    let p = dir.path().join("phantom_coronal_015.png");
+    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash)).to_rgb8();
+    let f = a.flash.clone().unwrap();
+    assert!(!f.error && f.text.contains("phantom_coronal_015.png"), "{}", f.text);
+    let &(_, frame, region) = a.hits.borrow().shown.iter().find(|(p, ..)| *p == Plane::Coronal).unwrap();
+    let (part, k, size) = expected(frame, region, 6.0, 6.5);
+    assert_eq!((part.width(), part.height()), (24.0, 26.0), "the whole slice, without the margin");
+    assert_eq!(img.dimensions(), size);
+    assert!(size.0.max(size.1) >= 1024 && size.0 == 24 * k, "{size:?} at ×{k}");
+
+    // each voxel is a block of its windowed colour; the crosshair is drawn over it
+    let s = slice::extract(a.vol.as_deref().unwrap(), Plane::Coronal, a.cursor, 0, false);
+    let (cx, cy) = Plane::Coronal.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, false);
+    for (x, y) in [(3, 20), (20, 5), (5, 3)] {
+        assert!(x != cx && y != cy);
+        let want = a.cmap.rgb(a.window.norm(s.px[y * s.w + x]).unwrap());
+        let (px, py) = ((x as f64 + 0.5) * k as f64, (y as f64 + 0.5) / s.h as f64 * img.height() as f64);
+        assert_eq!(img.get_pixel(px as u32, py as u32).0, want, "voxel ({x}, {y})");
+    }
+    assert!(img.pixels().any(|p| p.0 == a.cmap.crosshair()), "the crosshair is part of what is shown");
+    key(&mut a, '#');
+    key(&mut a, 'S');
+    let img = image::open(dir.path().join("phantom_coronal_015-2.png")).unwrap().to_rgb8();
+    assert!(!img.pixels().any(|p| p.0 == a.cmap.crosshair()), "... and only when it is on");
+
+    // the message goes by itself
+    a.tick(a.flash.as_ref().unwrap().until);
+    assert!(a.flash.is_none());
+}
+
+#[test]
+fn s_in_the_zoomed_view_saves_what_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    for c in ['z', '+', '+', '+', '+', '+'] {
+        key(&mut a, c);
+    }
+    draw(&a, 120, 40);
+    key(&mut a, 'S');
+    let p = dir.path().join("phantom_axial_014_zoom.png");
+    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
+    let &(_, frame, region) = a.hits.borrow().shown.first().unwrap();
+    let (part, k, size) = expected(frame, region, 6.0, 7.0);
+    assert!(part.width() < 24.0 && part.height() < 28.0, "zoomed in: only part of the slice");
+    assert_eq!((img.width(), img.height()), size);
+    assert!(size.0.max(size.1) >= 1024, "{size:?} at ×{k}");
+}
+
+#[test]
+fn s_with_images_saves_at_least_the_screens_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+    a.set_gfx(Some(voxbox::render::gfx::Gfx::new(picker)), None);
+    // a big terminal: the pane has more pixels than VIEW_LONG
+    draw(&a, 300, 120);
+    key(&mut a, 'z');
+    draw(&a, 300, 120);
+    key(&mut a, 'S');
+    let img =
+        image::open(dir.path().join("phantom_axial_014_zoom.png")).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
+    let &(_, frame, region) = a.hits.borrow().shown.first().unwrap();
+    let (_, _, size) = expected(frame, region, 6.0, 7.0);
+    assert_eq!((img.width(), img.height()), size);
+    assert!(img.height() as usize >= frame.ch * 9 / 10, "{} px for a {} px pane", img.height(), frame.ch);
+    assert!(img.height() as f64 > snapshot::VIEW_LONG);
+}
+
+fn voxbox(args: &[&str]) -> (Vec<u8>, String, i32) {
+    let out = Command::new(env!("CARGO_BIN_EXE_voxbox")).args(args).output().unwrap();
+    (out.stdout, String::from_utf8(out.stderr).unwrap(), out.status.code().unwrap_or(-1))
+}
+
+#[test]
+fn binary_writes_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = phantom_file(dir.path(), "a.nii");
+    let b = phantom_file(dir.path(), "b.nii");
+    let (a, b, d) = (a.to_str().unwrap(), b.to_str().unwrap(), dir.path().to_str().unwrap());
+
+    let out = format!("{d}/out/cor.png:plane=coronal,slice=3,scale=2");
+    let (_, err, code) = voxbox(&[a, "--snapshot", &out, "--cmap", "hot"]);
+    assert_eq!(code, 0, "{err}");
+    let img = image::open(format!("{d}/out/cor.png")).unwrap();
+    assert_eq!((img.width(), img.height()), (48, 56));
+    // one pixel per voxel by default
+    let (_, err, code) = voxbox(&[a, "--snapshot", &format!("{d}/out/ax.png")]);
+    assert_eq!(code, 0, "{err}");
+    let img = image::open(format!("{d}/out/ax.png")).unwrap();
+    assert_eq!((img.width(), img.height()), (24, 33));
+
+    // several files: named after each
+    let out = format!("{d}/qc/{{stem}}_{{plane}}_{{slice}}.png:plane=sagittal");
+    let (_, err, code) = voxbox(&["--snapshot", &out, a, b]);
+    assert_eq!(code, 0, "{err}");
+    assert!(Path::new(&format!("{d}/qc/a_sagittal_013.png")).exists());
+    assert!(Path::new(&format!("{d}/qc/b_sagittal_013.png")).exists());
+    // ... or refused, rather than each overwriting the last
+    let (_, err, code) = voxbox(&["--snapshot", &format!("{d}/one.png"), a, b]);
+    assert_ne!(code, 0);
+    assert!(err.contains("{stem}"), "{err}");
+
+    // `-` into a pipe: the PNG itself
+    let (png, err, code) = voxbox(&[a, "--snapshot", "-:plane=axial"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let (_, err, code) = voxbox(&[a, "--snapshot", &format!("{d}/x.png:slice=99")]);
+    assert_ne!(code, 0);
+    assert!(err.contains("slice=99"), "{err}");
+    let (_, _, code) = voxbox(&["--dump", "--snapshot", "x.png", a]);
+    assert_ne!(code, 0);
+}

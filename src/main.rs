@@ -67,6 +67,15 @@ fn run(args: Args) -> Result<()> {
         }
         return dump(&files, bad.len(), args.json);
     }
+    if !args.snapshot.is_empty() {
+        if files.is_empty() && bad.is_empty() {
+            return Err(eyre!("--snapshot needs files to read"));
+        }
+        for e in &bad {
+            eprintln!("voxbox: {e}");
+        }
+        return snapshot(&args, &files, bad.len());
+    }
     if !bad.is_empty() {
         return Err(eyre!(bad.join("\nvoxbox: ")));
     }
@@ -172,12 +181,15 @@ fn run(args: Args) -> Result<()> {
             let wake = settle.wait(Instant::now()).map_or_else(never, after);
             // jump mode ends by itself once no key has come for a while
             let jwake = app.jump_wait(Instant::now()).map_or_else(never, after);
+            // and the footer's message goes
+            let fwake = app.flash_wait(Instant::now()).map_or_else(never, after);
             select! {
                 recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
                 recv(rx) -> m => if let Ok(m) = m { app.on_msg(m) },
                 recv(ptick) -> _ => {}
                 recv(wake) -> _ => {}
                 recv(jwake) -> _ => {}
+                recv(fwake) -> _ => {}
             }
             // apply queued keys before redrawing, so held-down arrows don't lag behind
             while let Ok(ev) = key_rx.try_recv() {
@@ -217,6 +229,73 @@ fn handle(app: &mut App, settle: &mut Settle, ev: Event) {
         Event::Resize(..) => settle.resized(Instant::now()),
         _ => {}
     }
+}
+
+/// `--snapshot`: every snapshot of every file in turn. A file that can't be read or drawn is reported and skipped, as
+/// with `--dump`.
+fn snapshot(args: &Args, files: &[PathBuf], missing: usize) -> Result<()> {
+    use voxbox::snapshot::{Printer, Target};
+    let one_name = args.snapshot.iter().find_map(|s| match &s.out {
+        Target::File(t) if !t.contains("{stem}") => Some(t),
+        _ => None,
+    });
+    if files.len() > 1
+        && let Some(t) = one_name
+    {
+        return Err(eyre!(
+            "--snapshot {t}: with several files the name needs {{stem}}, or each would overwrite the last"
+        ));
+    }
+    // drawn in the terminal: ask it about images once (the query needs it on stdin too)
+    let to_term = args.snapshot.iter().any(|s| s.out == Target::Stdout) && std::io::stdout().is_terminal();
+    let printer = to_term.then(|| Printer {
+        gfx: if std::io::stdin().is_terminal() { gfx::detect(args.graphics.into()).0 } else { None },
+        mode: args.color.mode(),
+        cell_aspect: args.cell_aspect.clamp(0.5, 4.0),
+    });
+    let mut failed = missing;
+    for f in files {
+        if let Err(e) = snapshot_file(args, f, printer.as_ref()) {
+            eprintln!("voxbox: {e}");
+            failed += 1;
+        }
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(eyre!("{n} of {} failed", files.len() + missing)),
+    }
+}
+
+/// `--snapshot` for one file: open it and its layers as the viewer would, then draw and write each snapshot.
+fn snapshot_file(args: &Args, f: &Path, printer: Option<&voxbox::snapshot::Printer>) -> Result<(), String> {
+    use std::io::Write;
+    use voxbox::snapshot::{self, Target, View};
+    let vol = voxbox::vol::Volume::open(f, &Arc::new(AtomicU64::new(0)))?;
+    let stem = snapshot::stem(&vol);
+    let mut app = App::new(f.display().to_string(), args.color.mode(), args.cell_aspect.clamp(0.5, 4.0));
+    app.start = args.startup();
+    app.cmap = args.cmap;
+    app.smooth = args.smooth;
+    app.set_volume(Box::new(vol));
+    for spec in args.overlay.iter().chain(&args.labels) {
+        app.add_layer(spec.clone(), false);
+    }
+    app.load_layers_now()?;
+    for spec in &args.snapshot {
+        let view = View::of(spec);
+        let img = snapshot::render(&app, &view).map_err(|e| format!("{}: {e}", f.display()))?;
+        match (&spec.out, printer) {
+            (Target::File(t), _) => {
+                snapshot::save(&img, Path::new(&snapshot::fill(t, &stem, spec.plane, view.number(&app), app.t)))?
+            }
+            (Target::Stdout, Some(p)) => p.print(&img).map_err(|e| e.to_string())?,
+            (Target::Stdout, None) => {
+                let mut out = std::io::stdout().lock();
+                out.write_all(&snapshot::png(&img)?).and_then(|()| out.flush()).map_err(|e| e.to_string())?
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `--dump`: every file in turn, separated by a blank line (`--json`: one object per line). Unreadable files are reported and skipped; `missing`

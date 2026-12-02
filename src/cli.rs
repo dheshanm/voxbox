@@ -100,6 +100,22 @@ pub struct Args {
     #[arg(long, value_name = "PATH", value_hint = clap::ValueHint::FilePath)]
     pub log: Option<PathBuf>,
 
+    /// Save a slice as a PNG and exit instead of opening the viewer (repeatable; `S` saves a pane while running).
+    /// One plane through the cursor (`--at`, or the centre), one pixel per voxel, with the `--window`, `--cmap`,
+    /// `--vol` and layers given: `ax.png:plane=axial,slice=91,scale=2`. `plane` is axial, coronal or sagittal;
+    /// `slice` counts from 1 as the pane titles do; `scale` enlarges each voxel to N×N pixels; `radio` mirrors left
+    /// and right. The name may hold {stem}, {plane}, {slice} and {vol}, and must hold
+    /// {stem} with several files. `-` draws it in the terminal (PNG bytes when piped).
+    #[arg(
+        long,
+        value_name = "OUT[:OPTS]",
+        value_parser = parse_snapshot,
+        allow_hyphen_values = true,
+        conflicts_with_all = ["dump", "detect"],
+        value_hint = clap::ValueHint::FilePath
+    )]
+    pub snapshot: Vec<crate::snapshot::Spec>,
+
     /// Print the header and derived orientation of each file as text and exit (no TUI).
     #[arg(long)]
     pub dump: bool,
@@ -164,6 +180,14 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
             "Segmentation outlines, with each label's name at the cursor.",
         ),
         ("voxbox --dump --json bids/ | jq .orientation", "Header and orientation of every image, as JSON Lines."),
+        (
+            "voxbox T1w.nii.gz --snapshot cor.png:plane=coronal,slice=120",
+            "Save coronal slice 120 as a PNG, without opening the viewer.",
+        ),
+        (
+            "voxbox --snapshot 'qc/{stem}_{plane}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz",
+            "A mid-sagittal PNG of every T1w image, named after each file.",
+        ),
     ] {
         r.control("TP", []);
         r.text([bold(cmd)]);
@@ -261,6 +285,10 @@ pub fn parse_overlay(s: &str) -> Result<LayerSpec, String> {
 
 pub fn parse_labels(s: &str) -> Result<LayerSpec, String> {
     LayerSpec::parse(s, Kind::Labels)
+}
+
+pub fn parse_snapshot(s: &str) -> Result<crate::snapshot::Spec, String> {
+    crate::snapshot::Spec::parse(s)
 }
 
 pub fn parse_window(s: &str) -> Result<(f32, f32), String> {

@@ -10,6 +10,7 @@ panels, working through many files, and scripting.
 - [Layers: overlays and label maps](#layers-overlays-and-label-maps)
 - [How the image is shown](#how-the-image-is-shown)
 - [Terminals and image quality](#terminals-and-image-quality)
+- [Snapshots](#snapshots)
 - [Scripting with `--dump --json`](#scripting-with---dump---json)
 - [Shell completions and man page](#shell-completions-and-man-page)
 - [Roadmap](#roadmap)
@@ -105,6 +106,7 @@ its on-disk (uncompressed) size in memory.
 | `v` / `V` | show / hide the selected layer (the base too) / all layers over the base |
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
+| `S` | save what the active pane shows as a PNG, at 1024+ px (in zoom view: the part on screen); see [Snapshots](#snapshots) |
 | `?` | help |
 | `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |
 | `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
@@ -383,6 +385,48 @@ acceleration off, half blocks also show thin seams between rows, because the DOM
 
 While the window is being resized, voxbox waits until the size is stable (150 ms) and then redraws everything once.
 
+## Snapshots
+
+A snapshot is one slice saved as a PNG: its colours (window, colour map, layers), not its voxel values.
+
+**In the viewer**, `S` saves what the active pane (the big view, in the zoom view) shows: the same part of the slice
+(in the zoom view only what is on screen), colours, layers, and the crosshair when it is on, without the black margin
+around the slice or the orientation letters. It is drawn again at a resolution of its own, not the terminal's: each
+voxel a whole number of square pixels (crisp, or bilinear with `s`), at least as many as the pane had on screen and
+at least 1024 px on the long side. So half blocks save just as well as images, and zooming in before `S` gives the
+voxels more pixels each. The file goes in the working directory as `<file>_<plane>_<slice>.png` (`_t5` for volume 5
+of a 4D image, `_zoom` from the zoom view). It never overwrites a file: a second one gets `-2`, then `-3`. The footer
+says where it went.
+
+**From the command line**, `--snapshot OUT[:OPTS]` saves a slice at the image's own resolution instead, without the
+crosshair, letters or overview box: one square pixel per voxel along the finer in-plane spacing, so anisotropic
+voxels keep their proportions in mm (the coarser direction is resampled to match). `scale=N` enlarges each voxel to
+an N×N block, which keeps voxels crisp when the PNG is shown larger elsewhere. It saves without opening the viewer. It can be repeated, and it
+takes the start-up options: `--at`, `--vol`, `--window`, `--cmap`, `--smooth`, `--overlay`, `--labels`.
+
+| Option | |
+|---|---|
+| `plane=` | `axial` (default), `coronal` or `sagittal` (`a` `c` `s`, or `1` `2` `3`) |
+| `slice=N` | the slice along the plane's normal, counted from 1 as in the pane titles (`91/182`). Default: through the cursor (`--at`, or the centre) |
+| `scale=N` | pixels per voxel, 1–64 (default 1). The long side is never more than 8192 px |
+| `radio` | radiological convention (left on the right) |
+
+`OUT` may contain `{stem}` (the file name without `.nii.gz`), `{plane}`, `{slice}` and `{vol}`. With several files
+it must contain `{stem}`, otherwise each file would overwrite the last. Missing directories are created. `-` draws
+the image in the terminal, below the prompt, with the same image protocol the viewer would use (half blocks
+otherwise); piped, it writes the PNG bytes instead.
+
+```sh
+voxbox T1w.nii.gz --snapshot ax.png:plane=axial,slice=91 --snapshot cor.png:plane=coronal,scale=3
+# a mid-sagittal slice of every T1w in a dataset, for a quick QC page
+voxbox --snapshot 'qc/{stem}_{plane}.png:plane=sagittal' 'bids/**/anat/*_T1w.nii.gz' --window 0,900
+# a thresholded map over the anatomy at a peak, shown in the terminal
+voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1 --at -42,-20,10 --snapshot -:plane=coronal
+```
+
+Files that can't be read or drawn (a `slice=` past the end, say) are reported on stderr, the others are still
+saved, and the exit status is 1.
+
 ## Scripting with `--dump --json`
 
 `--dump` prints what voxbox read from each file as text (no TUI); `--dump --json` prints it as one JSON object per
@@ -420,4 +464,4 @@ mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbo
 - **Cine.** Play through the volumes of a 4D series.
 - **Layers.** Two-sided overlays (a negative tail for signed maps), and per-subject layers when stepping through
   files (e.g. each subject's own mask).
-- **More.** `--snapshot` (print a static ortho view and exit).
+- **Snapshots.** Ortho strips and lightbox mosaics (several slices in one image).

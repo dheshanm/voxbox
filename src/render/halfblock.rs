@@ -59,23 +59,28 @@ impl Widget for SliceView<'_> {
         if cols == 0 || rows == 0 {
             return;
         }
-        let canvas = self.canvas(cols, rows);
-        for row in 0..rows {
-            for col in 0..cols {
-                let top = canvas[2 * row * cols + col];
-                let bot = canvas[(2 * row + 1) * cols + col];
-                let Some(cell) = buf.cell_mut((area.x + col as u16, area.y + row as u16)) else { continue };
-                match (top, bot) {
-                    (None, None) => {}
-                    (Some(t), Some(b)) => {
-                        cell.set_symbol("▀").set_fg(t).set_bg(b);
-                    }
-                    (Some(t), None) => {
-                        cell.set_symbol("▀").set_fg(t).set_bg(Color::Reset);
-                    }
-                    (None, Some(b)) => {
-                        cell.set_symbol("▄").set_fg(b).set_bg(Color::Reset);
-                    }
+        put(&self.canvas(cols, rows), area, buf);
+    }
+}
+
+/// Pack `area.width` × `2 * area.height` pixels into `area`, two per cell (None: the cell's half is left as it is).
+pub fn put(canvas: &[Option<Color>], area: Rect, buf: &mut Buffer) {
+    let (cols, rows) = (area.width as usize, area.height as usize);
+    for row in 0..rows {
+        for col in 0..cols {
+            let top = canvas[2 * row * cols + col];
+            let bot = canvas[(2 * row + 1) * cols + col];
+            let Some(cell) = buf.cell_mut((area.x + col as u16, area.y + row as u16)) else { continue };
+            match (top, bot) {
+                (None, None) => {}
+                (Some(t), Some(b)) => {
+                    cell.set_symbol("▀").set_fg(t).set_bg(b);
+                }
+                (Some(t), None) => {
+                    cell.set_symbol("▀").set_fg(t).set_bg(Color::Reset);
+                }
+                (None, Some(b)) => {
+                    cell.set_symbol("▄").set_fg(b).set_bg(Color::Reset);
                 }
             }
         }

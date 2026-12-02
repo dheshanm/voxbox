@@ -93,6 +93,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect) {
 pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, info: bool) {
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
+    let mut shown = Vec::new();
     let jumping = app.jump.as_ref().and_then(|j| arr.panes.iter().find(|(p, _)| *p == j.plane).map(|(_, r)| (j, *r)));
     let area = arr.panes.iter().map(|(_, r)| *r).chain(arr.info).reduce(|a, b| a.union(b));
     let mag = jumping.zip(area).and_then(|((_, r), area)| magnifier_rect(area, r));
@@ -106,6 +107,7 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
         let drawn =
             draw_view(f, app, vol, *p, *r, &title, active, Show::Fit, None, slot(*p, false), true, jump, &mut jobs);
         hits.push((*p, *r, drawn.map(|d| d.geom)));
+        shown.extend(drawn.map(|d| (*p, d.frame, d.region)));
     }
     let mag_hit = match (mag, jumping) {
         (Some(m), Some((j, _))) => draw_magnifier(f, app, vol, j, m, &mut jobs).map(|g| (m, g)),
@@ -114,6 +116,7 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
     {
         let mut h = app.hits.borrow_mut();
         h.panes = hits;
+        h.shown = shown;
         h.zoom_main = None;
         h.zoom_thumb = None;
         h.jump_mag = mag_hit;

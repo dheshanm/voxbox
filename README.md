@@ -27,6 +27,8 @@ without X11 forwarding or a desktop session.
 - **Many files at once** for QC: `n` / `p` step through them at the same world position; `o` opens a picker that
   filters the list, browses folders, or takes a new path or glob. Run `voxbox` with no arguments to browse for a file.
 - **Scriptable:** `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
+- **Snapshots:** save what a pane shows as a high-resolution PNG (`S`), or slices at the image's own resolution for a whole
+  dataset at once (`--snapshot`), or draw one straight into the terminal.
 
 Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), every common datatype, and FreeSurfer
 `.mgz` / `.mgh`. A single binary, no
@@ -93,6 +95,7 @@ voxbox --at -42,-20,10 --cmap hot zstat.nii.gz   # start at a world position (mm
 voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1  # a thresholded statistical map over the anatomy
 voxbox T1w.nii.gz --labels aparc+aseg.mgz:outline # segmentation outlines (names with lut= or $FREESURFER_HOME)
 voxbox --dump --json bids/ | jq .orientation     # header and orientation as JSON Lines, no viewer
+voxbox --snapshot 'qc/{stem}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz   # a PNG of each, no viewer
 voxbox --detect                             # version, terminal support, and how to get full resolution
 ```
 
@@ -106,11 +109,12 @@ voxbox --detect                             # version, terminal support, and how
 | `t` | time-series plot (4D) | `?` `q` | all keys, quit |
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
+| `S` | save the slice as PNG | | |
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window, double-click a
 pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
-options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--graphics`, `--no-mouse`, `--jump-timeout MS`
+options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--snapshot`, `--graphics`, `--no-mouse`, `--jump-timeout MS`
 (`voxbox --help` for all).
 
 **[User guide →](docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,
