@@ -3,6 +3,7 @@
 pub mod gradients;
 pub mod keys;
 pub mod layers;
+pub mod menu;
 pub mod meta;
 pub mod panes;
 pub mod picker;
@@ -12,6 +13,7 @@ pub mod window;
 pub mod zoom;
 
 use ratatui::backend::{Backend, ClearType};
+use ratatui::buffer::CellDiffOption;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -28,10 +30,19 @@ use crate::app::App;
 /// input thread wins, the query times out and voxbox quit with "The cursor position could not be read within a
 /// normal duration". The cursor is hidden anyway: clearing the screen through the backend and resetting ratatui's
 /// previous-frame buffer gives the same full redraw without asking the terminal anything.
+///
+/// The previous-frame buffer is filled with skip cells rather than left blank: diffed against blanks, the blank
+/// cells of an overlay (the help box's spaces) would count as unchanged and never be written, and an image sent
+/// again in the same frame (its corner outside the overlay) would show through every one of them.
 pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B::Error> {
     if std::mem::take(&mut app.clear) {
         term.backend_mut().clear_region(ClearType::All)?;
-        // the next draw diffs against an empty buffer, so every cell is written again
+        // swap_buffers resets the buffer it leaves: the first makes the last frame current (blank), to be marked;
+        // the second leaves it as the previous frame, which no real cell equals, so every cell is written again
+        term.swap_buffers();
+        for c in &mut term.current_buffer_mut().content {
+            c.set_diff_option(CellDiffOption::Skip);
+        }
         term.swap_buffers();
     }
     term.draw(|f| draw(f, app))?;
@@ -39,11 +50,16 @@ pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B:
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let [head, body, foot] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    let bar = u16::from(app.show_menu);
+    let [menu_row, head, body, foot] =
+        Layout::vertical([Constraint::Length(bar), Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)])
+            .areas(f.area());
     {
         let mut h = app.hits.borrow_mut();
         h.keys.clear();
+        h.menu_titles.clear();
+        h.menu_items.clear();
+        h.menu_drop = None;
         // set again by whichever layout draws the magnifier
         h.jump_mag = None;
         h.picker_rows.clear();
@@ -51,6 +67,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         h.layer_dots.clear();
         h.win = None;
         h.header_window = None;
+    }
+    if app.show_menu {
+        menu::bar(f, app, menu_row);
     }
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
@@ -177,6 +196,16 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.show_help {
         help(f, app, f.area());
     }
+    if app.show_about {
+        about(f, app, f.area());
+    }
+    if app.menu.is_some() {
+        // without the menubar row (`--no-menu`), F10 shows the bar over the header while a menu is open
+        if !app.show_menu {
+            menu::bar(f, app, head);
+        }
+        menu::dropdown(f, app, f.area());
+    }
     // what a click would press, under the pointer
     if let Some((x, y)) = app.hover
         && let Some(r) = app.hits.borrow().hover_at(x, y)
@@ -247,7 +276,12 @@ pub(crate) fn centered(r: Rect, w: u16, h: u16) -> Rect {
 
 fn header(f: &mut Frame, app: &App, r: Rect) {
     let sep = || Span::styled(" │ ", Style::new().fg(theme::FAINT));
-    let mut spans = vec![Span::styled(" voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))];
+    // with the menubar, the app's name and the renderer are on it, and this line is only about the open image
+    let mut spans = if app.show_menu {
+        vec![Span::raw(" ")]
+    } else {
+        vec![Span::styled(" voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))]
+    };
     if app.files.len() > 1 {
         let n = format!("[{}/{}] ", app.file_idx + 1, app.files.len());
         spans.push(Span::styled(n, Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
@@ -336,7 +370,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             spans.push(Span::styled(" layer error (L)", Style::new().fg(theme::CRIT)));
         }
     }
-    if app.vol.is_some() {
+    if app.vol.is_some() && !app.show_menu {
         spans.push(sep());
         spans.push(Span::styled(app.graphics().map_or("half-blocks", |g| g.name()), theme::dim()));
     }
@@ -591,8 +625,63 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "close the panel"),
         ],
     ),
-    ("", &[("S", "save the slice as PNG"), ("?", "this help"), ("Ctrl-L", "redraw the screen"), ("q  Ctrl-C", "quit")]),
+    (
+        "",
+        &[
+            ("S", "save the slice as PNG"),
+            ("?  F10", "this help · menus"),
+            ("Ctrl-L", "redraw the screen"),
+            ("q  Ctrl-C", "quit"),
+        ],
+    ),
 ];
+
+/// How the panes are drawn right now (help and About say it).
+fn renderer(app: &App) -> String {
+    match (&app.gfx, app.use_gfx) {
+        (Some(g), true) => format!("drawing with {} images", g.name()),
+        (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
+        (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
+    }
+}
+
+/// The About box (Help → About): what voxbox is, its version, how it is drawing, and where to read more. Like help,
+/// any key or click closes it.
+fn about(f: &mut Frame, app: &App, area: Rect) {
+    let row = |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:>9}  "), theme::dim()), Span::raw(v)]);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled(crate::VERSION, theme::bold()),
+        ]),
+        // the package description up to its colon: "Terminal viewer for NIfTI neuroimaging volumes"
+        Line::from(env!("CARGO_PKG_DESCRIPTION").split(':').next().unwrap_or_default()),
+        Line::from(""),
+        row("display", renderer(app)),
+    ];
+    if let Some(n) = &app.gfx_note {
+        lines.push(Line::from(vec![Span::raw(" ".repeat(11)), Span::styled(n.clone(), Style::new().fg(theme::WARN))]));
+    }
+    lines.extend([
+        row("keys", "? in the viewer, or the menus (F10)".into()),
+        row("guide", "man voxbox · docs/GUIDE.md".into()),
+        row("terminal", "voxbox --detect (what it supports, how to get images)".into()),
+        row("source", env!("CARGO_PKG_REPOSITORY").into()),
+        row("licence", env!("CARGO_PKG_LICENSE").into()),
+        Line::from(""),
+        Line::styled("any key or click closes", theme::dim()),
+    ]);
+    // a click anywhere closes it: nothing under it is a button
+    app.hits.borrow_mut().keys.clear();
+    let w = lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
+    let r = centered(area, w + 4, lines.len() as u16 + 2);
+    f.render_widget(Clear, r);
+    let block = panel("about");
+    let inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    f.render_widget(block, r);
+    // not wrapped, so the box is exactly as tall as its lines and the last one (how to close it) always shows
+    f.render_widget(Paragraph::new(lines), inner);
+}
 
 fn help(f: &mut Frame, app: &App, area: Rect) {
     let section = |title: &str, items: &[(&str, &str)]| -> Vec<Line<'static>> {
@@ -619,14 +708,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
         }
     }
     // status lines span both columns at the bottom
-    let mut bottom = vec![Line::styled(
-        match (&app.gfx, app.use_gfx) {
-            (Some(g), true) => format!("drawing with {} images", g.name()),
-            (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
-            (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
-        },
-        theme::dim(),
-    )];
+    let mut bottom = vec![Line::styled(renderer(app), theme::dim())];
     if let Some(n) = &app.gfx_note {
         bottom.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
     }

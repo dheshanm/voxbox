@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
+use crate::action::{Action, MENUS, MenuOpen};
 use crate::load::{Loading, Msg};
 use crate::render::Plane;
 use crate::render::cmap::{ColorMode, Colormap, Window};
@@ -123,15 +124,25 @@ pub struct Hits {
     pub win: Option<WinHit>,
     /// The colour map and window in the header line (a click opens the window box).
     pub header_window: Option<Rect>,
+    /// The menubar's titles: where, and which menu (`action::MENUS`).
+    pub menu_titles: Vec<(Rect, usize)>,
+    /// The open menu's rows: where, and which row.
+    pub menu_items: Vec<(Rect, usize)>,
+    /// The open menu's box (while it is open, nothing else is clickable).
+    pub menu_drop: Option<Rect>,
 }
 
 impl Hits {
     /// The clickable spot under (col, row) that shows a hover highlight, if any.
     pub fn hover_at(&self, col: u16, row: u16) -> Option<Rect> {
         let pos = (col, row).into();
-        self.keys
-            .iter()
-            .map(|k| k.0)
+        let titles = self.menu_titles.iter().map(|t| t.0);
+        if self.menu_drop.is_some() {
+            // a menu is open: its own rows show the highlight; only the other titles light up
+            return titles.clone().find(|r| r.contains(pos));
+        }
+        titles
+            .chain(self.keys.iter().map(|k| k.0))
             .chain(self.picker_crumbs.iter().map(|c| c.1))
             .chain(self.layer_dots.iter().map(|d| d.1))
             .chain(self.win.iter().flat_map(|w| w.fields.iter().map(|f| f.1)))
@@ -429,6 +440,8 @@ pub struct App {
     pub mode: ColorMode,
     pub cell_aspect: f64,
     pub show_help: bool,
+    /// The About box (Help → About), until a key or click closes it.
+    pub show_about: bool,
     pub quit: bool,
     /// Terminal graphics, when the terminal supports a protocol (see `render::gfx::detect`).
     pub gfx: Option<Gfx>,
@@ -503,6 +516,10 @@ pub struct App {
     pub snap_dir: PathBuf,
     /// A short message in the footer (a saved snapshot), until it expires.
     pub flash: Option<Flash>,
+    /// The menubar row above the header (`--no-menu` turns it off; F10 still opens the menus, over the header).
+    pub show_menu: bool,
+    /// The open menu, if any.
+    pub menu: Option<MenuOpen>,
 }
 
 /// A message shown in the footer for a few seconds.
@@ -536,6 +553,7 @@ impl App {
             mode,
             cell_aspect,
             show_help: false,
+            show_about: false,
             quit: false,
             gfx: None,
             use_gfx: false,
@@ -575,6 +593,8 @@ impl App {
             layer_error: None,
             snap_dir: PathBuf::from("."),
             flash: None,
+            show_menu: false,
+            menu: None,
         }
     }
 
@@ -2237,13 +2257,23 @@ impl App {
             self.picker_key(k);
             return;
         }
-        if self.show_help {
-            // any key closes help; q still quits. Images under the overlay must be sent again.
+        if self.menu.is_some() {
+            self.menu_key(k);
+            return;
+        }
+        if self.show_help || self.show_about {
+            // any key closes help (or About); q still quits. Images under the overlay must be sent again.
             self.show_help = false;
+            self.show_about = false;
             self.clear = self.graphics().is_some();
             if matches!(k.code, KeyCode::Char('q')) {
                 self.quit = true;
             }
+            return;
+        }
+        // F10: the menus, whatever has the focus
+        if k.code == KeyCode::F(10) {
+            self.open_menu(0);
             return;
         }
         if self.win_focused() {
@@ -2289,26 +2319,13 @@ impl App {
                 self.meta_focus = false;
             }
             KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
-            KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
-            KeyCode::Char('?') => self.show_help = true,
-            KeyCode::Char('o') => self.open_picker(Purpose::Open),
-            KeyCode::Char(':') if self.vol.is_some() => self.goto = Some(Goto::default()),
-            KeyCode::Char('\'') => self.start_jump(),
-            KeyCode::Char('n') => self.step_file(1),
-            KeyCode::Char('p') => self.step_file(-1),
+            KeyCode::Esc => self.quit = true,
             KeyCode::Tab => self.cycle(false),
             KeyCode::BackTab => self.cycle(true),
-            KeyCode::Char('1') => self.focus(Plane::Axial),
-            KeyCode::Char('2') => self.focus(Plane::Coronal),
-            KeyCode::Char('3') => self.focus(Plane::Sagittal),
-            KeyCode::Up => self.step_slice(1),
-            KeyCode::Down => self.step_slice(-1),
             KeyCode::PageUp => self.step_slice(10),
             KeyCode::PageDown => self.step_slice(-10),
             KeyCode::Home => self.step_slice(isize::MIN / 2),
             KeyCode::End => self.step_slice(isize::MAX / 2),
-            KeyCode::Right => self.step_volume(1),
-            KeyCode::Left => self.step_volume(-1),
             // vim-style: move the cursor in the active pane (Ctrl/Alt chords are not these keys)
             KeyCode::Char(c @ ('h' | 'j' | 'k' | 'l'))
                 if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
@@ -2323,13 +2340,84 @@ impl App {
             }
             KeyCode::Char(']') => self.step_volume(10),
             KeyCode::Char('[') => self.step_volume(-10),
-            KeyCode::Char('x') if self.zoom.is_none() => self.hide_active(),
-            KeyCode::Char('X') => {
-                self.visible = [true; 3];
-                self.zoom = None;
+            // everything else the menus offer too
+            _ => {
+                if let Some(a) = Action::from_key(k)
+                    && self.allowed(a)
+                {
+                    self.act(a);
+                }
             }
-            KeyCode::Char('z') | KeyCode::Enter => self.toggle_zoom(),
-            KeyCode::Char('+') | KeyCode::Char('=') => {
+        }
+    }
+
+    /// Whether the key for `a` does anything right now (some keys only mean something in one view).
+    fn allowed(&self, a: Action) -> bool {
+        use Action::*;
+        match a {
+            GoTo | AddLayer => self.vol.is_some(),
+            HidePane => self.zoom.is_none(),
+            ZoomOut | ZoomFit | Centre => self.zoom.is_some(),
+            Graphics => self.gfx.is_some(),
+            TimeSeries => self.vol.as_ref().is_some_and(|v| v.nt > 1),
+            _ => true,
+        }
+    }
+
+    /// Whether a menu offers `a` right now (greyed out otherwise): its key would do something useful.
+    pub fn enabled(&self, a: Action) -> bool {
+        use Action::*;
+        if !self.allowed(a) {
+            return false;
+        }
+        let vol = self.vol.is_some();
+        match a {
+            Open | Quit | Keys | About => true,
+            NextFile => self.want.unwrap_or(self.file_idx) + 1 < self.files.len(),
+            PrevFile => self.files.len() > 1 && self.want.unwrap_or(self.file_idx) > 0,
+            HidePane => vol && self.visible.iter().filter(|v| **v).count() > 1,
+            ShowAll => vol && (self.zoom.is_some() || self.visible.contains(&false)),
+            MoreContrast | LessContrast | Brighter | Darker | ResetWindow | WindowBox => {
+                vol && self.sel_window().is_some()
+            }
+            NextVolume | PrevVolume => self.vol.as_ref().is_some_and(|v| v.nt > 1) || self.sel_4d_layer().is_some(),
+            Sidecar => self.vol.as_ref().is_some_and(|v| v.sidecar.is_some()),
+            ToggleLayers => vol && !self.layers.is_empty(),
+            _ => vol,
+        }
+    }
+
+    /// Whether `a` is a setting that is on right now (a menu shows a tick); None for actions that aren't settings.
+    pub fn checked(&self, a: Action) -> Option<bool> {
+        use Action::*;
+        Some(match a {
+            Zoom => self.zoom.is_some(),
+            Crosshair => self.crosshair,
+            TimeSeries => self.show_ts,
+            Graphics => self.use_gfx,
+            Smooth => self.smooth,
+            Radiological => self.radiological,
+            HeaderInfo => self.meta == Some(Meta::Header),
+            Sidecar => self.meta == Some(Meta::Sidecar),
+            LayersPanel => self.meta == Some(Meta::Layers),
+            ToggleSelected => self.selected().map_or(self.layers.base().visible, |l| l.visible),
+            ToggleLayers => self.layers.list().iter().any(|l| l.visible),
+            _ => return None,
+        })
+    }
+
+    /// Do `a`, as its key does.
+    pub fn act(&mut self, a: Action) {
+        use Action::*;
+        match a {
+            Open => self.open_picker(Purpose::Open),
+            AddLayer => self.open_picker(Purpose::AddLayer),
+            NextFile => self.step_file(1),
+            PrevFile => self.step_file(-1),
+            Snapshot => self.save_snapshot(),
+            Quit => self.quit = true,
+            Zoom => self.toggle_zoom(),
+            ZoomIn => {
                 if self.zoom.is_none() {
                     // from the normal view: open zoom view on the active plane, zooming in on the cursor
                     self.zoom = Some(self.active);
@@ -2341,37 +2429,162 @@ impl App {
                 }
                 self.zoom_by(self.active, 1.25, None);
             }
-            KeyCode::Char('-') if self.zoom.is_some() => self.zoom_by(self.active, 0.8, None),
-            KeyCode::Char('0') if self.zoom.is_some() => self.zooms[self.active.index()] = Zoom::default(),
-            KeyCode::Char('f') if self.zoom.is_some() => self.center_on_cursor(self.active),
-            KeyCode::Char('#') => self.crosshair = !self.crosshair,
-            KeyCode::Char('g') if self.gfx.is_some() => {
-                self.use_gfx = !self.use_gfx;
-                self.clear = true;
+            ZoomOut => self.zoom_by(self.active, 0.8, None),
+            ZoomFit => self.zooms[self.active.index()] = self::Zoom::default(),
+            Centre => self.center_on_cursor(self.active),
+            Crosshair => self.crosshair = !self.crosshair,
+            HidePane => self.hide_active(),
+            ShowAll => {
+                self.visible = [true; 3];
+                self.zoom = None;
             }
-            KeyCode::Char('s') => self.smooth = !self.smooth,
-            KeyCode::Char('S') => self.save_snapshot(),
-            KeyCode::Char('i') => self.toggle_meta(Meta::Header),
-            KeyCode::Char('J') => self.toggle_meta(Meta::Sidecar),
-            KeyCode::Char('L') => self.toggle_meta(Meta::Layers),
-            // the selected image (the base too); V: every layer over it
-            KeyCode::Char('v') => self.toggle_selected(),
-            KeyCode::Char('V') => self.toggle_visible(None),
-            KeyCode::Char('c') => self.cycle_cmap(false),
-            KeyCode::Char('C') => self.cycle_cmap(true),
-            KeyCode::Char('w') => self.contrast(0.85),
-            KeyCode::Char('W') => self.contrast(1.0 / 0.85),
-            KeyCode::Char('b') => self.level(-0.05),
-            KeyCode::Char('B') => self.level(0.05),
-            KeyCode::Char('r') => self.reset_window(),
-            KeyCode::Char('R') => self.radiological = !self.radiological,
-            KeyCode::Char('t') if self.vol.as_ref().is_some_and(|v| v.nt > 1) => {
+            TimeSeries => {
                 self.show_ts = !self.show_ts;
                 // the panes change size: images must be sent again
                 self.clear = self.graphics().is_some();
             }
+            Graphics => {
+                self.use_gfx = !self.use_gfx;
+                self.clear = true;
+            }
+            Smooth => self.smooth = !self.smooth,
+            Radiological => self.radiological = !self.radiological,
+            NextCmap => self.cycle_cmap(false),
+            PrevCmap => self.cycle_cmap(true),
+            MoreContrast => self.contrast(0.85),
+            LessContrast => self.contrast(1.0 / 0.85),
+            Brighter => self.level(-0.05),
+            Darker => self.level(0.05),
+            // as a click on the window in the header
+            WindowBox => {
+                self.meta = Some(Meta::Layers);
+                self.set_win_focus(true);
+            }
+            ResetWindow => self.reset_window(),
+            GoTo => self.goto = Some(Goto::default()),
+            Jump => self.start_jump(),
+            FocusAxial => self.focus(Plane::Axial),
+            FocusCoronal => self.focus(Plane::Coronal),
+            FocusSagittal => self.focus(Plane::Sagittal),
+            NextSlice => self.step_slice(1),
+            PrevSlice => self.step_slice(-1),
+            NextVolume => self.step_volume(1),
+            PrevVolume => self.step_volume(-1),
+            HeaderInfo => self.toggle_meta(Meta::Header),
+            Sidecar => self.toggle_meta(Meta::Sidecar),
+            LayersPanel => self.toggle_meta(Meta::Layers),
+            // the selected image (the base too); V: every layer over it
+            ToggleSelected => self.toggle_selected(),
+            ToggleLayers => self.toggle_visible(None),
+            Keys => self.show_help = true,
+            About => self.show_about = true,
+        }
+    }
+
+    /// Open menu `top` (of `action::MENUS`) on its first row that can be picked. Images are sent again around the box.
+    pub fn open_menu(&mut self, top: usize) {
+        let top = top % MENUS.len();
+        let item = self.menu_step(top, None, 1).unwrap_or(0);
+        if self.menu.is_none_or(|m| m.top != top) {
+            self.clear = self.graphics().is_some();
+        }
+        self.menu = Some(MenuOpen { top, item });
+    }
+
+    /// Close the open menu (images under it are sent again).
+    pub fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.clear = self.graphics().is_some();
+        }
+    }
+
+    /// The next row of menu `top` that can be picked, `d` (±1) from `from` (None: from the edge), wrapping around.
+    fn menu_step(&self, top: usize, from: Option<usize>, d: isize) -> Option<usize> {
+        let items = MENUS[top].1;
+        let n = items.len() as isize;
+        let start = from.map_or(if d > 0 { -1 } else { n }, |i| i as isize);
+        (1..=n)
+            .map(|s| (start + d * s).rem_euclid(n) as usize)
+            .find(|&i| items[i].action().is_some_and(|a| self.enabled(a)))
+    }
+
+    /// Pick row `item` of the open menu: its action, if it can be picked now, and the menu closes.
+    fn menu_pick(&mut self, item: usize) {
+        let Some(m) = self.menu else { return };
+        let Some(a) = MENUS[m.top].1.get(item).and_then(|i| i.action()).filter(|a| self.enabled(*a)) else {
+            return;
+        };
+        self.close_menu();
+        self.act(a);
+    }
+
+    /// Keys while a menu is open: arrows move, Enter / Space picks, Esc / F10 closes; other keys do nothing.
+    fn menu_key(&mut self, k: KeyEvent) {
+        let Some(m) = self.menu else { return };
+        match k.code {
+            KeyCode::Esc | KeyCode::F(10) => self.close_menu(),
+            KeyCode::Left => self.open_menu(m.top + MENUS.len() - 1),
+            KeyCode::Right => self.open_menu(m.top + 1),
+            KeyCode::Up | KeyCode::Down => {
+                let d = if k.code == KeyCode::Up { -1 } else { 1 };
+                if let Some(item) = self.menu_step(m.top, Some(m.item), d) {
+                    self.menu = Some(MenuOpen { item, ..m });
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => self.menu_pick(m.item),
             _ => {}
         }
+    }
+
+    /// The mouse while a menu is open or on the menubar; true when it took the event.
+    fn menu_mouse(&mut self, m: MouseEvent) -> bool {
+        let pos = (m.column, m.row).into();
+        let (title, item, inside) = {
+            let h = self.hits.borrow();
+            (
+                h.menu_titles.iter().find(|t| t.0.contains(pos)).map(|t| t.1),
+                h.menu_items.iter().find(|t| t.0.contains(pos)).map(|t| t.1),
+                h.menu_drop.is_some_and(|r| r.contains(pos)),
+            )
+        };
+        let Some(open) = self.menu else {
+            // closed: a click on a title opens that menu
+            if m.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(t) = title
+            {
+                self.open_menu(t);
+                return true;
+            }
+            return false;
+        };
+        match m.kind {
+            // the pointer over another title opens that menu instead; over a row, highlights it
+            MouseEventKind::Moved | MouseEventKind::Drag(_) => {
+                if let Some(t) = title.filter(|t| *t != open.top) {
+                    self.open_menu(t);
+                } else if let Some(i) = item.filter(|i| MENUS[open.top].1[*i].action().is_some_and(|a| self.enabled(a)))
+                {
+                    self.menu = Some(MenuOpen { item: i, ..open });
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => match (title, item) {
+                (Some(t), _) if t == open.top => self.close_menu(),
+                (Some(t), _) => self.open_menu(t),
+                (None, Some(i)) => self.menu_pick(i),
+                // a separator or a greyed-out row: the menu stays open
+                (None, None) if inside => {}
+                (None, None) => self.close_menu(),
+            },
+            MouseEventKind::Down(_) if !inside && title.is_none() => self.close_menu(),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let d = if m.kind == MouseEventKind::ScrollUp { -1 } else { 1 };
+                if let Some(item) = self.menu_step(open.top, Some(open.item), d) {
+                    self.menu = Some(MenuOpen { item, ..open });
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// Pane (and its image geometry) under a cell.
@@ -2509,15 +2722,23 @@ impl App {
         if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
             self.hover = Some((col, row));
             if m.kind == MouseEventKind::Moved {
+                if self.menu.is_some() {
+                    self.menu_mouse(m);
+                }
                 return;
             }
         }
         let double = m.kind == MouseEventKind::Down(MouseButton::Left) && self.double_click(col, row);
-        if self.show_help {
+        if self.show_help || self.show_about {
             if matches!(m.kind, MouseEventKind::Down(_)) {
                 self.show_help = false;
+                self.show_about = false;
                 self.clear = self.graphics().is_some();
             }
+            return;
+        }
+        // the menubar, and the open menu (which takes every event until it closes)
+        if self.picker.is_none() && self.goto.is_none() && self.jump.is_none() && self.menu_mouse(m) {
             return;
         }
         // a key hint: the click is that keypress (in the panel, with the panel focused, as its keys need)

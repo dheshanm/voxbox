@@ -96,6 +96,10 @@ pub struct Args {
     #[arg(long)]
     pub no_mouse: bool,
 
+    /// Hide the menubar (File, View, …) on the top row; F10 still opens the menus.
+    #[arg(long)]
+    pub no_menu: bool,
+
     /// Append a debug log to this file (stdout belongs to the TUI). Filter with RUST_LOG.
     #[arg(long, value_name = "PATH", value_hint = clap::ValueHint::FilePath)]
     pub log: Option<PathBuf>,

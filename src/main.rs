@@ -146,6 +146,7 @@ fn run(args: Args) -> Result<()> {
     app.cmap = args.cmap;
     app.start = args.startup();
     app.jump_timeout = Duration::from_millis(args.jump_timeout);
+    app.show_menu = !args.no_menu;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();

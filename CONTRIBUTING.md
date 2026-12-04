@@ -162,8 +162,9 @@ patch version instead.
 | `src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
 | `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
 | `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
-| `src/app.rs` | app state and key / mouse handling (no drawing, no I/O) |
-| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), theme |
+| `src/action.rs` | the global actions shared by keys and the menubar (`Action`, `Action::from_key`) and the menus' contents (`MENUS`) |
+| `src/app.rs` | app state and key / mouse handling (no drawing, no I/O); `App::act` carries out an `Action` |
+| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), menubar and menus (`menu.rs`), theme |
 | `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `src/dump.rs` | `--dump` output, as text and as JSON (`--json`) |
 | `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |

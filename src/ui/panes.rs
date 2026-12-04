@@ -122,6 +122,8 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
         h.jump_mag = mag_hit;
     }
     if let Some(g) = app.graphics() {
+        // not under an open menu's box
+        super::menu::uncover(app, f.area(), &mut jobs);
         g.draw(f, &jobs);
     }
     if let Some(r) = arr.info.filter(|r| info && !covered(*r)) {
@@ -196,8 +198,10 @@ pub fn draw_view<'a>(
         _ => show,
     };
     let jump = jump.map(|(j, role)| JumpMark { grid: j.grid, labels: role != Role::Outline });
+    // terminal images are drawn over the text, so a view an open menu overlaps shows half blocks until it closes
+    let gfx = app.graphics().filter(|_| !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)));
     // image rect (cells), canvas (pixels) and pixel aspect
-    let (rect, canvas, pa) = match app.graphics() {
+    let (rect, canvas, pa) = match gfx {
         Some(g) => {
             // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
             let area = i.inner(Margin { horizontal: 1, vertical: 1 });
@@ -228,7 +232,7 @@ pub fn draw_view<'a>(
         sw: w,
         sh: h,
     };
-    if app.graphics().is_some() {
+    if gfx.is_some() {
         jobs.push(Job {
             slot,
             plane: p,
@@ -290,14 +294,33 @@ pub fn draw_view<'a>(
     }
     // diffusion files: the current gradient direction on the bottom edge (border text, so protocol images never
     // cover it), right-aligned, leaving the corners and a cell of border either side
+    let mut used = 0;
     if compass {
         let room = r.width.saturating_sub(6) as usize;
         if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
             let w = l.width() as u16;
             buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
+            used = w + 1;
+        }
+    }
+    // half blocks: say so on the bottom edge, left-aligned (the compass is on the right), so a coarse picture is
+    // not mistaken for the data
+    if gfx.is_none() {
+        let room = r.width.saturating_sub(4 + used) as usize;
+        if let Some(l) = low_res_note(app.graphics().is_some(), room) {
+            buf.set_line(r.x + 2, r.bottom() - 1, &l, l.width() as u16);
         }
     }
     Some(Drawn { geom, frame, region })
+}
+
+/// The bottom-edge note of a view drawn in half blocks: only while a menu covers it (`menu`: the terminal shows
+/// images otherwise), or always (the terminal has no image support, or `g` turned it off). The longest that fits
+/// `width`; None if none does.
+pub fn low_res_note(menu: bool, width: usize) -> Option<Line<'static>> {
+    let texts: &[&str] =
+        if menu { &[" low res while menu is open ", " low res "] } else { &[" half-blocks · low res ", " low res "] };
+    texts.iter().find(|t| t.chars().count() <= width).map(|t| Line::styled(t.to_string(), Style::new().fg(theme::WARN)))
 }
 
 /// The frame a zoomed view gets inside `i` (a pane inside its border: the whole of it, less the letters' margin

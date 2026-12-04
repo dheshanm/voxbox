@@ -83,6 +83,26 @@ its on-disk (uncompressed) size in memory.
 
 `?` shows the same list in the viewer, and `man voxbox` has it too.
 
+### Menus
+
+The top row is a menubar, like a desktop app's: **File** (open, add a layer, next / previous file, save a PNG,
+quit), **View** (zoom, crosshair, panes, time series, graphics, smoothing, radiological), **Display** (colormap,
+contrast, brightness, the window box, reset), **Navigate** (go to a voxel, jump, focus a plane, step slices and
+volumes), **Panels** (header, sidecar, layers, show / hide layers) and **Help** (the keys, and an About box with the
+version, how voxbox is drawing, and where to read more).
+
+- Click a title to open its menu; with one open, moving the pointer over another title opens that one instead.
+  Click an item to do it, or anywhere else to close the menu.
+- `F10` opens the menus from the keyboard, whatever has the focus: `←` `→` switch menus, `↑` `↓` move, `Enter` picks,
+  `Esc` (or `F10`) closes.
+- Each item shows its key on the right: a menu item and its key do exactly the same thing, so the menus are a way to
+  learn the keys. A tick marks settings that are on (crosshair, smoothing, an open panel, …); items that can't do
+  anything right now (zoom out outside the zoom view, next file with one file, the sidecar without a `.json`) are
+  greyed out.
+- In a terminal with images, a pane the open menu overlaps shows half blocks until it closes, marked
+  `low res while menu is open` (images are drawn over the text, and would hide the menu).
+- `--no-menu` hides the bar and gives the image its row back; `F10` still opens the menus, over the header line.
+
 | Key | Action |
 |---|---|
 | `Tab` / `Shift-Tab` | next / previous pane (and the metadata panel, when open) |
@@ -113,6 +133,8 @@ its on-disk (uncompressed) size in memory.
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `S` | save what the active pane shows as a PNG, at 1024+ px (in zoom view: the part on screen); see [Snapshots](#snapshots) |
+| `F10` | menus (see [Menus](#menus)) |
+| `a` | add a layer (the file picker; also in the layers panel) |
 | `?` | help |
 | `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |
 | `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
@@ -122,6 +144,7 @@ its on-disk (uncompressed) size in memory.
 | click / drag in a pane | put the cursor there (the other panes follow) |
 | wheel over a pane | step that pane's slices (in zoom view: zoom at the pointer) |
 | right-drag | window: left/right for contrast, up/down for brightness |
+| click a menu title on the top row | open that menu (see [Menus](#menus)) |
 | click the window in the header | open the window box (`gray 0 … 919`, or the selected layer's) |
 | drag / wheel in the window box | move an end of the window, or the whole window; nudge a field (see [The window box](#the-window-box)) |
 | click / drag on the time-series plot | go to that volume |
@@ -406,7 +429,10 @@ A label map has no window: the box says so.
 - **Status line.** The voxel index (as stored in the file), world mm, and the value under the cursor
   (`scl_slope`/`scl_inter` applied).
 - **Header line.** File position (`[3/12]`), volume (`vol 3 of 40`), dimensions, voxel size, datatype, orientation,
-  colormap and window, and the number of sidecar keys (`json 57`) when a sidecar was found.
+  colormap and window, and the number of sidecar keys (`json 57`) when a sidecar was found: all about the open
+  image.
+- **Menubar.** The app's name, the menus, and on the right how the terminal draws the panes (`kitty`, `iTerm2`,
+  `sixel` or `half-blocks`). With `--no-menu` the name and the renderer go back to the header line.
 - **Layout.** voxbox picks a row, column or 2×2 grid (with an info cell) for the panes, whichever shows the most
   image.
 
@@ -433,6 +459,10 @@ a problem.
 | Images | Half blocks |
 |---|---|
 | ![image renderer](screenshot.png) | ![half-block renderer](halfblocks.png) |
+
+A pane drawn in half blocks says so on its bottom edge, `half-blocks · low res`, so a coarse picture is not mistaken
+for the data. In a terminal with images, a pane an open menu overlaps shows half blocks until the menu closes (images
+are drawn over the text and would hide the menu); its note then reads `low res while menu is open`.
 
 **VS Code's terminal** needs two settings for images:
 

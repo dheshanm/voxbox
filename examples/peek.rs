@@ -4,7 +4,8 @@
 //!   FORMAT=html ... > frame.html          (scripts/shot.sh turns that into a PNG)
 //!
 //! ARGS takes voxbox's own start-up options, e.g. ARGS="--at -10,20,5 --vol 3 --window 0,800 --cmap hot".
-//! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End.
+//! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End
+//! F10.
 //! GRAPHICS=1 renders the panes as images (encoded as iTerm2 inline PNGs at 10×20 px cells, which the HTML output
 //! lays over their cells), i.e. exactly the pixels voxbox would send to a graphics-capable terminal.
 
@@ -35,6 +36,7 @@ fn key(name: &str) -> KeyEvent {
         "PgDn" => KeyCode::PageDown,
         "Home" => KeyCode::Home,
         "End" => KeyCode::End,
+        "F10" => KeyCode::F(10),
         s => KeyCode::Char(s.chars().next().unwrap_or(' ')),
     };
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -60,6 +62,7 @@ fn main() {
     .unwrap_or_else(|e| e.exit());
     app.start = args.startup();
     app.cmap = args.cmap;
+    app.show_menu = !args.no_menu;
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {
         Ok(v) => app.set_volume(Box::new(v)),
         Err(e) => app.error = Some(e),

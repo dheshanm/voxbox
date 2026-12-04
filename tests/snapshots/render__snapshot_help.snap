@@ -27,7 +27,7 @@ expression: "frame(&a, 100, 30)"
 ┃▀│  double-click  zoom view on / off                       Esc  close the panel                 │ │
 ┃▀│    + -  wheel  zoom in / out                                                                 │ │
 ┃▀│  drag ⇧arrows  pan                                        S  save the slice as PNG           │ │
-┃▀│      overview  click / drag: jump                         ?  this help                       │ │
+┃▀│      overview  click / drag: jump                    ?  F10  this help · menus               │ │
 ┃ │          0  f  fit · centre on cursor                Ctrl-L  redraw the screen               │ │
 ┃ │ drawing with half blocks (no terminal image support detected)                                │ │
 ┗━│ click a key in the footer, a panel or the picker to press it · any key or click closes       │─╯

@@ -87,6 +87,8 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     }
     drop(hits);
     if let Some(g) = app.graphics() {
+        // not under an open menu's box
+        super::menu::uncover(app, f.area(), &mut jobs);
         g.draw(f, &jobs);
     }
 }
