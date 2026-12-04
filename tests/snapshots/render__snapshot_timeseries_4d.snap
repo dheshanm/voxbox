@@ -40,5 +40,5 @@ expression: "frame(&app_4d_blob(), 140, 40)"
 │        ⢸       ⢀⡠⠔⠒⠉                                                                 ⠈⠑⠒⠤⣀⡀                                              │
 │        ⢸  ⢀⣀⠤⠒⠉⠁                                                                          ⠈⠉⠒⠤⠤⠤⣀⣀⣀⣀                                     │
 │        ⠠•⠊⠁                                                                                         ⠉⠉⠉⠉⠑⠒⠒⠒⠢⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠄        │
-╰ vol 0 … 7 · TR 2 s (16 s) · 899 … 1143 ────────────────────────────────────────────────────────────────────────────────────────── t hide ╯
- vox 11 5 14  mm 3.0 -59.5 9.8  value 899          Tab pane ↑↓ slice : go to ' jump ←→ volume t time series z + zoom i header ? help q quit
+╰ vol 0 … 7 · TR 2 s (16 s) · 899 … 1143 ─────────────────────────────────────────────────────────────────────────── Space ▶ play · t hide ╯
+ vox 11 5 14  mm 3.0 -59.5 9.8  value 899        Tab pane ↑↓ slice : go to ' jump ←→ volume Space play t time series z + zoom ? help q quit

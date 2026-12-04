@@ -1041,6 +1041,34 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
 }
 
 #[test]
+fn playback_steps_the_selected_4d_layer_and_loops_within_its_own_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 3, 0.0, 10_000.0), Kind::Scalar), true);
+    assert_eq!(a.sel, 1);
+    press(&mut a, "Space");
+    assert!(a.play.is_some());
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let due = a.play.unwrap().next;
+        a.tick(due);
+        seen.push(a.layers.get(0).unwrap().t);
+    }
+    assert_eq!(seen, [LayerT::Fixed(1), LayerT::Fixed(2), LayerT::Fixed(0), LayerT::Fixed(1)]);
+    assert_eq!(a.t, 0, "the base stays where it was");
+    // and backward, wrapping round within the layer's own three volumes
+    a.fps = -a.fps;
+    let mut back = Vec::new();
+    for _ in 0..3 {
+        let due = a.play.unwrap().next;
+        a.tick(due);
+        back.push(a.layers.get(0).unwrap().t);
+    }
+    assert_eq!(back, [LayerT::Fixed(0), LayerT::Fixed(2), LayerT::Fixed(1)]);
+    assert_eq!(a.t, 0);
+}
+
+#[test]
 fn a_volume_typed_in_the_go_to_prompt_goes_to_the_selected_4d_layer() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));

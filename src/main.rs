@@ -146,6 +146,7 @@ fn run(args: Args) -> Result<()> {
     app.cmap = args.cmap;
     app.start = args.startup();
     app.jump_timeout = Duration::from_millis(args.jump_timeout);
+    app.fps = args.fps;
     app.show_menu = !args.no_menu;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
@@ -184,6 +185,8 @@ fn run(args: Args) -> Result<()> {
             let jwake = app.jump_wait(Instant::now()).map_or_else(never, after);
             // and the footer's message goes
             let fwake = app.flash_wait(Instant::now()).map_or_else(never, after);
+            // and playback shows the next volume
+            let pwake = app.play_wait(Instant::now()).map_or_else(never, after);
             select! {
                 recv(key_rx) -> ev => handle(&mut app, &mut settle, ev?),
                 recv(rx) -> m => if let Ok(m) = m { app.on_msg(m) },
@@ -191,6 +194,7 @@ fn run(args: Args) -> Result<()> {
                 recv(wake) -> _ => {}
                 recv(jwake) -> _ => {}
                 recv(fwake) -> _ => {}
+                recv(pwake) -> _ => {}
             }
             // apply queued keys before redrawing, so held-down arrows don't lag behind
             while let Ok(ev) = key_rx.try_recv() {

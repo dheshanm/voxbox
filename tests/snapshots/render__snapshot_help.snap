@@ -18,17 +18,17 @@ expression: "frame(&a, 100, 30)"
 ┃▀│   click, drag  put the cursor there            Time series (4D)                               ││
 ┃▀│         wheel  step slices in that pane                    t  plot on / off                   ││
 ┃L│                                                  click, drag  go to that volume               ││
-┃▀│ Panes                                            .bval .bvec  gradients strip (DWI)           ││
-┃▀│          x  X  hide this pane / show all                                                      ││
-┃▀│             #  crosshair on / off              Panels                                         ││
-┃▀│             m  lightbox: many slices at once         i  J  L  header / sidecar / layers panel ││
-┃▀│                                                  click a tab  switch panel                    ││
-┃▀│ Zoom                                            ↑↓ PgUp PgDn  scroll (layers: select)         ││
-┃▀│      z  Enter  zoom view on / off                        Esc  close the panel                 ││
-┃▀│  double-click  zoom view on / off                                                             ││
-┃▀│    + -  wheel  zoom in / out                               S  save the slice as PNG           ││
-┃▀│  drag ⇧arrows  pan                                    ?  F10  this help · menus               ││
-┃ │      overview  click / drag: jump                     Ctrl-L  redraw the screen               ││
+┃▀│ Panes                                             Space  < >  play / pause · speed, reverse   ││
+┃▀│          x  X  hide this pane / show all         .bval .bvec  gradients strip (DWI)           ││
+┃▀│             #  crosshair on / off                                                             ││
+┃▀│             m  lightbox: many slices at once   Panels                                         ││
+┃▀│                                                      i  J  L  header / sidecar / layers panel ││
+┃▀│ Zoom                                             click a tab  switch panel                    ││
+┃▀│      z  Enter  zoom view on / off               ↑↓ PgUp PgDn  scroll (layers: select)         ││
+┃▀│  double-click  zoom view on / off                        Esc  close the panel                 ││
+┃▀│    + -  wheel  zoom in / out                                                                  ││
+┃▀│  drag ⇧arrows  pan                                         S  save the slice as PNG           ││
+┃ │      overview  click / drag: jump                     ?  F10  this help · menus               ││
 ┃ │ drawing with half blocks (no terminal image support detected)                                 ││
 ┗━│ click a key in the footer, a panel or the picker to press it · any key or click closes        │╯
  v╰───────────────────────────────────────────────────────────────────────────────────────────────╯

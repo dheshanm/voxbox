@@ -70,6 +70,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
 | `--no-mouse` | keep the terminal's own text selection |
 | `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 5000) |
+| `--fps N` | volumes per second when playing through a 4D image with `Space` (default 5; 0.1 to 60, negative to play backward) |
 | `--log PATH` | append a debug log (filter with `RUST_LOG`) |
 
 ### Formats
@@ -112,6 +113,7 @@ version, how voxbox is drawing, and where to read more).
 | `PgUp` `PgDn`, `Home` `End` | ±10 slices; first / last slice |
 | `h` `j` `k` `l` | move the cursor one voxel left / down / up / right in the active pane (vim-style; follows the screen, so radiological view too) |
 | `←` `→`, `[` `]` | previous / next volume; ±10 volumes (of the selected layer when it is 4D; see [Layers](#layers-overlays-and-label-maps)) |
+| `Space`, `<` `>` | play / pause through the volumes of a 4D image; speed and direction (see [Playing through the volumes](#playing-through-the-volumes)) |
 | `:` | go to a voxel: type `i j k`, or `i j k t` for a 4D image, then `Enter` (see below) |
 | `'` | jump: put the cursor anywhere in the active pane by pressing labels on a grid (see below) |
 | `n` / `p` | next / previous file |
@@ -249,7 +251,7 @@ highlighted and has the crosshair. Every tile has the same orientation, so the l
 | `m` / `Esc` | back to all panes |
 
 The display keys work as everywhere else (`c` `w` `b` `r`, `s`, `R`, layers), and so do `←` `→`. On a 4D image, the
-lightbox therefore steps through the volumes, a whole volume at a time. To save lightboxes without the viewer, see
+lightbox therefore steps through the volumes, a whole volume at a time, and `Space` plays through them. To save lightboxes without the viewer, see
 `--snapshot …:lightbox` under [Snapshots](#snapshots).
 
 ## Time series (4D)
@@ -263,6 +265,32 @@ volumes. `t` hides it (and shows it again); it is also left out when the termina
 The title gives the voxel's mean, standard deviation (n − 1) and **tSNR** (mean / SD) over all volumes. The bottom
 edge gives the volume range, the TR and run length (from the sidecar's `RepetitionTime`, else `pixdim[4]` when its unit
 is a time), and the plotted range. NaN and infinite values are left out of the line and the statistics.
+
+### Playing through the volumes
+
+`Space` plays through the volumes like a film: the next volume comes up five times a second, and after the last one
+it starts again from the first. Press `Space` again to stop on the volume shown. It works in every view: the panes, the
+zoom view and the lightbox all show each volume in turn, and the plot's marker moves along. Watching a run play is a
+quick way to spot head motion, signal dropout or a bad diffusion volume.
+
+- `<` / `>` change the speed and the direction, along one scale from 30 volumes a second backward to 30 forward:
+  0.5, 1, 2, 3, 5, 8, 12, 20 or 30 a second either way. `<` slows forward playback down; past the slowest speed it
+  turns round and plays backward (the volume number counting down, from the first round to the last), faster with
+  each press. `>` does the same the other way. They work while playing (**Navigate → Faster / forward** and
+  **Slower / backward** in the menu).
+- `--fps N` sets the speed playback starts at; a negative N plays backward (`--fps -5`).
+- While it plays, the header says so with the direction and speed (`▶ vol 12 of 200 · 5/s`, or `◀` backward). The
+  plot's bottom edge has a button, `Space ▶ play` or `Space ‖ ▶ 5/s`, that starts and stops it, as does the footer's
+  `Space` hint and **Navigate → Play volumes**. Paused, the button shows which way `Space` will play.
+- Stepping a volume yourself (`←` `→` `[` `]`, a click or the wheel on the plot, or `:` with a volume) stops playback
+  there. So does `Esc`, which then does nothing else: a second `Esc` closes the view as usual. Opening another file
+  (`n` `p`) stops it too.
+- Playback steps what `←` `→` step: the selected layer's volumes when it is 4D, otherwise the base image's (layers
+  that follow the base go along with it).
+- In the lightbox, the tiles stay on the slices they showed when playback started, so motion between volumes doesn't
+  move them.
+- When a frame takes longer to draw than the rate allows (large images, terminal graphics), playback goes as fast as
+  drawing does rather than skipping volumes.
 
 ### Diffusion: b-values and directions
 

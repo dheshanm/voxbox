@@ -297,10 +297,13 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             spans.push(Span::styled(v.name(), theme::bold()));
             if v.nt > 1 {
                 spans.push(sep());
-                spans.push(Span::styled(
-                    format!("vol {} of {}", app.t, v.nt),
-                    Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-                ));
+                let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+                if app.play.is_some() {
+                    spans.push(Span::styled(format!("{} vol {} of {}", play_arrow(app.fps), app.t, v.nt), st));
+                    spans.push(Span::styled(format!(" · {}", fps_label(app.fps)), theme::dim()));
+                } else {
+                    spans.push(Span::styled(format!("vol {} of {}", app.t, v.nt), st));
+                }
             }
             spans.push(sep());
             spans.push(Span::raw(sh[..h.ndim()].iter().map(|d| d.to_string()).collect::<Vec<_>>().join("×")));
@@ -421,6 +424,28 @@ fn goto_line(app: &App, g: &crate::app::Goto, r: Rect) -> Line<'static> {
     Line::from(spans)
 }
 
+/// A playback rate as the header and the plot show it, without its direction: `5/s`, `0.5/s`.
+pub fn fps_label(fps: f64) -> String {
+    format!("{}/s", panes::num(fps.abs()))
+}
+
+/// Which way playback goes at rate `fps`: `▶` forward, `◀` backward.
+pub fn play_arrow(fps: f64) -> &'static str {
+    if fps < 0.0 { "◀" } else { "▶" }
+}
+
+/// The footer's playback hints, right after `←→ volume` (none when there is nothing to play).
+fn play_hints(app: &App, h: &mut Vec<(&'static str, &'static str)>) {
+    if !app.can_play() {
+        return;
+    }
+    if app.play.is_some() {
+        h.extend([("Space", "pause"), ("< >", "speed / reverse")]);
+    } else {
+        h.push(("Space", "play"));
+    }
+}
+
 fn footer(f: &mut Frame, app: &App, r: Rect) {
     if let Some(g) = &app.goto {
         f.render_widget(Paragraph::new(goto_line(app, g, r)), r);
@@ -483,28 +508,19 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     } else if app.meta_focus && app.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
     } else if app.lightbox.is_some() {
-        vec![
-            ("↑↓ hjkl", "tile"),
-            ("+ -", "size"),
-            ("0", "auto"),
-            ("Tab", "plane"),
-            ("z", "inspect"),
-            ("m", "panes"),
-            ("←→", "volume"),
-            ("c w b", "display"),
-            ("S", "save"),
-        ]
+        let mut h = vec![("↑↓ hjkl", "tile"), ("+ -", "size"), ("0", "auto"), ("Tab", "plane"), ("z", "inspect")];
+        h.extend([("m", "panes"), ("←→", "volume")]);
+        play_hints(app, &mut h);
+        h.extend([("c w b", "display"), ("S", "save")]);
+        h
     } else if app.zoom.is_some() {
-        vec![
-            ("+ -", "zoom"),
-            ("drag ⇧←→", "pan"),
-            ("↑↓", "slice"),
-            ("0", "fit"),
-            ("f", "centre"),
-            ("Tab", "plane"),
-            ("z", "all panes"),
-            ("c w b", "display"),
-        ]
+        let mut h = vec![("+ -", "zoom"), ("drag ⇧←→", "pan"), ("↑↓", "slice")];
+        if app.can_play() {
+            h.push(("←→", "volume"));
+        }
+        play_hints(app, &mut h);
+        h.extend([("0", "fit"), ("f", "centre"), ("Tab", "plane"), ("z", "all panes"), ("c w b", "display")]);
+        h
     } else if app.vol.is_none() {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
@@ -513,6 +529,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         if base_4d || app.selected().is_some_and(|l| l.vol.nt > 1) {
             h.push(("←→", "volume"));
         }
+        play_hints(app, &mut h);
         if base_4d {
             h.push(("t", "time series"));
         }
@@ -633,7 +650,12 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "Time series (4D)",
-        &[("t", "plot on / off"), ("click, drag", "go to that volume"), (".bval .bvec", "gradients strip (DWI)")],
+        &[
+            ("t", "plot on / off"),
+            ("click, drag", "go to that volume"),
+            ("Space  < >", "play / pause · speed, reverse"),
+            (".bval .bvec", "gradients strip (DWI)"),
+        ],
     ),
     (
         "Panels",

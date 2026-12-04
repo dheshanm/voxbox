@@ -341,6 +341,32 @@ pub struct Jump {
 /// How long jump mode waits for the next label after a pick (`--jump-timeout`).
 pub const JUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
 
+/// Playback through the volumes of a 4D image (Space): the next volume comes up every `App::play_interval`,
+/// looping back to the first after the last. [`App::tick`] steps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Play {
+    /// When the next volume is due.
+    pub next: std::time::Instant,
+}
+
+/// Volumes per second playback starts at (`--fps`).
+pub const PLAY_FPS: f64 = 5.0;
+/// The speeds `<` / `>` step through (volumes per second), each one way or the other: from the fastest backward,
+/// through the slowest either way, to the fastest forward.
+pub const PLAY_RATES: &[f64] = &[0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0, 30.0];
+/// Slowest and fastest speed `--fps` takes (either way).
+pub const PLAY_FPS_RANGE: (f64, f64) = (0.1, 60.0);
+
+/// [`PLAY_RATES`] as signed rates, backward (negative) then forward, slowest backward to fastest forward.
+fn play_ladder() -> impl DoubleEndedIterator<Item = f64> {
+    PLAY_RATES.iter().rev().map(|r| -r).chain(PLAY_RATES.iter().copied())
+}
+
+/// The fastest rate of [`PLAY_RATES`].
+pub fn play_max() -> f64 {
+    PLAY_RATES[PLAY_RATES.len() - 1]
+}
+
 /// `I J K` or `I J K T` for the go-to prompt: whole numbers separated by commas or spaces. I, J, K are voxel
 /// (slice) indices as stored in the file, T a volume index, all counted from 0.
 pub fn parse_goto(s: &str) -> Result<([usize; 3], Option<usize>), String> {
@@ -541,6 +567,10 @@ pub struct App {
     pub show_menu: bool,
     /// The open menu, if any.
     pub menu: Option<MenuOpen>,
+    /// Playing through the volumes (Space), if on.
+    pub play: Option<Play>,
+    /// Playback rate, volumes per second: negative plays backward (`<` / `>`, `--fps`).
+    pub fps: f64,
 }
 
 /// A message shown in the footer for a few seconds.
@@ -618,6 +648,8 @@ impl App {
             flash: None,
             show_menu: false,
             menu: None,
+            play: None,
+            fps: PLAY_FPS,
         }
     }
 
@@ -884,6 +916,7 @@ impl App {
         if self.files.len() < 2 {
             return;
         }
+        self.play = None;
         let from = self.want.unwrap_or(self.file_idx);
         let to = (from as isize + d).clamp(0, self.files.len() as isize - 1) as usize;
         if to != from {
@@ -1132,6 +1165,7 @@ impl App {
         let Some(v) = &self.vol else { return };
         self.cursor = v.canon.from_voxel(ijk);
         if let Some(t) = t.map(|t| t.min(nt - 1)) {
+            self.play = None;
             match self.sel_4d_layer().and_then(|i| self.layers.get_mut(i)) {
                 Some(l) => l.t = LayerT::Fixed(t),
                 None => self.t = t,
@@ -1224,6 +1258,76 @@ impl App {
         if self.flash.as_ref().is_some_and(|f| now >= f.until) {
             self.flash = None;
         }
+        if self.play.is_some() && !self.can_play() {
+            self.play = None;
+        }
+        if let Some(p) = self.play
+            && now >= p.next
+        {
+            self.advance_volume(if self.fps < 0.0 { -1 } else { 1 });
+            // one volume per tick however late it is: a slow frame doesn't bring a burst of catch-up steps
+            let next = (p.next + self.play_interval()).max(now);
+            self.play = Some(Play { next });
+        }
+    }
+
+    /// How long until playback shows the next volume, if it is playing.
+    pub fn play_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.play.map(|p| p.next.saturating_duration_since(now))
+    }
+
+    /// The time between volumes when playing.
+    pub fn play_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(1.0 / self.fps.abs().clamp(PLAY_FPS_RANGE.0, PLAY_FPS_RANGE.1))
+    }
+
+    /// Whether there is something to play through: the selected 4D layer, or a 4D base (what ←→ step).
+    pub fn can_play(&self) -> bool {
+        self.vol.as_ref().is_some_and(|v| v.nt > 1) || self.sel_4d_layer().is_some()
+    }
+
+    /// Space: start playing through the volumes (the first step after one interval, so the volume shown now is
+    /// shown for as long as the others), or stop.
+    pub fn toggle_play(&mut self) {
+        self.play = match self.play {
+            Some(_) => None,
+            None if self.can_play() => Some(Play { next: std::time::Instant::now() + self.play_interval() }),
+            None => None,
+        };
+    }
+
+    /// `>` / `<`: the next rate of the signed ladder of [`PLAY_RATES`] toward forward (`d > 0`) or backward, clamped
+    /// to the ends. Forward playback slows down, then turns round past the slowest rate and speeds up backward; and
+    /// back again the other way.
+    fn play_speed(&mut self, d: i32) {
+        let f = self.fps;
+        let to = if d > 0 {
+            play_ladder().find(|&r| r > f + 1e-9).unwrap_or(f.max(play_max()))
+        } else {
+            play_ladder().rev().find(|&r| r < f - 1e-9).unwrap_or(f.min(-play_max()))
+        };
+        self.fps = to;
+        if self.play.is_some() {
+            self.play = Some(Play { next: std::time::Instant::now() + self.play_interval() });
+        }
+    }
+
+    /// Playback's step, `d` (±1) volumes on in what ←→ step (the selected 4D layer, else the base), wrapping round
+    /// from the last volume to the first (or, backward, from the first to the last).
+    fn advance_volume(&mut self, d: isize) {
+        let wrap = |t: usize, nt: usize| (t as isize + d).rem_euclid(nt as isize) as usize;
+        let base_nt = self.vol.as_ref().map_or(1, |v| v.nt);
+        let t = self.t;
+        if let Some(i) = self.sel_4d_layer()
+            && let Some(l) = self.layers.get_mut(i)
+        {
+            let shown = l.volume_index(t, base_nt);
+            l.t = LayerT::Fixed(wrap(shown, l.vol.nt));
+            return;
+        }
+        if base_nt > 1 {
+            self.t = wrap(self.t, base_nt);
+        }
     }
 
     /// How long until the footer message goes, if one is showing.
@@ -1293,7 +1397,8 @@ impl App {
     pub fn lb_extent(&self, v: &Volume) -> Option<crate::render::lightbox::Extent> {
         let mut c = self.lb_extent.borrow_mut();
         match &*c {
-            Some((p, t, e)) if *p == v.path && *t == self.t => *e,
+            // while playing, the tiles stay on the slices they showed: motion between volumes doesn't shift them
+            Some((p, t, e)) if *p == v.path && (*t == self.t || self.play.is_some()) => *e,
             _ => {
                 let e = crate::render::lightbox::extent(v, self.t);
                 *c = Some((v.path.clone(), self.t, e));
@@ -1832,9 +1937,11 @@ impl App {
         }
     }
 
-    /// Step the selected image's volume: a 4D layer's own (pinning it there, so the base no longer moves it), else
+    /// Step the selected image's volume (stopping playback): a 4D layer's own (pinning it there, so the base no longer moves it), else
     /// the base's.
     fn step_volume(&mut self, d: isize) {
+        // a volume picked by hand stops playback there
+        self.play = None;
         let base_nt = self.vol.as_ref().map_or(1, |v| v.nt);
         let t = self.t;
         if let Some(i) = self.sel_4d_layer()
@@ -2441,6 +2548,8 @@ impl App {
             }
         }
         match k.code {
+            // Esc stops playback before it closes anything (or quits)
+            KeyCode::Esc if self.play.is_some() => self.play = None,
             KeyCode::Esc if self.meta.is_some() => {
                 self.meta = None;
                 self.meta_focus = false;
@@ -2494,6 +2603,8 @@ impl App {
             Jump => self.lightbox.is_none(),
             Graphics => self.gfx.is_some(),
             TimeSeries => self.vol.as_ref().is_some_and(|v| v.nt > 1),
+            // speed and direction change what is playing (and nothing while paused)
+            Forward | Backward => self.play.is_some(),
             _ => true,
         }
     }
@@ -2514,7 +2625,9 @@ impl App {
             MoreContrast | LessContrast | Brighter | Darker | ResetWindow | WindowBox => {
                 vol && self.sel_window().is_some()
             }
-            NextVolume | PrevVolume => self.vol.as_ref().is_some_and(|v| v.nt > 1) || self.sel_4d_layer().is_some(),
+            NextVolume | PrevVolume | Play => self.can_play(),
+            Forward => self.play.is_some() && self.fps < play_max(),
+            Backward => self.play.is_some() && self.fps > -play_max(),
             Sidecar => self.vol.as_ref().is_some_and(|v| v.sidecar.is_some()),
             ToggleLayers => vol && !self.layers.is_empty(),
             _ => vol,
@@ -2532,6 +2645,7 @@ impl App {
             Graphics => self.use_gfx,
             Smooth => self.smooth,
             Radiological => self.radiological,
+            Play => self.play.is_some(),
             HeaderInfo => self.meta == Some(Meta::Header),
             Sidecar => self.meta == Some(Meta::Sidecar),
             LayersPanel => self.meta == Some(Meta::Layers),
@@ -2618,6 +2732,9 @@ impl App {
             PrevSlice => self.step_slice(-1),
             NextVolume => self.step_volume(1),
             PrevVolume => self.step_volume(-1),
+            Play => self.toggle_play(),
+            Forward => self.play_speed(1),
+            Backward => self.play_speed(-1),
             HeaderInfo => self.toggle_meta(Meta::Header),
             Sidecar => self.toggle_meta(Meta::Sidecar),
             LayersPanel => self.toggle_meta(Meta::Layers),
@@ -2872,10 +2989,19 @@ impl App {
         true
     }
 
-    /// Mouse on the time-series plot: click or drag picks the volume, the wheel steps it. Returns false for events
+    /// Mouse on the time-series plot: click or drag picks the volume, the wheel steps it (either stops playback).
+    /// Returns false for events
     /// it doesn't take.
     fn ts_mouse(&mut self, m: MouseEvent, at: Option<TsHit>) -> bool {
         let dragging = self.drag == Some(Drag::Volume);
+        let pause = matches!(
+            (m.kind, at),
+            (MouseEventKind::ScrollUp | MouseEventKind::ScrollDown | MouseEventKind::Down(MouseButton::Left), Some(_))
+        );
+        if pause {
+            // a volume picked by hand stops playback there
+            self.play = None;
+        }
         match (m.kind, at) {
             // the plot is the base's series, whichever image is selected
             (MouseEventKind::ScrollUp, Some(_)) => self.step_base_volume(1),

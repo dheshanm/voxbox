@@ -8,6 +8,7 @@ use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Chart, Dataset, GraphType};
 
+use super::keys;
 use super::panes::num;
 use super::{panel, theme};
 use crate::app::{App, TsHit};
@@ -107,8 +108,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         bottom.push(Span::styled(format!(" · TR {} s ({} s)", num(tr), num(tr * nt as f64)), theme::dim()));
     }
     bottom.push(Span::styled(format!(" · {} … {} ", num(lo), num(hi)), theme::dim()));
-    let keys = Line::from(vec![Span::styled(" t", theme::key()), Span::styled(" hide ", theme::dim())]).right_aligned();
-    let block = panel("").title(title(app, vol, stats.as_ref())).title_bottom(Line::from(bottom)).title_bottom(keys);
+    let block = panel("").title(title(app, vol, stats.as_ref())).title_bottom(Line::from(bottom));
     let graph = block.inner(r);
 
     let t = app.t as f64;
@@ -134,6 +134,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         .x_axis(Axis::default().bounds([-0.5, nt as f64 - 0.5]))
         .y_axis(Axis::default().bounds([ylo, yhi]));
     f.render_widget(chart, r);
+    controls(f, app, r);
     // the current volume, written next to the top of its marker
     if graph.width > 0 && graph.height > 0 {
         let value = series.get(app.t).copied();
@@ -151,4 +152,36 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         }
     }
     app.hits.borrow_mut().ts = Some(TsHit { panel: r, graph, nt });
+}
+
+/// The play button and `t hide`, right-aligned on the plot's bottom border (over whatever else is there, as a
+/// right-aligned title would be): `Space ▶ play`, or `Space ‖ ▶ 5/s` while playing (`◀` backward). Both are
+/// buttons.
+fn controls(f: &mut Frame, app: &App, r: Rect) {
+    if r.width < 4 || r.height < 2 {
+        return;
+    }
+    let arrow = super::play_arrow(app.fps);
+    let play = match app.play {
+        Some(_) => format!(" ‖ {arrow} {}", super::fps_label(app.fps)),
+        None => format!(" {arrow} play"),
+    };
+    let (space, t) = (keys::single("Space"), keys::single("t"));
+    let parts: [(String, Style, Option<_>); 6] = [
+        (" ".into(), theme::dim(), None),
+        ("Space".into(), theme::key(), space),
+        (play, Style::new().fg(theme::ACCENT), space),
+        (" · ".into(), theme::dim(), None),
+        ("t".into(), theme::key(), t),
+        (" hide ".into(), theme::dim(), t),
+    ];
+    let w: u16 = parts.iter().map(|(s, ..)| Span::raw(s.as_str()).width() as u16).sum();
+    // inside the corners; dropped when the plot is too narrow for it
+    let Some(mut x) = r.right().checked_sub(1 + w).filter(|&x| x > r.x) else { return };
+    let y = r.bottom() - 1;
+    let x0 = x;
+    let mut hits = app.hits.borrow_mut();
+    let spans: Vec<Span> =
+        parts.into_iter().map(|(s, st, k)| keys::label(s, st, k, &mut x, y, &mut hits.keys)).collect();
+    f.buffer_mut().set_line(x0, y, &Line::from(spans), w);
 }

@@ -92,6 +92,17 @@ pub struct Args {
     )]
     pub jump_timeout: u64,
 
+    /// Volumes per second when playing through a 4D image, negative to play backward (Space plays and pauses;
+    /// `<` / `>` change the speed and direction as it runs).
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = crate::app::PLAY_FPS,
+        value_parser = parse_fps,
+        allow_negative_numbers = true
+    )]
+    pub fps: f64,
+
     /// Don't capture the mouse (keeps the terminal's own text selection; no click/scroll/drag in voxbox).
     #[arg(long)]
     pub no_mouse: bool,
@@ -307,4 +318,14 @@ pub fn parse_window(s: &str) -> Result<(f32, f32), String> {
         return Err(format!("LO ({}) must be less than HI ({})", v[0], v[1]));
     }
     Ok((v[0] as f32, v[1] as f32))
+}
+
+/// `--fps`: a number of volumes per second within `PLAY_FPS_RANGE`, negative for backward.
+pub fn parse_fps(s: &str) -> Result<f64, String> {
+    let (lo, hi) = crate::app::PLAY_FPS_RANGE;
+    match s.parse::<f64>() {
+        Ok(f) if (lo..=hi).contains(&f.abs()) => Ok(f),
+        Ok(_) => Err(format!("must be from {lo} to {hi}, or -{hi} to -{lo} to play backward")),
+        Err(_) => Err(format!("`{s}` is not a number")),
+    }
 }
