@@ -276,11 +276,15 @@ struct Cached {
     proto: Option<Protocol>,
 }
 
-/// Cache slots: each plane's main view and its overview thumbnail, then jump mode's magnifier.
+/// Cache slots: each plane's main view and its overview thumbnail, then jump mode's magnifier. The lightbox's tiles
+/// come after these, as many as it shows (the cache grows to hold them).
 pub const SLOTS: usize = 7;
 
 /// The slot of jump mode's magnifier (see `ui::panes`).
 pub const JUMP_SLOT: usize = 6;
+
+/// The slot of the lightbox's first tile; tile `i` is `LIGHTBOX_SLOT + i`.
+pub const LIGHTBOX_SLOT: usize = SLOTS;
 
 pub fn slot(plane: Plane, thumbnail: bool) -> usize {
     plane.index() * 2 + thumbnail as usize
@@ -518,8 +522,15 @@ impl Gfx {
         protocol(&self.picker, canvas, Size::new(rect.width, rect.height), false).map(|pr| (rect, pr))
     }
 
-    /// Encode the images whose content changed (in parallel), then draw every job's image.
+    /// Encode the images whose content changed (in parallel, a few at a time), then draw every job's image.
     pub fn draw(&self, f: &mut Frame, jobs: &[Job]) {
+        // room for every slot asked for (the lightbox's tiles)
+        if let Some(top) = jobs.iter().map(|j| j.slot + 1).max() {
+            let mut cache = self.cache.borrow_mut();
+            if cache.len() < top {
+                cache.resize_with(top, || None);
+            }
+        }
         // (job, in place): slots whose content changed, and whether their image keeps its size and position
         let stale: Vec<(&Job, bool)> = {
             let cache = self.cache.borrow();
@@ -533,12 +544,21 @@ impl Gfx {
         };
         if !stale.is_empty() {
             let picker = &self.picker;
+            // a lightbox can change dozens of tiles at once: no more threads than cores
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let per = stale.len().div_ceil(threads);
             let encoded: Vec<(usize, Key, Option<Protocol>)> = std::thread::scope(|sc| {
                 let hs: Vec<_> = stale
-                    .iter()
-                    .map(|&(j, in_place)| sc.spawn(move || (j.slot, Self::key(j), Self::encode(picker, j, in_place))))
+                    .chunks(per)
+                    .map(|part| {
+                        sc.spawn(move || {
+                            part.iter()
+                                .map(|&(j, in_place)| (j.slot, Self::key(j), Self::encode(picker, j, in_place)))
+                                .collect::<Vec<_>>()
+                        })
+                    })
                     .collect();
-                hs.into_iter().filter_map(|h| h.join().ok()).collect()
+                hs.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
             });
             let mut cache = self.cache.borrow_mut();
             for (i, key, proto) in encoded {
@@ -576,8 +596,7 @@ fn erase_seq(esc: &str, size: Size) -> String {
 /// cells, the terminal always fits the image exactly into the rectangle voxbox laid out. At worst it is rescaled
 /// until the next start.
 fn iterm2_in_cells(img: &RgbImage, size: Size, is_tmux: bool, erase: bool) -> Result<Protocol, String> {
-    let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    let png = terminal_png(img)?;
     let (start, esc, end) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b", "\x1b\\") } else { ("", "\x1b", "") };
     let mut data = String::with_capacity(png.len() * 4 / 3 + 128);
     data.push_str(start);
@@ -594,6 +613,27 @@ fn iterm2_in_cells(img: &RgbImage, size: Size, is_tmux: bool, erase: bool) -> Re
     data.push('\x07');
     data.push_str(end);
     Ok(Protocol::ITerm2(Iterm2 { data, size, is_tmux }))
+}
+
+/// `img` as a PNG to send to the terminal: as small as reasonably quick to make, since every byte goes through the
+/// terminal (and its flow control) on each redraw.
+///
+/// The `image` crate's own PNG setting (`write_to`) uses its fast compressor, which barely compresses noisy MRI: a
+/// lightbox of 33 tiles came to 6 MB per redraw, all of it sent again after every resize. Ordinary deflate makes such
+/// images about half the size; most slices are grey (the gray colour map, no coloured layers or marks), and those
+/// also go as 8-bit greyscale, a third of the data: about 3× smaller in all, and quicker to encode.
+pub fn terminal_png(img: &RgbImage) -> Result<Vec<u8>, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let mut png = Vec::new();
+    let enc = PngEncoder::new_with_quality(&mut png, CompressionType::Default, FilterType::Adaptive);
+    let res = if img.pixels().all(|p| p.0[0] == p.0[1] && p.0[1] == p.0[2]) {
+        image::GrayImage::from_fn(img.width(), img.height(), |x, y| image::Luma([img.get_pixel(x, y).0[0]]))
+            .write_with_encoder(enc)
+    } else {
+        img.write_with_encoder(enc)
+    };
+    res.map_err(|e| e.to_string())?;
+    Ok(png)
 }
 
 /// Drop the "erase the area" prefix ratatui-image puts before iTerm2 and sixel images.
@@ -632,6 +672,28 @@ mod tests {
     fn detection_asks_for_kitty_compression() {
         // without it, every kitty slice goes out as raw RGBA: several MB per step, slow through tmux
         assert!(query_options().kitty_compression);
+    }
+
+    #[test]
+    fn terminal_pngs_are_greyscale_when_the_image_is_grey() {
+        // a noisy grey image (like an MRI slice) and the same with one coloured pixel (a crosshair, a layer)
+        let mut g = RgbImage::from_fn(64, 48, |x, y| {
+            let v = ((x * 7919 + y * 104_729) % 251) as u8;
+            Rgb([v, v, v])
+        });
+        let grey = terminal_png(&g).unwrap();
+        let back = image::load_from_memory(&grey).unwrap();
+        assert_eq!(back.color(), image::ColorType::L8);
+        assert_eq!(back.to_rgb8(), g, "the same pixels");
+        g.put_pixel(3, 4, Rgb([255, 0, 0]));
+        let colour = terminal_png(&g).unwrap();
+        let back = image::load_from_memory(&colour).unwrap();
+        assert_eq!(back.color(), image::ColorType::Rgb8);
+        assert_eq!(back.to_rgb8(), g);
+        // and smaller than what `write_to` makes
+        let mut fast = Vec::new();
+        g.write_to(&mut std::io::Cursor::new(&mut fast), image::ImageFormat::Png).unwrap();
+        assert!(grey.len() * 2 < fast.len(), "{} vs {}", grey.len(), fast.len());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 pub mod gradients;
 pub mod keys;
 pub mod layers;
+pub mod lightbox;
 pub mod menu;
 pub mod meta;
 pub mod panes;
@@ -62,6 +63,8 @@ pub fn draw(f: &mut Frame, app: &App) {
         h.menu_drop = None;
         // set again by whichever layout draws the magnifier
         h.jump_mag = None;
+        // set again when the lightbox is drawn
+        h.tiles.clear();
         h.picker_rows.clear();
         h.picker_crumbs.clear();
         h.layer_dots.clear();
@@ -241,10 +244,11 @@ fn plots_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) -> Rect
     img
 }
 
-/// The zoom view, or the pane grid.
+/// The zoom view, the lightbox, or the pane grid.
 fn images_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
     match app.zoom {
         Some(p) => zoom::draw(f, app, v, r, p),
+        None if app.lightbox.is_some() => lightbox::draw(f, app, v, r, app.active),
         None => panes::draw(f, app, v, r),
     }
 }
@@ -478,6 +482,18 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         h
     } else if app.meta_focus && app.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
+    } else if app.lightbox.is_some() {
+        vec![
+            ("↑↓ hjkl", "tile"),
+            ("+ -", "size"),
+            ("0", "auto"),
+            ("Tab", "plane"),
+            ("z", "inspect"),
+            ("m", "panes"),
+            ("←→", "volume"),
+            ("c w b", "display"),
+            ("S", "save"),
+        ]
     } else if app.zoom.is_some() {
         vec![
             ("+ -", "zoom"),
@@ -585,7 +601,10 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("wheel", "step slices in that pane"),
         ],
     ),
-    ("Panes", &[("x  X", "hide this pane / show all"), ("#", "crosshair on / off")]),
+    (
+        "Panes",
+        &[("x  X", "hide this pane / show all"), ("#", "crosshair on / off"), ("m", "lightbox: many slices at once")],
+    ),
     (
         "Zoom",
         &[

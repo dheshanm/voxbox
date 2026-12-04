@@ -191,20 +191,99 @@ pub fn draw_view<'a>(
     if i.width == 0 || i.height == 0 {
         return None;
     }
+    let img = Img { pos: app.cursor, crosshair: app.crosshair, letters: true, show, overview, slot };
+    let drawn = draw_image(f, app, vol, p, i, img, jump, jobs)?;
+    let gfx = view_gfx(f, app, i).is_some();
+    letters(f, app, p, i);
+    // diffusion files: the current gradient direction on the bottom edge (border text, so protocol images never
+    // cover it), right-aligned, leaving the corners and a cell of border either side
+    let buf = f.buffer_mut();
+    let mut used = 0;
+    if compass {
+        let room = r.width.saturating_sub(6) as usize;
+        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
+            let w = l.width() as u16;
+            buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
+            used = w + 1;
+        }
+    }
+    // half blocks: say so on the bottom edge, left-aligned (the compass is on the right), so a coarse picture is
+    // not mistaken for the data
+    if !gfx {
+        let room = r.width.saturating_sub(4 + used) as usize;
+        if let Some(l) = low_res_note(app.graphics().is_some(), room) {
+            buf.set_line(r.x + 2, r.bottom() - 1, &l, l.width() as u16);
+        }
+    }
+    Some(drawn)
+}
+
+/// The orientation letters of plane `p` just inside the edges of `i` (on a border, neighbouring panes' letters would
+/// touch).
+pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
+    let (l, rr, t, b) = p.labels(app.radiological);
+    let st = Style::new().fg(theme::LABEL).bg(Color::Reset).add_modifier(Modifier::BOLD);
+    let buf = f.buffer_mut();
+    let (mx, my) = (i.x + i.width / 2, i.y + i.height / 2);
+    for (x, y, ch) in
+        [(i.x, my, l), (i.right().saturating_sub(1), my, rr), (mx, i.y, t), (mx, i.bottom().saturating_sub(1), b)]
+    {
+        if let Some(c) = buf.cell_mut((x, y)) {
+            c.set_char(ch).set_style(st);
+        }
+    }
+}
+
+/// The terminal images a view at `r` is drawn with, if any: terminal images are drawn over the text, so a view an
+/// open menu overlaps shows half blocks until it closes.
+pub fn view_gfx<'a>(f: &Frame, app: &'a App, r: Rect) -> Option<&'a crate::render::gfx::Gfx> {
+    app.graphics().filter(|_| !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)))
+}
+
+/// What [`draw_image`] draws.
+#[derive(Debug, Clone, Copy)]
+pub struct Img {
+    /// The canonical position the slice goes through (its normal coordinate picks the slice; the others place the
+    /// crosshair).
+    pub pos: [usize; 3],
+    pub crosshair: bool,
+    /// Leave a cell all round for the orientation letters (terminal images only: text can't go over them).
+    pub letters: bool,
+    pub show: Show,
+    /// Outline this region (the overview thumbnail).
+    pub overview: Option<Region>,
+    /// The terminal image's cache slot.
+    pub slot: usize,
+}
+
+/// Draw a slice into `i`: half blocks right away, or a protocol-image job, fitted or zoomed as `img.show` says.
+/// `jump`: jump mode's grid, and how this view shows it.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_image<'a>(
+    f: &mut Frame,
+    app: &'a App,
+    vol: &'a Volume,
+    p: Plane,
+    i: Rect,
+    img: Img,
+    jump: Option<(&Jump, Role)>,
+    jobs: &mut Vec<Job<'a>>,
+) -> Option<Drawn> {
+    if i.width == 0 || i.height == 0 {
+        return None;
+    }
     let (ax, ay) = p.axes();
     let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
     let show = match jump {
-        Some((j, Role::Labels)) => jump_show(app, (w, h, sx, sy), i, show, j),
-        _ => show,
+        Some((j, Role::Labels)) => jump_show(app, (w, h, sx, sy), i, img.show, j),
+        _ => img.show,
     };
     let jump = jump.map(|(j, role)| JumpMark { grid: j.grid, labels: role != Role::Outline });
-    // terminal images are drawn over the text, so a view an open menu overlaps shows half blocks until it closes
-    let gfx = app.graphics().filter(|_| !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)));
+    let gfx = view_gfx(f, app, i);
     // image rect (cells), canvas (pixels) and pixel aspect
     let (rect, canvas, pa) = match gfx {
         Some(g) => {
-            // leave a one-cell margin for the orientation letters: text can't be drawn over protocol images
-            let area = i.inner(Margin { horizontal: 1, vertical: 1 });
+            let area = if img.letters { i.inner(Margin { horizontal: 1, vertical: 1 }) } else { i };
             let (fw, fh) = g.font();
             match show {
                 Show::Fit => {
@@ -234,19 +313,19 @@ pub fn draw_view<'a>(
     };
     if gfx.is_some() {
         jobs.push(Job {
-            slot,
+            slot: img.slot,
             plane: p,
             rect,
             canvas,
             region,
-            overview,
+            overview: img.overview,
             vol,
-            cursor: app.cursor,
+            cursor: img.pos,
             t: app.t,
             window: app.window,
             cmap: app.cmap,
             radiological: app.radiological,
-            crosshair: app.crosshair,
+            crosshair: img.crosshair,
             smooth: app.smooth,
             jump,
             layers: app.layers.list(),
@@ -254,8 +333,8 @@ pub fn draw_view<'a>(
             base_style: app.layers.base(),
         });
     } else {
-        let s = slice::extract(vol, p, app.cursor, app.t, app.radiological);
-        let crosshair = app.crosshair.then(|| p.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
+        let s = slice::extract(vol, p, img.pos, app.t, app.radiological);
+        let crosshair = img.crosshair.then(|| p.cursor_xy(vol.canon.dims, img.pos, app.radiological));
         let view = SliceView {
             slice: &s,
             region,
@@ -264,13 +343,13 @@ pub fn draw_view<'a>(
             mode: app.mode,
             smooth: app.smooth,
             crosshair,
-            overview,
+            overview: img.overview,
             overlay: (!app.layers.is_empty() || !app.layers.base().is_plain()).then_some(Overlay {
                 base: vol,
                 layers: app.layers.list(),
                 base_style: app.layers.base(),
                 plane: p,
-                cursor: app.cursor,
+                cursor: img.pos,
                 t: app.t,
                 radiological: app.radiological,
                 smooth: app.smooth,
@@ -280,35 +359,6 @@ pub fn draw_view<'a>(
         f.render_widget(view, rect);
         if let Some(m) = jump.filter(|m| m.labels) {
             jump_labels(f, app, &m.grid, &geom, rect);
-        }
-    }
-    // orientation letters just inside the pane edges (on the border, neighbouring panes' letters would touch)
-    let (l, rr, t, b) = p.labels(app.radiological);
-    let st = Style::new().fg(theme::LABEL).bg(Color::Reset).add_modifier(Modifier::BOLD);
-    let buf = f.buffer_mut();
-    let (mx, my) = (i.x + i.width / 2, i.y + i.height / 2);
-    for (x, y, ch) in [(i.x, my, l), (i.right() - 1, my, rr), (mx, i.y, t), (mx, i.bottom() - 1, b)] {
-        if let Some(c) = buf.cell_mut((x, y)) {
-            c.set_char(ch).set_style(st);
-        }
-    }
-    // diffusion files: the current gradient direction on the bottom edge (border text, so protocol images never
-    // cover it), right-aligned, leaving the corners and a cell of border either side
-    let mut used = 0;
-    if compass {
-        let room = r.width.saturating_sub(6) as usize;
-        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
-            let w = l.width() as u16;
-            buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
-            used = w + 1;
-        }
-    }
-    // half blocks: say so on the bottom edge, left-aligned (the compass is on the right), so a coarse picture is
-    // not mistaken for the data
-    if gfx.is_none() {
-        let room = r.width.saturating_sub(4 + used) as usize;
-        if let Some(l) = low_res_note(app.graphics().is_some(), room) {
-            buf.set_line(r.x + 2, r.bottom() - 1, &l, l.width() as u16);
         }
     }
     Some(Drawn { geom, frame, region })

@@ -283,11 +283,15 @@ fn snapshot_file(args: &Args, f: &Path, printer: Option<&voxbox::snapshot::Print
     }
     app.load_layers_now()?;
     for spec in &args.snapshot {
-        let view = View::of(spec);
+        let mut view = View::of(spec);
+        // a lightbox drawn in the terminal: as many slices as suit its size, unless told
+        if spec.out == Target::Stdout {
+            view.term = printer.and_then(|p| p.area());
+        }
         let img = snapshot::render(&app, &view).map_err(|e| format!("{}: {e}", f.display()))?;
         match (&spec.out, printer) {
             (Target::File(t), _) => {
-                snapshot::save(&img, Path::new(&snapshot::fill(t, &stem, spec.plane, view.number(&app), app.t)))?
+                snapshot::save(&img, Path::new(&snapshot::fill(t, &stem, spec.plane, view.slice_name(&app), app.t)))?
             }
             (Target::Stdout, Some(p)) => p.print(&img).map_err(|e| e.to_string())?,
             (Target::Stdout, None) => {

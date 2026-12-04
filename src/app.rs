@@ -88,6 +88,13 @@ impl Default for Zoom {
     }
 }
 
+/// The lightbox (`m`): many evenly spaced slices of the active plane at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lightbox {
+    /// Columns of tiles (`+` / `-`); None: as many as keep tiles a useful size (`0`).
+    pub cols: Option<u16>,
+}
+
 /// Screen regions from the last frame, for the mouse.
 #[derive(Debug, Clone, Default)]
 pub struct Hits {
@@ -100,6 +107,13 @@ pub struct Hits {
     pub shown: Vec<(Plane, Frame, Region)>,
     /// Jump mode's magnifier, when open: its whole rectangle and its image geometry (of the jump plane).
     pub jump_mag: Option<(Rect, ImageGeom)>,
+    /// The lightbox's tiles in order: the slice each shows (along the active plane's normal), its image's cells and
+    /// geometry; and how many columns they are in.
+    pub tiles: Vec<(usize, Rect, ImageGeom)>,
+    pub lb_cols: u16,
+    /// The most columns `-` can ask for there (tiles no narrower than `lightbox::MIN_TILE_COLS_MANUAL`, no more
+    /// columns than slices).
+    pub lb_max_cols: u16,
     pub panel: Option<Rect>,
     /// The panel's clickable tabs (on its top border).
     pub panel_tabs: Vec<(Meta, Rect)>,
@@ -189,6 +203,8 @@ enum Drag {
     Pan { col: u16, row: u16, start: (f64, f64), moved: bool },
     /// Left button on the overview: the box follows the pointer.
     Overview,
+    /// Left button on a lightbox tile (`Hits::tiles[i]`): the cursor follows the pointer on that slice.
+    Tile(usize),
     /// Left button on the time-series plot: the volume follows the pointer.
     Volume,
     /// Left button on the window box's track: one end of the window (`hi`: the upper) follows the pointer, mapped
@@ -433,6 +449,11 @@ pub struct App {
     pub zoom: Option<Plane>,
     /// Zoom and pan per plane (remembered while switching planes).
     pub zooms: [Zoom; 3],
+    /// The lightbox, if open (never with the zoom view).
+    pub lightbox: Option<Lightbox>,
+    /// Which slices hold data (`lightbox::extent`), of which image (path) and volume: the lightbox spreads its tiles
+    /// over them.
+    pub lb_extent: RefCell<Option<(PathBuf, usize, Option<crate::render::lightbox::Extent>)>>,
     pub crosshair: bool,
     pub radiological: bool,
     pub window: Window,
@@ -546,6 +567,8 @@ impl App {
             visible: [true; 3],
             zoom: None,
             zooms: [Zoom::default(); 3],
+            lightbox: None,
+            lb_extent: RefCell::new(None),
             crosshair: true,
             radiological: false,
             window: Window { lo: 0.0, hi: 1.0 },
@@ -1211,6 +1234,10 @@ impl App {
     /// `S`: save what the active pane (the zoomed view, when open) shows as a PNG in `snap_dir`, at a resolution of its
     /// own (`snapshot::pane_image`), crosshair included. The footer says where it went (or why it couldn't).
     pub fn save_snapshot(&mut self) {
+        if self.lightbox.is_some() {
+            self.save_lightbox();
+            return;
+        }
         let Some(vol) = self.vol.as_deref() else { return };
         let plane = self.zoom.unwrap_or(self.active);
         let shown = self.hits.borrow().shown.iter().find(|(p, ..)| *p == plane).map(|&(_, f, r)| (f, r));
@@ -1230,6 +1257,94 @@ impl App {
         };
         tracing::info!("{text}");
         self.flash = Some(Flash { text, error, until: std::time::Instant::now() + FLASH_TIME });
+    }
+
+    /// `S` in the lightbox: the slices it shows, in its columns, as one PNG in `snap_dir` (`snapshot::lightbox_image`),
+    /// at least `VIEW_LONG` wide.
+    fn save_lightbox(&mut self) {
+        let Some(vol) = self.vol.as_deref() else { return };
+        let plane = self.active;
+        let (slices, cols) = {
+            let h = self.hits.borrow();
+            (h.tiles.iter().map(|t| t.0).collect::<Vec<_>>(), h.lb_cols as usize)
+        };
+        let t = (vol.nt > 1).then_some(self.t);
+        let name = snapshot::lightbox_name(&snapshot::stem(vol), plane, t);
+        let r = (!slices.is_empty())
+            .then_some(())
+            .ok_or_else(|| "the lightbox is not on screen".to_string())
+            .and_then(|()| {
+                let k = snapshot::lightbox_scale(vol, plane, cols);
+                snapshot::lightbox_image(self, plane, &slices, cols, k, self.radiological)
+            })
+            .and_then(|img| {
+                let path = snapshot::free_path(&self.snap_dir, &name);
+                snapshot::save(&img, &path).map(|()| path)
+            });
+        let (text, error) = match r {
+            Ok(p) => (format!("saved {}", p.display()), false),
+            Err(e) => (format!("snapshot failed: {e}"), true),
+        };
+        tracing::info!("{text}");
+        self.flash = Some(Flash { text, error, until: std::time::Instant::now() + FLASH_TIME });
+    }
+
+    /// Which slices of the base image hold data (cached per image and volume), for the lightbox.
+    pub fn lb_extent(&self, v: &Volume) -> Option<crate::render::lightbox::Extent> {
+        let mut c = self.lb_extent.borrow_mut();
+        match &*c {
+            Some((p, t, e)) if *p == v.path && *t == self.t => *e,
+            _ => {
+                let e = crate::render::lightbox::extent(v, self.t);
+                *c = Some((v.path.clone(), self.t, e));
+                e
+            }
+        }
+    }
+
+    /// Open (or close) the lightbox on the active plane; it takes the zoom view's place. Images are sent again.
+    fn toggle_lightbox(&mut self) {
+        self.lightbox = match self.lightbox {
+            Some(_) => None,
+            None => Some(Lightbox::default()),
+        };
+        self.zoom = None;
+        self.clear = self.graphics().is_some();
+    }
+
+    /// Leave the lightbox for the zoom view on the cursor's slice.
+    fn lightbox_to_zoom(&mut self) {
+        self.lightbox = None;
+        self.zoom = Some(self.active);
+        self.clear = self.graphics().is_some();
+    }
+
+    /// Move the cursor `d` tiles on in the lightbox as last drawn (from between two tiles, the first step lands on
+    /// the next one that way), clamped to the first and last.
+    fn lb_step(&mut self, d: isize) {
+        let n = self.active.normal();
+        let tiles: Vec<usize> = self.hits.borrow().tiles.iter().map(|t| t.0).collect();
+        if tiles.is_empty() || d == 0 {
+            return;
+        }
+        let cur = self.cursor[n];
+        let k = tiles.partition_point(|&s| s < cur) as isize;
+        let on = tiles.get(k as usize) == Some(&cur);
+        let to = if on || d < 0 { k.saturating_add(d) } else { k.saturating_add(d - 1) };
+        self.cursor[n] = tiles[to.clamp(0, tiles.len() as isize - 1) as usize];
+    }
+
+    /// `+` / `-` in the lightbox: fewer, bigger tiles or more, smaller ones (one column at a time, from the count
+    /// asked for last, so keys that come before the next frame all count).
+    fn lb_cols(&mut self, d: i32) {
+        let (drawn, most) = {
+            let h = self.hits.borrow();
+            (h.lb_cols.max(1), h.lb_max_cols.max(1))
+        };
+        if let Some(l) = self.lightbox.as_mut() {
+            let now = l.cols.unwrap_or(drawn).min(most) as i32;
+            l.cols = Some((now + d).clamp(1, most as i32) as u16);
+        }
     }
 
     /// How long until jump mode ends by itself, if it will.
@@ -1591,6 +1706,7 @@ impl App {
     pub fn shown(&self) -> Vec<Plane> {
         match self.zoom {
             Some(p) => vec![p],
+            None if self.lightbox.is_some() => vec![self.active],
             None => Plane::ALL.into_iter().filter(|p| self.visible[p.index()]).collect(),
         }
     }
@@ -1614,7 +1730,7 @@ impl App {
             Panel,
             Win,
         }
-        let planes: Vec<Plane> = if self.zoom.is_some() {
+        let planes: Vec<Plane> = if self.zoom.is_some() || self.lightbox.is_some() {
             Plane::ALL.to_vec()
         } else {
             Plane::ALL.into_iter().filter(|p| self.visible[p.index()]).collect()
@@ -1666,14 +1782,25 @@ impl App {
         self.cursor[a] = (self.cursor[a] as isize + d).clamp(0, n - 1) as usize;
     }
 
+    /// Step the active plane's slice; in the lightbox, step from tile to tile.
     fn step_slice(&mut self, d: isize) {
-        self.step_plane(self.active, d);
+        if self.lightbox.is_some() {
+            self.lb_step(d);
+        } else {
+            self.step_plane(self.active, d);
+        }
     }
 
     /// Move the cursor within the active pane by (dx, dy) voxels in screen directions (x right, y down), so it
     /// follows the image however it is drawn (radiological mirrors x). The slice and volume stay put. In the zoom
     /// view, the view pans just enough to keep the crosshair on screen.
     fn move_cursor(&mut self, dx: isize, dy: isize) {
+        // the lightbox: through its grid, a tile at a time
+        if self.lightbox.is_some() {
+            let cols = self.hits.borrow().lb_cols.max(1) as isize;
+            self.lb_step(dx + dy * cols);
+            return;
+        }
         let p = self.active;
         let Some(v) = &self.vol else { return };
         let dims = v.canon.dims;
@@ -2319,6 +2446,10 @@ impl App {
                 self.meta_focus = false;
             }
             KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
+            KeyCode::Esc if self.lightbox.is_some() => self.toggle_lightbox(),
+            // the lightbox: a row of tiles, or the first / last tile
+            KeyCode::PageUp if self.lightbox.is_some() => self.move_cursor(0, 1),
+            KeyCode::PageDown if self.lightbox.is_some() => self.move_cursor(0, -1),
             KeyCode::Esc => self.quit = true,
             KeyCode::Tab => self.cycle(false),
             KeyCode::BackTab => self.cycle(true),
@@ -2356,8 +2487,11 @@ impl App {
         use Action::*;
         match a {
             GoTo | AddLayer => self.vol.is_some(),
-            HidePane => self.zoom.is_none(),
-            ZoomOut | ZoomFit | Centre => self.zoom.is_some(),
+            HidePane => self.zoom.is_none() && self.lightbox.is_none(),
+            ZoomOut | ZoomFit => self.zoom.is_some() || self.lightbox.is_some(),
+            Centre => self.zoom.is_some(),
+            // the grid goes over one view
+            Jump => self.lightbox.is_none(),
             Graphics => self.gfx.is_some(),
             TimeSeries => self.vol.as_ref().is_some_and(|v| v.nt > 1),
             _ => true,
@@ -2376,7 +2510,7 @@ impl App {
             NextFile => self.want.unwrap_or(self.file_idx) + 1 < self.files.len(),
             PrevFile => self.files.len() > 1 && self.want.unwrap_or(self.file_idx) > 0,
             HidePane => vol && self.visible.iter().filter(|v| **v).count() > 1,
-            ShowAll => vol && (self.zoom.is_some() || self.visible.contains(&false)),
+            ShowAll => vol && (self.zoom.is_some() || self.lightbox.is_some() || self.visible.contains(&false)),
             MoreContrast | LessContrast | Brighter | Darker | ResetWindow | WindowBox => {
                 vol && self.sel_window().is_some()
             }
@@ -2392,6 +2526,7 @@ impl App {
         use Action::*;
         Some(match a {
             Zoom => self.zoom.is_some(),
+            Lightbox => self.lightbox.is_some(),
             Crosshair => self.crosshair,
             TimeSeries => self.show_ts,
             Graphics => self.use_gfx,
@@ -2416,7 +2551,17 @@ impl App {
             PrevFile => self.step_file(-1),
             Snapshot => self.save_snapshot(),
             Quit => self.quit = true,
+            Zoom if self.lightbox.is_some() => self.lightbox_to_zoom(),
             Zoom => self.toggle_zoom(),
+            Lightbox => self.toggle_lightbox(),
+            // the lightbox: bigger tiles (fewer columns), smaller ones, or as many as suit the screen
+            ZoomIn if self.lightbox.is_some() => self.lb_cols(-1),
+            ZoomOut if self.lightbox.is_some() => self.lb_cols(1),
+            ZoomFit if self.lightbox.is_some() => {
+                if let Some(l) = self.lightbox.as_mut() {
+                    l.cols = None
+                }
+            }
             ZoomIn => {
                 if self.zoom.is_none() {
                     // from the normal view: open zoom view on the active plane, zooming in on the cursor
@@ -2437,6 +2582,9 @@ impl App {
             ShowAll => {
                 self.visible = [true; 3];
                 self.zoom = None;
+                if self.lightbox.take().is_some() {
+                    self.clear = self.graphics().is_some();
+                }
             }
             TimeSeries => {
                 self.show_ts = !self.show_ts;
@@ -2602,6 +2750,56 @@ impl App {
         let Some(v) = &self.vol else { return };
         let (x, y) = g.voxel(col, row);
         self.cursor = p.from_xy(v.canon.dims, self.cursor, x, y, self.radiological);
+    }
+
+    /// Mouse in the lightbox: a click on a tile goes to its slice (and the point clicked), a drag follows the pointer
+    /// on that tile, a double-click opens the zoom view there, the wheel steps from tile to tile. Returns false for
+    /// events it doesn't take (right-drag window/level) so the normal handling applies.
+    fn lightbox_mouse(&mut self, m: MouseEvent, double: bool) -> bool {
+        if self.lightbox.is_none() {
+            return false;
+        }
+        let (col, row) = (m.column, m.row);
+        let p = self.active;
+        let n = p.normal();
+        let (inside, tile) = {
+            let h = self.hits.borrow();
+            let pos = (col, row).into();
+            (
+                h.panes.iter().any(|(_, r, _)| r.contains(pos)),
+                h.tiles.iter().position(|t| t.1.contains(pos)).map(|i| (i, h.tiles[i])),
+            )
+        };
+        match m.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
+                self.meta_focus = false;
+                self.lb_step(if m.kind == MouseEventKind::ScrollUp { 1 } else { -1 });
+                true
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let Some((i, (sl, _, g))) = tile else { return inside };
+                self.meta_focus = false;
+                self.set_win_focus(false);
+                self.cursor[n] = sl;
+                self.point(p, g, col, row);
+                self.drag = Some(Drag::Tile(i));
+                if double {
+                    self.drag = None;
+                    self.lightbox_to_zoom();
+                }
+                true
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some(Drag::Tile(i)) = self.drag else { return false };
+                let t = self.hits.borrow().tiles.get(i).copied();
+                if let Some((sl, _, g)) = t {
+                    self.cursor[n] = sl;
+                    self.point(p, g, col, row);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Mouse in the zoom view: wheel zooms at the pointer, drag pans, click moves the cursor; on the overview,
@@ -2808,6 +3006,9 @@ impl App {
             && self.zoom.is_some()
             && self.zoom_mouse(m, double)
         {
+            return;
+        }
+        if !in_panel && ts.is_none() && self.drag != Some(Drag::Volume) && self.lightbox_mouse(m, double) {
             return;
         }
         if self.ts_mouse(m, ts) {

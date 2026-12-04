@@ -7,6 +7,7 @@ pub mod glyphs;
 pub mod halfblock;
 pub mod jump;
 pub mod layer;
+pub mod lightbox;
 pub mod raster;
 pub mod resample;
 pub mod slice;

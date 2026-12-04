@@ -129,6 +129,8 @@ fn keys_move_through_menus_and_skip_greyed_rows() {
     assert_eq!(MENUS[a.menu.unwrap().top].0, "View");
     assert_eq!(highlighted(&a), Action::Zoom);
     key(&mut a, KeyCode::Down);
+    assert_eq!(highlighted(&a), Action::Lightbox);
+    key(&mut a, KeyCode::Down);
     key(&mut a, KeyCode::Down);
     assert_eq!(highlighted(&a), Action::Crosshair);
     // ← from File wraps to Help

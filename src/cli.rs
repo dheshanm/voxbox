@@ -108,7 +108,9 @@ pub struct Args {
     /// One plane through the cursor (`--at`, or the centre), one pixel per voxel, with the `--window`, `--cmap`,
     /// `--vol` and layers given: `ax.png:plane=axial,slice=91,scale=2`. `plane` is axial, coronal or sagittal;
     /// `slice` counts from 1 as the pane titles do; `scale` enlarges each voxel to N×N pixels; `radio` mirrors left
-    /// and right. The name may hold {stem}, {plane}, {slice} and {vol}, and must hold
+    /// and right. `lightbox[=N]` saves N evenly spaced slices (default 24, or as many as suit the terminal for `-`)
+    /// in a grid instead, spread over the slices with data (`full`: all of them), in `cols=C` columns. The name may
+    /// hold {stem}, {plane}, {slice} (`lightbox` for a lightbox) and {vol}, and must hold
     /// {stem} with several files. `-` draws it in the terminal (PNG bytes when piped).
     #[arg(
         long,
@@ -191,6 +193,10 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
         (
             "voxbox --snapshot 'qc/{stem}_{plane}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz",
             "A mid-sagittal PNG of every T1w image, named after each file.",
+        ),
+        (
+            "voxbox --snapshot 'qc/{stem}_{plane}.png:plane=axial,lightbox' sub-*/anat/*T1w.nii.gz",
+            "An axial lightbox (24 slices spread over the brain) of every T1w image, for QC.",
         ),
     ] {
         r.control("TP", []);

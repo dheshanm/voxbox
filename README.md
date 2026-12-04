@@ -19,6 +19,8 @@ without X11 forwarding or a desktop session.
 - **Full resolution** in terminals with image support (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code);
   half-block characters everywhere else, including plain ssh and tmux.
 - **Zoom** into any plane with an overview inset, down to individual voxels shown crisp for QC.
+- **Lightbox** (`m`): evenly spaced slices of a plane side by side, as many as the screen holds, over the slices
+  with data: a whole volume at a glance for QC. Also saved as one PNG per file with `--snapshot …:lightbox`.
 - **Layers:** statistical maps, masks and segmentations over the image (`--overlay`, `--labels`), on any grid, with
   FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor; a layers panel (`L`) to show,
   hide, reorder and adjust them, with a window box under it for exact values and fine steps over a histogram.
@@ -97,6 +99,7 @@ voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1  # a thresholded statistical ma
 voxbox T1w.nii.gz --labels aparc+aseg.mgz:outline # segmentation outlines (names with lut= or $FREESURFER_HOME)
 voxbox --dump --json bids/ | jq .orientation     # header and orientation as JSON Lines, no viewer
 voxbox --snapshot 'qc/{stem}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz   # a PNG of each, no viewer
+voxbox --snapshot 'qc/{stem}_lb.png:plane=axial,lightbox' sub-*/anat/*T1w.nii.gz  # a lightbox PNG of each
 voxbox --detect                             # version, terminal support, and how to get full resolution
 ```
 
@@ -112,6 +115,7 @@ voxbox --detect                             # version, terminal support, and how
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
 | `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
 | `F10` | menus (File, View, Display, …) | `a` | add a layer |
+| `m` | lightbox: many slices at once | | |
 
 New to the terminal? The menubar on the top row (File, View, Display, Navigate, Panels, Help) works like a desktop
 app's: click a title, pick an item. Every item shows its key, so the menus also teach the shortcuts (`F10` opens them

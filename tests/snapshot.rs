@@ -34,7 +34,7 @@ fn app(dir: &Path) -> App {
 }
 
 fn view(plane: Plane, slice: Option<usize>, scale: u32) -> View {
-    View { plane, slice, scale, radiological: false }
+    View { plane, slice, scale, radiological: false, lightbox: None, term: None }
 }
 
 fn key(a: &mut App, c: char) {
@@ -231,4 +231,100 @@ fn binary_writes_snapshots() {
     assert!(err.contains("slice=99"), "{err}");
     let (_, _, code) = voxbox(&["--dump", "--snapshot", "x.png", a]);
     assert_ne!(code, 0);
+}
+
+/// A 20×16×30 RAS volume of 2 mm voxels holding data only in axial slices 5–24 (from 0), zero elsewhere.
+fn padded_file(dir: &Path) -> std::path::PathBuf {
+    let s = Spec::new([20, 16, 30, 1], DType::I16, synth::diag([20, 16, 30], [2.0, 2.0, 2.0]));
+    synth::write(&dir.join("padded.nii"), &s, |x, y, z, _| if (5..=24).contains(&z) { (1 + x + y) as f64 } else { 0.0 })
+        .unwrap()
+}
+
+#[test]
+fn a_lightbox_spreads_its_slices_over_the_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = padded_file(dir.path());
+    let vol = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    let lb = snapshot::Lightbox { n: Some(5), cols: None, full: false };
+    let (slices, cols) = snapshot::lightbox_slices(&vol, Plane::Axial, 0, lb, None);
+    assert_eq!(slices, vec![5, 10, 15, 19, 24], "first and last slices with data, evenly between");
+    assert_eq!(cols, 3);
+    // `full`: the empty ends too
+    let (slices, _) = snapshot::lightbox_slices(&vol, Plane::Axial, 0, snapshot::Lightbox { full: true, ..lb }, None);
+    assert_eq!((slices[0], slices[4]), (0, 29));
+    // the other planes have data from edge to edge
+    let (slices, _) = snapshot::lightbox_slices(&vol, Plane::Sagittal, 0, lb, None);
+    assert_eq!((slices[0], slices[4]), (0, 19));
+    // more than there are: every slice with data, once
+    let (slices, _) = snapshot::lightbox_slices(&vol, Plane::Axial, 0, snapshot::Lightbox { n: Some(100), ..lb }, None);
+    assert_eq!(slices, (5..=24).collect::<Vec<_>>());
+    // told nothing: the default number
+    let (slices, cols) = snapshot::lightbox_slices(&vol, Plane::Axial, 0, snapshot::Lightbox::default(), None);
+    assert_eq!((slices.len(), cols), (20, 4));
+    // in the terminal: as many as suit its size
+    let (few, _) =
+        snapshot::lightbox_slices(&vol, Plane::Axial, 0, snapshot::Lightbox::default(), Some(((40, 10), 2.0)));
+    let (many, _) =
+        snapshot::lightbox_slices(&vol, Plane::Axial, 0, snapshot::Lightbox::default(), Some(((200, 60), 2.0)));
+    assert!(few.len() < many.len(), "{} vs {}", few.len(), many.len());
+}
+
+#[test]
+fn a_lightbox_image_is_a_grid_of_tiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path());
+    // axial tiles: 24 × 33 px (as one snapshot), 2 px apart and around
+    let img = snapshot::lightbox_image(&a, Plane::Axial, &[2, 8, 14, 20, 25], 3, 1, false).unwrap();
+    assert_eq!(img.dimensions(), (3 * (24 + 2) + 2, 2 * (33 + 2) + 2));
+    // scale enlarges each tile, and the gaps with it
+    let img = snapshot::lightbox_image(&a, Plane::Axial, &[2, 8], 2, 3, false).unwrap();
+    assert_eq!(img.dimensions(), (2 * (72 + 3) + 3, (98 + 3) + 3));
+    // a tile is the slice as `render` draws it (away from its number in the corner)
+    let one = snapshot::render(&a, &view(Plane::Axial, Some(8), 1)).unwrap();
+    let grid = snapshot::lightbox_image(&a, Plane::Axial, &[8], 1, 1, false).unwrap();
+    for (x, y) in [(12, 16), (20, 30), (5, 25)] {
+        assert_eq!(grid.get_pixel(x + 2, y + 2), one.get_pixel(x, y), "({x}, {y})");
+    }
+    assert!(snapshot::lightbox_image(&a, Plane::Axial, &[99], 1, 1, false).unwrap_err().contains("slice 100"));
+}
+
+#[test]
+fn s_in_the_lightbox_saves_what_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path());
+    key(&mut a, 'm');
+    draw(&a, 120, 40);
+    let (tiles, cols) = {
+        let h = a.hits.borrow();
+        (h.tiles.len(), h.lb_cols as u32)
+    };
+    assert!(tiles > 1);
+    key(&mut a, 'S');
+    let path = dir.path().join("phantom_axial_lightbox.png");
+    let img = image::open(&path).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
+    // whole pixels per voxel, at least VIEW_LONG across
+    let k = snapshot::lightbox_scale(a.vol.as_deref().unwrap(), Plane::Axial, cols as usize);
+    assert!(img.width() as f64 >= snapshot::VIEW_LONG);
+    assert_eq!(img.width(), cols * (24 * k + k.max(2)) + k.max(2));
+}
+
+#[test]
+fn binary_writes_lightboxes() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = phantom_file(dir.path(), "a.nii");
+    let b = padded_file(dir.path());
+    let (a, b, d) = (a.to_str().unwrap(), b.to_str().unwrap(), dir.path().to_str().unwrap());
+    let out = format!("{d}/lb/{{stem}}_{{plane}}_{{slice}}.png:lightbox=6,cols=3");
+    let (_, err, code) = voxbox(&["--snapshot", &out, a, b]);
+    assert_eq!(code, 0, "{err}");
+    let img = image::open(format!("{d}/lb/a_axial_lightbox.png")).unwrap();
+    assert_eq!((img.width(), img.height()), (3 * (24 + 2) + 2, 2 * (33 + 2) + 2));
+    assert!(Path::new(&format!("{d}/lb/padded_axial_lightbox.png")).exists());
+    // `-` into a pipe: the PNG
+    let (png, err, code) = voxbox(&[a, "--snapshot", "-:plane=sag,lightbox"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let (_, err, code) = voxbox(&[a, "--snapshot", &format!("{d}/x.png:lightbox,slice=3")]);
+    assert_ne!(code, 0);
+    assert!(err.contains("can't be combined"), "{err}");
 }

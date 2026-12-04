@@ -16,6 +16,7 @@ pub enum Action {
     Quit,
     // View
     Zoom,
+    Lightbox,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -69,6 +70,7 @@ impl Action {
             Snapshot => "S",
             Quit => "q",
             Zoom => "z",
+            Lightbox => "m",
             ZoomIn => "+",
             ZoomOut => "-",
             ZoomFit => "0",
@@ -128,6 +130,7 @@ impl Action {
                 'x' => HidePane,
                 'X' => ShowAll,
                 'z' => Zoom,
+                'm' => Lightbox,
                 '+' | '=' => ZoomIn,
                 '-' => ZoomOut,
                 '0' => ZoomFit,
@@ -201,6 +204,7 @@ pub const MENUS: &[(&str, &[Item])] = &[
         "View",
         &[
             Act("Zoom active pane", A::Zoom),
+            Act("Lightbox (many slices)", A::Lightbox),
             Act("Zoom in", A::ZoomIn),
             Act("Zoom out", A::ZoomOut),
             Act("Fit to view", A::ZoomFit),

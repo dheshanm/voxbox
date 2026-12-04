@@ -2024,3 +2024,107 @@ fn a_message_takes_the_footers_hints_for_a_while() {
     let last = frame(&a, 100, 30).lines().last().unwrap().to_string();
     assert!(!last.contains("saved") && last.contains("help"), "{last}");
 }
+
+/// The lightbox's tiles as last drawn: the slice each shows.
+fn tiles(a: &App) -> Vec<usize> {
+    a.hits.borrow().tiles.iter().map(|t| t.0).collect()
+}
+
+#[test]
+fn lightbox_keys() {
+    let mut a = app(1);
+    let n = Plane::Axial.normal();
+    press(&mut a, "m");
+    assert!(a.lightbox.is_some() && a.zoom.is_none());
+    assert_eq!(a.shown(), vec![Plane::Axial]);
+    frame(&a, 120, 36);
+    let t = tiles(&a);
+    assert!(t.len() > 2, "{t:?}");
+    // evenly spaced over the slices with data, first and last included
+    let ext = voxbox::render::lightbox::extent(a.vol.as_deref().unwrap(), 0).unwrap();
+    assert_eq!((t[0], *t.last().unwrap()), ext[n]);
+    assert!(ext[n].0 > 0 || ext[n].1 < 25, "the phantom has empty slices at an end: {ext:?}");
+    // ↑ from between two tiles: the next one up; then a tile at a time; End / Home: the last / first
+    a.cursor[n] = t[1] + 1;
+    press(&mut a, "Up");
+    assert_eq!(a.cursor[n], t[2]);
+    press(&mut a, "Up Down Down");
+    assert_eq!(a.cursor[n], t[1]);
+    press(&mut a, "End");
+    assert_eq!(a.cursor[n], *t.last().unwrap());
+    press(&mut a, "Home");
+    assert_eq!(a.cursor[n], t[0]);
+    // l / j: along the grid, a row down
+    let cols = a.hits.borrow().lb_cols as usize;
+    press(&mut a, "l j");
+    assert_eq!(a.cursor[n], t[(1 + cols).min(t.len() - 1)]);
+    // - : more, smaller tiles; + : fewer, bigger; 0: automatic again
+    press(&mut a, "-");
+    assert_eq!(a.lightbox.unwrap().cols, Some(cols as u16 + 1));
+    frame(&a, 120, 36);
+    assert!(tiles(&a).len() >= t.len());
+    press(&mut a, "+ +");
+    frame(&a, 120, 36);
+    assert!(tiles(&a).len() < t.len());
+    press(&mut a, "0");
+    assert_eq!(a.lightbox.unwrap().cols, None);
+    // Tab / 2: another plane, still in the lightbox
+    press(&mut a, "Tab");
+    assert_eq!((a.active, a.lightbox.is_some()), (Plane::Coronal, true));
+    // x does nothing here; z: the zoom view on the cursor's slice
+    press(&mut a, "x");
+    assert_eq!(a.visible, [true; 3]);
+    a.cursor[Plane::Coronal.normal()] = 7;
+    press(&mut a, "z");
+    assert_eq!((a.lightbox, a.zoom, a.cursor[Plane::Coronal.normal()]), (None, Some(Plane::Coronal), 7));
+    // m from the zoom view: the lightbox instead; Esc: back to the panes
+    press(&mut a, "m");
+    assert_eq!((a.lightbox.is_some(), a.zoom), (true, None));
+    press(&mut a, "Esc");
+    assert_eq!((a.lightbox, a.zoom, a.quit), (None, None, false));
+}
+
+#[test]
+fn lightbox_mouse() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let mut a = app(1);
+    press(&mut a, "m");
+    frame(&a, 120, 36);
+    let (sl, r) = {
+        let h = a.hits.borrow();
+        (h.tiles[2].0, h.tiles[2].1)
+    };
+    // a click on a tile: its slice, and the point under the pointer
+    mouse(&mut a, K::Down(MouseButton::Left), r.x + r.width / 2, r.y + r.height / 2);
+    mouse(&mut a, K::Up(MouseButton::Left), r.x + r.width / 2, r.y + r.height / 2);
+    assert_eq!(a.cursor[Plane::Axial.normal()], sl);
+    // the wheel: a tile at a time
+    let next = a.hits.borrow().tiles[3].0;
+    mouse(&mut a, K::ScrollUp, r.x + 1, r.y + 1);
+    assert_eq!(a.cursor[Plane::Axial.normal()], next);
+    // a double-click: the zoom view there
+    a.last_click = None;
+    mouse(&mut a, K::Down(MouseButton::Left), r.x + 1, r.y + 1);
+    mouse(&mut a, K::Up(MouseButton::Left), r.x + 1, r.y + 1);
+    mouse(&mut a, K::Down(MouseButton::Left), r.x + 1, r.y + 1);
+    assert_eq!((a.lightbox, a.zoom, a.cursor[Plane::Axial.normal()]), (None, Some(Plane::Axial), sl));
+}
+
+#[test]
+fn lightbox_sends_one_image_per_tile() {
+    let mut a = app(1);
+    with_iterm2(&mut a);
+    press(&mut a, "m");
+    let imgs = images(&a, 120, 40);
+    assert_eq!(imgs.len(), tiles(&a).len(), "{imgs:?}");
+    assert!(imgs.len() > 3);
+}
+
+#[test]
+fn snapshot_lightbox() {
+    let mut a = app(1);
+    press(&mut a, "m");
+    frame(&a, 120, 36);
+    press(&mut a, "Up");
+    insta::assert_snapshot!(frame(&a, 120, 36));
+}

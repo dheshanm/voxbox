@@ -7,6 +7,9 @@
 //!
 //! `S` saves what a pane shows instead (its part of the slice, colours, layers, crosshair) at a resolution of its own:
 //! crisp voxels, at least as many pixels as the screen and at least `VIEW_LONG`, whatever the terminal.
+//!
+//! A lightbox (`--snapshot …:lightbox`, or `S` in the lightbox view) is a grid of evenly spaced slices of one plane,
+//! each drawn as `--snapshot` draws one, with its slice number in its corner.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +24,7 @@ use crate::render::cmap::{self, ColorMode};
 use crate::render::gfx::{self, Gfx, Look, Marks};
 use crate::render::halfblock;
 use crate::render::layer::Overlay;
+use crate::render::lightbox;
 use crate::render::raster::Raster;
 use crate::render::slice;
 use crate::render::view::{Frame, Region};
@@ -50,6 +54,18 @@ pub struct Spec {
     /// Pixels per voxel (along the finer voxel size).
     pub scale: u32,
     pub radiological: bool,
+    /// A lightbox of many slices instead of one.
+    pub lightbox: Option<Lightbox>,
+}
+
+/// `lightbox[=N],cols=C,full`: how many slices (None: as many as suit the terminal for `-`, else
+/// `lightbox::DEFAULT_N`), in how many columns (None: about square), over which range (`full`: every slice, not only
+/// those with data).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lightbox {
+    pub n: Option<usize>,
+    pub cols: Option<usize>,
+    pub full: bool,
 }
 
 impl Spec {
@@ -77,7 +93,8 @@ impl Spec {
             "-" => Target::Stdout,
             f => Target::File(f.to_string()),
         };
-        let mut spec = Spec { out, plane: Plane::Axial, slice: None, scale: 1, radiological: false };
+        let mut spec = Spec { out, plane: Plane::Axial, slice: None, scale: 1, radiological: false, lightbox: None };
+        let (mut lb, mut cols, mut full) = (None, None, false);
         for opt in opts.split(',').map(str::trim).filter(|o| !o.is_empty()) {
             let (k, v) = opt.split_once('=').unwrap_or((opt, ""));
             match k {
@@ -94,8 +111,31 @@ impl Spec {
                         .ok_or(format!("scale={v}: a whole number from 1 to {MAX_SCALE}"))?
                 }
                 "radio" | "radiological" if v.is_empty() => spec.radiological = true,
+                "lightbox" | "lb" if v.is_empty() => lb = Some(None),
+                "lightbox" | "lb" => {
+                    lb = Some(Some(
+                        v.parse()
+                            .ok()
+                            .filter(|n| (1..=lightbox::MAX_N).contains(n))
+                            .ok_or(format!("lightbox={v}: a number of slices from 1 to {}", lightbox::MAX_N))?,
+                    ))
+                }
+                "cols" => {
+                    cols = Some(
+                        v.parse().ok().filter(|&n| n >= 1).ok_or(format!("cols={v}: a number of columns, from 1"))?,
+                    )
+                }
+                "full" if v.is_empty() => full = true,
                 _ => return Err(format!("unknown option '{opt}'")),
             }
+        }
+        match lb {
+            Some(_) if spec.slice.is_some() => {
+                return Err("slice= and lightbox can't be combined (a lightbox spreads its slices itself)".into());
+            }
+            Some(n) => spec.lightbox = Some(Lightbox { n, cols, full }),
+            None if cols.is_some() || full => return Err("cols= and full go with lightbox".into()),
+            None => {}
         }
         Ok(spec)
     }
@@ -119,12 +159,29 @@ pub struct View {
     pub slice: Option<usize>,
     pub scale: u32,
     pub radiological: bool,
+    /// A lightbox instead of one slice.
+    pub lightbox: Option<Lightbox>,
+    /// Drawn in the terminal: its size in cells and its cells' height / width, which decide how many slices a
+    /// lightbox shows when it isn't told.
+    pub term: Option<((u16, u16), f64)>,
 }
 
 impl View {
     /// The view a `--snapshot` asks for.
     pub fn of(spec: &Spec) -> View {
-        View { plane: spec.plane, slice: spec.slice.map(|n| n - 1), scale: spec.scale, radiological: spec.radiological }
+        View {
+            plane: spec.plane,
+            slice: spec.slice.map(|n| n - 1),
+            scale: spec.scale,
+            radiological: spec.radiological,
+            lightbox: spec.lightbox,
+            term: None,
+        }
+    }
+
+    /// The slice number for file names (`{slice}`), counted from 1; None for a lightbox.
+    pub fn slice_name(&self, app: &App) -> Option<usize> {
+        self.lightbox.is_none().then(|| self.number(app))
     }
 
     /// The canonical position the slice goes through.
@@ -153,9 +210,14 @@ pub fn canvas(region: Region, sx: f64, sy: f64, scale: u32) -> ((usize, usize), 
     ((px(bw), px(bh)), s)
 }
 
-/// The slice `v` asks for, drawn as the viewer draws it (layers included), without crosshair or marks.
+/// The slice `v` asks for, drawn as the viewer draws it (layers included), without crosshair or marks; or its
+/// lightbox.
 pub fn render(app: &App, v: &View) -> Result<RgbImage, String> {
     let vol = app.vol.as_deref().ok_or("no image loaded")?;
+    if let Some(lb) = v.lightbox {
+        let (slices, cols) = lightbox_slices(vol, v.plane, app.t, lb, v.term);
+        return lightbox_image(app, v.plane, &slices, cols, v.scale, v.radiological);
+    }
     let n = v.plane.normal();
     let pos = v.position(app);
     if pos[n] >= vol.canon.dims[n] {
@@ -170,6 +232,108 @@ pub fn render(app: &App, v: &View) -> Result<RgbImage, String> {
         r.composite(&o, (scale.round() as i64).max(1));
     }
     Ok(gfx::to_image(&r))
+}
+
+/// The slices of `plane` a `--snapshot` lightbox shows, and in how many columns: spread over the slices with data
+/// (all of them with `full`), as many as `lb` asks for, or as fit the terminal (`term`), or `lightbox::DEFAULT_N`.
+pub fn lightbox_slices(
+    vol: &Volume,
+    plane: Plane,
+    t: usize,
+    lb: Lightbox,
+    term: Option<((u16, u16), f64)>,
+) -> (Vec<usize>, usize) {
+    let ext = if lb.full { None } else { lightbox::extent(vol, t) };
+    let (lo, hi) = lightbox::range(vol, plane, ext, lb.full);
+    let avail = hi - lo + 1;
+    let aspect = mm_aspect(vol, plane);
+    let (n, cols) = match (lb.n, term) {
+        (Some(n), _) => (n.min(avail), lb.cols),
+        // a picture in the terminal: as many tiles as suit its size, numbers drawn on them (no label rows)
+        (None, Some((area, cell_hw))) => {
+            let g = lightbox::fit(
+                area,
+                aspect / cell_hw.max(0.1),
+                0,
+                0,
+                lightbox::MIN_TILE_COLS,
+                lb.cols.map(|c| c.min(u16::MAX as usize) as u16),
+                avail,
+            );
+            (g.n, Some(g.cols as usize))
+        }
+        (None, None) => (lightbox::DEFAULT_N.min(avail), lb.cols),
+    };
+    let cols = cols.unwrap_or_else(|| lightbox::default_cols(n, aspect)).clamp(1, n.max(1));
+    (lightbox::spread(lo, hi, n), cols)
+}
+
+/// A slice of `plane`'s height / width in mm.
+pub fn mm_aspect(vol: &Volume, plane: Plane) -> f64 {
+    let (ax, ay) = plane.axes();
+    let c = &vol.canon;
+    (c.dims[ay] as f64 * c.spacing[ay]) / (c.dims[ax] as f64 * c.spacing[ax]).max(1e-9)
+}
+
+/// Pixels per voxel for a lightbox `S` saves: whole, enough for `VIEW_LONG` across `cols` tiles.
+pub fn lightbox_scale(vol: &Volume, plane: Plane, cols: usize) -> u32 {
+    let (ax, ay) = plane.axes();
+    let c = &vol.canon;
+    let p = c.spacing[ax].min(c.spacing[ay]);
+    let across = cols.max(1) as f64 * c.dims[ax] as f64 * c.spacing[ax] / p;
+    ((VIEW_LONG / across.max(1e-9)).ceil() as u32).clamp(1, MAX_SCALE)
+}
+
+/// `slices` of `plane` (through the cursor otherwise) in a grid of `cols` columns, filled row by row: each drawn as
+/// `render` draws one, at `scale` pixels per voxel (lowered so the long side stays within `MAX_LONG`), with its
+/// slice number (from 1) in its top-left corner, black between.
+pub fn lightbox_image(
+    app: &App,
+    plane: Plane,
+    slices: &[usize],
+    cols: usize,
+    scale: u32,
+    radiological: bool,
+) -> Result<RgbImage, String> {
+    let vol = app.vol.as_deref().ok_or("no image loaded")?;
+    let n = plane.normal();
+    if slices.is_empty() {
+        return Err("no slices to show".into());
+    }
+    if let Some(&s) = slices.iter().find(|&&s| s >= vol.canon.dims[n]) {
+        return Err(format!("slice {}: {} has {} slices", s + 1, plane.title(), vol.canon.dims[n]));
+    }
+    let cols = cols.clamp(1, slices.len());
+    let rows = slices.len().div_ceil(cols);
+    let (ax, ay) = plane.axes();
+    let (w, h, sx, sy) = (vol.canon.dims[ax], vol.canon.dims[ay], vol.canon.spacing[ax], vol.canon.spacing[ay]);
+    // one voxel of the finer spacing per pixel at scale 1, as `canvas`; the gaps are counted at their widest
+    let p = sx.min(sy);
+    let (bw, bh) = (w as f64 * sx / p, h as f64 * sy / p);
+    let g_max = scale.max(2) as f64;
+    let room_w = (MAX_LONG - (cols + 1) as f64 * g_max) / (cols as f64 * bw);
+    let room_h = (MAX_LONG - (rows + 1) as f64 * g_max) / (rows as f64 * bh);
+    let k = f64::from(scale).min(room_w).min(room_h).max(1e-3);
+    let (tw, th) = (((bw * k).round() as u32).max(1), ((bh * k).round() as u32).max(1));
+    let gap = (k.round() as u32).max(2);
+    let (iw, ih) = (cols as u32 * (tw + gap) + gap, rows as u32 * (th + gap) + gap);
+    let mut img = RgbImage::new(iw, ih);
+    let region = Region { x0: 0.0, x1: w as f64, y0: 0.0, y1: h as f64 };
+    let label_scale = (tw / 80).max(1);
+    for (i, &sl) in slices.iter().enumerate() {
+        let mut pos = app.cursor;
+        pos[n] = sl;
+        let s = slice::extract(vol, plane, pos, app.t, radiological);
+        let mut r = Raster::new(&s, region, tw as usize, th as usize, app.window, app.cmap, app.smooth);
+        if let Some(o) = overlay(app, vol, plane, pos, radiological) {
+            r.composite(&o, (k.round() as i64).max(1));
+        }
+        let tile = gfx::to_image(&r);
+        let (x, y) = (gap + (i % cols) as u32 * (tw + gap), gap + (i / cols) as u32 * (th + gap));
+        image::imageops::replace(&mut img, &tile, x as i64, y as i64);
+        lightbox::text(&mut img, x, y, &(sl + 1).to_string(), [235, 235, 235], [0, 0, 0], label_scale);
+    }
+    Ok(img)
 }
 
 /// The app's layers over a slice of `plane` through `pos`, if there is anything to composite.
@@ -238,12 +402,13 @@ pub fn stem(vol: &Volume) -> String {
         .unwrap_or_else(|| "snapshot".into())
 }
 
-/// `{stem}`, `{plane}`, `{slice}` and `{vol}` in a `--snapshot` file name filled in.
-pub fn fill(template: &str, stem: &str, plane: Plane, slice: usize, vol: usize) -> String {
+/// `{stem}`, `{plane}`, `{slice}` and `{vol}` in a `--snapshot` file name filled in; a lightbox (`slice` None) has
+/// `lightbox` for its slice.
+pub fn fill(template: &str, stem: &str, plane: Plane, slice: Option<usize>, vol: usize) -> String {
     template
         .replace("{stem}", stem)
         .replace("{plane}", &plane.title().to_lowercase())
-        .replace("{slice}", &format!("{slice:03}"))
+        .replace("{slice}", &slice.map_or_else(|| "lightbox".into(), |s| format!("{s:03}")))
         .replace("{vol}", &vol.to_string())
 }
 
@@ -253,6 +418,12 @@ pub fn default_name(stem: &str, plane: Plane, slice: usize, t: Option<usize>, zo
     let t = t.map(|t| format!("_t{t}")).unwrap_or_default();
     let z = if zoom { "_zoom" } else { "" };
     format!("{stem}_{}_{slice:03}{t}{z}.png", plane.title().to_lowercase())
+}
+
+/// The viewer's file name for a lightbox: `sub-01_T1w_axial_lightbox.png`, with `_t5` for volume 5.
+pub fn lightbox_name(stem: &str, plane: Plane, t: Option<usize>) -> String {
+    let t = t.map(|t| format!("_t{t}")).unwrap_or_default();
+    format!("{stem}_{}_lightbox{t}.png", plane.title().to_lowercase())
 }
 
 /// `dir/name`, or `name-2`, `name-3`, … before the extension if that exists already.
@@ -290,6 +461,19 @@ pub struct Printer {
 }
 
 impl Printer {
+    /// The cells an image may take (as `print` leaves them) and their height / width, if the terminal says.
+    pub fn area(&self) -> Option<((u16, u16), f64)> {
+        let (cols, rows) = crossterm::terminal::size().ok()?;
+        let hw = match &self.gfx {
+            Some(g) => {
+                let (fw, fh) = g.font();
+                f64::from(fh) / f64::from(fw.max(1))
+            }
+            None => self.cell_aspect,
+        };
+        Some(((cols.max(1), rows.saturating_sub(2).max(1)), hw))
+    }
+
     /// Draw `img` as large as the terminal allows (keeping a line for the prompt) and move the cursor below it.
     pub fn print(&self, img: &RgbImage) -> std::io::Result<()> {
         use ratatui::backend::CrosstermBackend;
@@ -364,6 +548,20 @@ mod tests {
             assert!(Spec::parse(bad).is_err(), "{bad:?}");
         }
         assert!(Spec::parse("x.png:slice=x").unwrap_err().contains("slice=x"));
+        assert_eq!(Spec::parse("x.png:plane=cor").unwrap().lightbox, None);
+    }
+
+    #[test]
+    fn lightbox_options() {
+        let s = Spec::parse("lb.png:plane=sag,lightbox").unwrap();
+        assert_eq!((s.plane, s.lightbox), (Plane::Sagittal, Some(Lightbox::default())));
+        let s = Spec::parse("-:lightbox=12,cols=4,full,scale=2").unwrap();
+        assert_eq!(s.lightbox, Some(Lightbox { n: Some(12), cols: Some(4), full: true }));
+        assert_eq!((s.out, s.scale), (Target::Stdout, 2));
+        for bad in ["x.png:lightbox=0", "x.png:lightbox=257", "x.png:cols=4", "x.png:lightbox,cols=0"] {
+            assert!(Spec::parse(bad).is_err(), "{bad:?}");
+        }
+        assert!(Spec::parse("x.png:lightbox,slice=3").unwrap_err().contains("can't be combined"));
     }
 
     #[test]
@@ -393,9 +591,11 @@ mod tests {
     #[test]
     fn names() {
         assert_eq!(
-            fill("qc/{stem}_{plane}_{slice}_{vol}.png", "s1", Plane::Sagittal, 7, 2),
+            fill("qc/{stem}_{plane}_{slice}_{vol}.png", "s1", Plane::Sagittal, Some(7), 2),
             "qc/s1_sagittal_007_2.png"
         );
+        assert_eq!(fill("{stem}_{plane}_{slice}.png", "s1", Plane::Axial, None, 0), "s1_axial_lightbox.png");
+        assert_eq!(lightbox_name("s1", Plane::Coronal, Some(3)), "s1_coronal_lightbox_t3.png");
         assert_eq!(default_name("s1", Plane::Axial, 91, None, false), "s1_axial_091.png");
         assert_eq!(default_name("s1", Plane::Coronal, 120, Some(3), true), "s1_coronal_120_t3_zoom.png");
         let dir = tempfile::tempdir().unwrap();

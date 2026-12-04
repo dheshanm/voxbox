@@ -6,6 +6,7 @@ panels, working through many files, and scripting.
 - [Opening files](#opening-files)
 - [Keys and mouse](#keys-and-mouse)
 - [Zoom](#zoom)
+- [Lightbox](#lightbox)
 - [Metadata panels](#metadata-panels)
 - [Layers: overlays and label maps](#layers-overlays-and-label-maps)
 - [How the image is shown](#how-the-image-is-shown)
@@ -117,6 +118,7 @@ version, how voxbox is drawing, and where to read more).
 | `o` | file picker: filter the files, browse folders (`Tab`), or enter a path or glob |
 | `x` / `X` | hide the active pane / show all panes |
 | `z` / `Enter` | zoom view on / off for the active pane |
+| `m` | lightbox on / off: many slices of the active plane at once (see [Lightbox](#lightbox)) |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
 | `#` | toggle the crosshair |
 | `t` | time-series plot on / off (4D) |
@@ -151,6 +153,7 @@ version, how voxbox is drawing, and where to read more).
 | wheel over the time-series plot | step volumes |
 | click / wheel in the panel | focus / scroll it |
 | double-click a pane | zoom view on that pane (double-click the zoom view to go back to all panes) |
+| click / double-click a lightbox tile | go to that slice / open it in the zoom view |
 | click a key in the footer, a panel or the picker | press it (`c` changes the colour map, `? help`, `q quit`, …) |
 | double-click in the file picker | go into a folder, or open a file |
 
@@ -219,6 +222,35 @@ straight away. That last pick can't be taken back with `Backspace`: to adjust it
 Zoom runs from ×1 (the whole slice) up to ×64, or until 4 voxels span the view, whichever comes first. Panning stops
 at the slice edges. The zoom card says `raw voxels`, `bilinear`, or `averaged` (voxels smaller than a pixel). The
 sidebar hides in terminals narrower than 70 columns.
+
+## Lightbox
+
+`m` opens the lightbox for the active plane: evenly spaced slices side by side, as many as fit the screen with each
+tile at least 20 columns wide. It shows a whole volume at once, so a quick look is enough to spot motion, ghosting,
+wrap-around, a bad brain mask, a missing or corrupt slice, or a wrong field of view.
+
+The tiles are spread over the slices that **hold data**, first and last included. All-zero slices at either end
+(padding, or what skull stripping or cropping left) are skipped, unless every slice is empty. The title says how many
+slices are shown out of how many, their range and the step (`1 Lightbox · Axial · 91/182 · 24 of 146 slices
+(21–166) · every 6.3`). Each tile is numbered under it, counting from 1 as the pane titles do. The cursor's slice is
+highlighted and has the crosshair. Every tile has the same orientation, so the letters are on the outer border.
+
+| Key / mouse | Action |
+|---|---|
+| `↑` `↓`, wheel | the next / previous tile (from between two tiles, the nearest one that way) |
+| `h` `j` `k` `l`, `PgUp` `PgDn` | move through the grid: left, down, up, right; a row up / down |
+| `Home` `End` | the first / last tile |
+| `+` / `-` | bigger tiles (fewer columns) / smaller ones (more columns, so more slices) |
+| `0` | back to as many tiles as suit the screen |
+| `Tab` `1` `2` `3` | the lightbox of another plane |
+| click a tile | go to that slice and the point clicked |
+| `z` / `Enter`, double-click | open the slice in the zoom view |
+| `S` | save the lightbox as it is shown (same slices and columns) as a PNG, at least 1024 px wide: `<file>_<plane>_lightbox.png` |
+| `m` / `Esc` | back to all panes |
+
+The display keys work as everywhere else (`c` `w` `b` `r`, `s`, `R`, layers), and so do `←` `→`. On a 4D image, the
+lightbox therefore steps through the volumes, a whole volume at a time. To save lightboxes without the viewer, see
+`--snapshot …:lightbox` under [Snapshots](#snapshots).
 
 ## Time series (4D)
 
@@ -502,8 +534,11 @@ takes the start-up options: `--at`, `--vol`, `--window`, `--cmap`, `--smooth`, `
 | `slice=N` | the slice along the plane's normal, counted from 1 as in the pane titles (`91/182`). Default: through the cursor (`--at`, or the centre) |
 | `scale=N` | pixels per voxel, 1–64 (default 1). The long side is never more than 8192 px |
 | `radio` | radiological convention (left on the right) |
+| `lightbox[=N]` | a lightbox: `N` slices (1–256) of the plane, evenly spaced over the slices with data, as in the [viewer](#lightbox). Without `N`: 24, or as many as suit the terminal for `-`. Each tile is drawn as one slice would be (`scale`, `radio` apply to every tile), numbered in its corner. Not with `slice=` |
+| `cols=C` | with `lightbox`: `C` columns (default: the fewest that make the picture at least as wide as it is tall) |
+| `full` | with `lightbox`: spread the slices over the whole volume, empty ends included |
 
-`OUT` may contain `{stem}` (the file name without `.nii.gz`), `{plane}`, `{slice}` and `{vol}`. With several files
+`OUT` may contain `{stem}` (the file name without `.nii.gz`), `{plane}`, `{slice}` (`lightbox` for a lightbox) and `{vol}`. With several files
 it must contain `{stem}`, otherwise each file would overwrite the last. Missing directories are created. `-` draws
 the image in the terminal, below the prompt, with the same image protocol the viewer would use (half blocks
 otherwise); piped, it writes the PNG bytes instead.
@@ -514,6 +549,9 @@ voxbox T1w.nii.gz --snapshot ax.png:plane=axial,slice=91 --snapshot cor.png:plan
 voxbox --snapshot 'qc/{stem}_{plane}.png:plane=sagittal' 'bids/**/anat/*_T1w.nii.gz' --window 0,900
 # a thresholded map over the anatomy at a peak, shown in the terminal
 voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1 --at -42,-20,10 --snapshot -:plane=coronal
+# QC: an axial and a sagittal lightbox of every T1w, and the mask over one in the terminal
+voxbox --snapshot 'qc/{stem}_{plane}.png:plane=axial,lightbox' --snapshot 'qc/{stem}_{plane}.png:plane=sag,lightbox=12,cols=6' 'bids/**/anat/*_T1w.nii.gz'
+voxbox T1w.nii.gz --overlay brain_mask.nii.gz:cmap=hot,opacity=0.4 --snapshot -:lightbox
 ```
 
 Files that can't be read or drawn (a `slice=` past the end, say) are reported on stderr, the others are still
@@ -556,4 +594,4 @@ mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbo
 - **Cine.** Play through the volumes of a 4D series.
 - **Layers.** Two-sided overlays (a negative tail for signed maps), and per-subject layers when stepping through
   files (e.g. each subject's own mask).
-- **Snapshots.** Ortho strips and lightbox mosaics (several slices in one image).
+- **Snapshots.** Ortho strips (the three planes in one image).
