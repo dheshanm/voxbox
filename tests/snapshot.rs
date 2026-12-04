@@ -137,11 +137,23 @@ fn s_saves_what_the_pane_shows_in_high_resolution() {
         let (px, py) = ((x as f64 + 0.5) * k as f64, (y as f64 + 0.5) / s.h as f64 * img.height() as f64);
         assert_eq!(img.get_pixel(px as u32, py as u32).0, want, "voxel ({x}, {y})");
     }
-    assert!(img.pixels().any(|p| p.0 == a.cmap.crosshair()), "the crosshair is part of what is shown");
+    // in plane colours (the default): a coronal pane's lines are the sagittal (red) and axial (blue) slices
+    assert!(a.plane_colors);
+    let lines = a.cmap.cross_colors(Plane::Coronal, true);
+    for c in lines {
+        assert!(img.pixels().any(|p| p.0 == c), "the crosshair is part of what is shown");
+    }
     key(&mut a, '#');
     key(&mut a, 'S');
     let img = image::open(dir.path().join("phantom_coronal_015-2.png")).unwrap().to_rgb8();
-    assert!(!img.pixels().any(|p| p.0 == a.cmap.crosshair()), "... and only when it is on");
+    assert!(!img.pixels().any(|p| lines.contains(&p.0)), "... and only when it is on");
+    // plane colours off: one colour, the colour map's
+    key(&mut a, '#');
+    key(&mut a, 'P');
+    key(&mut a, 'S');
+    let img = image::open(dir.path().join("phantom_coronal_015-3.png")).unwrap().to_rgb8();
+    assert!(img.pixels().any(|p| p.0 == a.cmap.crosshair()));
+    assert!(!img.pixels().any(|p| lines.contains(&p.0)));
 
     // the message goes by itself
     a.tick(a.flash.as_ref().unwrap().until);

@@ -85,6 +85,8 @@ fn run(args: Args) -> Result<()> {
     let _guard = args.log.as_deref().and_then(init_logging);
     tracing::info!("voxbox {} opening {} file(s)", voxbox::VERSION, files.len());
 
+    // NO_COLOR (no-color.org): chrome in the terminal's own colours; the images keep theirs
+    voxbox::ui::theme::set_plain(std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()));
     let mut app = App::new(String::new(), args.color.mode(), args.cell_aspect.clamp(0.5, 4.0));
     let cold = files.is_empty();
     app.set_files(files);
@@ -143,6 +145,7 @@ fn run(args: Args) -> Result<()> {
     });
     app.set_gfx(g, note);
     app.smooth = args.smooth;
+    app.radiological = args.radiological;
     app.cmap = args.cmap;
     app.start = args.startup();
     app.jump_timeout = Duration::from_millis(args.jump_timeout);
@@ -288,6 +291,7 @@ fn snapshot_file(args: &Args, f: &Path, printer: Option<&voxbox::snapshot::Print
     app.load_layers_now()?;
     for spec in &args.snapshot {
         let mut view = View::of(spec);
+        view.radiological |= args.radiological;
         // a lightbox drawn in the terminal: as many slices as suit its size, unless told
         if spec.out == Target::Stdout {
             view.term = printer.and_then(|p| p.area());

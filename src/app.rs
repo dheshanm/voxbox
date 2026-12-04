@@ -481,6 +481,10 @@ pub struct App {
     /// over them.
     pub lb_extent: RefCell<Option<(PathBuf, usize, Option<crate::render::lightbox::Extent>)>>,
     pub crosshair: bool,
+    /// Plane colours (`P`, on by default): each crosshair line, and each pane's number, in the colour of its plane
+    /// (`cmap::PLANE_RGB`), so that a line in one pane is seen to be the slice another pane shows. Off: both lines in
+    /// the colour map's crosshair colour.
+    pub plane_colors: bool,
     pub radiological: bool,
     pub window: Window,
     pub cmap: Colormap,
@@ -600,6 +604,7 @@ impl App {
             lightbox: None,
             lb_extent: RefCell::new(None),
             crosshair: true,
+            plane_colors: true,
             radiological: false,
             window: Window { lo: 0.0, hi: 1.0 },
             cmap: Colormap::Gray,
@@ -1330,6 +1335,11 @@ impl App {
         }
     }
 
+    /// Show `text` in the footer for a moment (in the error colour when `error`).
+    pub fn notify(&mut self, text: impl Into<String>, error: bool) {
+        self.flash = Some(Flash { text: text.into(), error, until: std::time::Instant::now() + FLASH_TIME });
+    }
+
     /// How long until the footer message goes, if one is showing.
     pub fn flash_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
         self.flash.as_ref().map(|f| f.until.saturating_duration_since(now))
@@ -1360,7 +1370,7 @@ impl App {
             Err(e) => (format!("snapshot failed: {e}"), true),
         };
         tracing::info!("{text}");
-        self.flash = Some(Flash { text, error, until: std::time::Instant::now() + FLASH_TIME });
+        self.notify(text, error);
     }
 
     /// `S` in the lightbox: the slices it shows, in its columns, as one PNG in `snap_dir` (`snapshot::lightbox_image`),
@@ -1390,7 +1400,7 @@ impl App {
             Err(e) => (format!("snapshot failed: {e}"), true),
         };
         tracing::info!("{text}");
-        self.flash = Some(Flash { text, error, until: std::time::Instant::now() + FLASH_TIME });
+        self.notify(text, error);
     }
 
     /// Which slices of the base image hold data (cached per image and volume), for the lightbox.
@@ -2559,7 +2569,9 @@ impl App {
             // the lightbox: a row of tiles, or the first / last tile
             KeyCode::PageUp if self.lightbox.is_some() => self.move_cursor(0, 1),
             KeyCode::PageDown if self.lightbox.is_some() => self.move_cursor(0, -1),
-            KeyCode::Esc => self.quit = true,
+            // nothing left to close: say how to quit rather than quit (Esc is pressed again and again to back out of
+            // things, and one press too many would lose the layers, the window and the position)
+            KeyCode::Esc => self.notify("nothing to close · q quits", false),
             KeyCode::Tab => self.cycle(false),
             KeyCode::BackTab => self.cycle(true),
             KeyCode::PageUp => self.step_slice(10),
@@ -2641,6 +2653,7 @@ impl App {
             Zoom => self.zoom.is_some(),
             Lightbox => self.lightbox.is_some(),
             Crosshair => self.crosshair,
+            PlaneColors => self.plane_colors,
             TimeSeries => self.show_ts,
             Graphics => self.use_gfx,
             Smooth => self.smooth,
@@ -2692,6 +2705,17 @@ impl App {
             ZoomFit => self.zooms[self.active.index()] = self::Zoom::default(),
             Centre => self.center_on_cursor(self.active),
             Crosshair => self.crosshair = !self.crosshair,
+            PlaneColors => {
+                self.plane_colors = !self.plane_colors;
+                self.notify(
+                    if self.plane_colors {
+                        "plane colours: sagittal red, coronal green, axial blue (P: off)"
+                    } else {
+                        "plane colours off: one crosshair colour (P: on)"
+                    },
+                    false,
+                );
+            }
             HidePane => self.hide_active(),
             ShowAll => {
                 self.visible = [true; 3];
@@ -2709,8 +2733,29 @@ impl App {
                 self.use_gfx = !self.use_gfx;
                 self.clear = true;
             }
-            Smooth => self.smooth = !self.smooth,
-            Radiological => self.radiological = !self.radiological,
+            // `s` / `S` and `r` / `R` are a Shift apart: say what changed, so a slip is noticed
+            Smooth => {
+                self.smooth = !self.smooth;
+                self.notify(
+                    if self.smooth {
+                        "bilinear: smoothed for display (s: crisp voxels)"
+                    } else {
+                        "crisp voxels: the values as stored"
+                    },
+                    false,
+                );
+            }
+            Radiological => {
+                self.radiological = !self.radiological;
+                self.notify(
+                    if self.radiological {
+                        "radiological: the patient's right is on the screen's left (R: neurological)"
+                    } else {
+                        "neurological: the patient's right is on the screen's right (R: radiological)"
+                    },
+                    false,
+                );
+            }
             NextCmap => self.cycle_cmap(false),
             PrevCmap => self.cycle_cmap(true),
             MoreContrast => self.contrast(0.85),
@@ -2730,6 +2775,11 @@ impl App {
             FocusSagittal => self.focus(Plane::Sagittal),
             NextSlice => self.step_slice(1),
             PrevSlice => self.step_slice(-1),
+            // a 3D image has one volume: say what the keys are for rather than do nothing (←→ are left and right
+            // on most keyboards' arrows, but move the cursor only as h l)
+            NextVolume | PrevVolume | Play if self.vol.is_some() && !self.can_play() => {
+                self.notify("one volume: ←→ and Space step through 4D images · h l move the cursor", false)
+            }
             NextVolume => self.step_volume(1),
             PrevVolume => self.step_volume(-1),
             Play => self.toggle_play(),

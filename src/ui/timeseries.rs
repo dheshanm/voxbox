@@ -78,7 +78,7 @@ pub fn title(app: &App, vol: &Volume, stats: Option<&SeriesStats>) -> Line<'stat
     let sep = || k(" · ");
     let v = vol.canon.voxel(app.cursor);
     let mut spans = vec![
-        Span::styled(" time series", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled(" time series", theme::heading()),
         sep(),
         k("vox "),
         Span::raw(format!("{} {} {}", v[0], v[1], v[2])),
@@ -119,13 +119,13 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         Dataset::default()
             .marker(Marker::Braille)
             .graph_type(GraphType::Line)
-            .style(Style::new().fg(theme::ACCENT))
+            .style(Style::new().fg(theme::accent()))
             .data(&marker),
         Dataset::default().marker(Marker::Braille).graph_type(GraphType::Line).data(&points),
         Dataset::default()
             .marker(Marker::Dot)
             .graph_type(GraphType::Scatter)
-            .style(Style::new().fg(theme::WARN).add_modifier(Modifier::BOLD))
+            .style(Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD))
             .data(&here),
     ];
     // no axis labels: the graph fills the inner area, so a column maps straight to a volume (see `TsHit`)
@@ -147,7 +147,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
             label_x(graph, col, label.chars().count() as u16).map(|x| (x, label))
         });
         if let Some((x, label)) = fits {
-            let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+            let st = Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD);
             let buf = f.buffer_mut();
             buf.set_string(x, graph.y, &label, st);
             // the b-value in its shell's colour, as the gradients strip's bars and legend show it
@@ -181,7 +181,7 @@ fn controls(f: &mut Frame, app: &App, r: Rect) {
     let parts: [(String, Style, Option<_>); 6] = [
         (" ".into(), theme::dim(), None),
         ("Space".into(), theme::key(), space),
-        (play, Style::new().fg(theme::ACCENT), space),
+        (play, Style::new().fg(theme::accent()), space),
         (" · ".into(), theme::dim(), None),
         ("t".into(), theme::key(), t),
         (" hide ".into(), theme::dim(), t),

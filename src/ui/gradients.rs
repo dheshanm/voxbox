@@ -34,7 +34,7 @@ pub fn height(vol: &Volume) -> u16 {
 /// Colour of shell `i` of the table (b0 is dim).
 pub fn shell_color(g: &Gradients, i: usize) -> Color {
     match g.shells.get(i) {
-        Some((0, _)) | None => theme::DIM,
+        Some((0, _)) | None => theme::dim_fg(),
         Some(_) => {
             let weighted = i - usize::from(g.shells.first().is_some_and(|s| s.0 == 0));
             theme::SHELLS[weighted % theme::SHELLS.len()]
@@ -71,7 +71,7 @@ pub fn b_label(vol: &Volume, t: usize) -> Option<String> {
 /// index in `shells`) is filled with its colour, so the bar and its legend entry need not be matched by eye.
 fn title(g: &Gradients, current: Option<usize>) -> Line<'static> {
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
-    let mut spans = vec![Span::styled(" gradients", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))];
+    let mut spans = vec![Span::styled(" gradients", theme::heading())];
     if g.has_bvals() {
         let n = g.shells.len();
         spans.extend([k(" · "), Span::raw(format!("{n} shell{}", if n == 1 { "" } else { "s" }))]);
@@ -103,7 +103,7 @@ fn sources(g: &Gradients) -> Line<'static> {
         spans.push(Span::styled(format!(" {} ", exts.join(" + ")), theme::dim()));
     }
     for e in &g.errors {
-        spans.push(Span::styled(format!(" {e} "), Style::new().fg(theme::CRIT)));
+        spans.push(Span::styled(format!(" {e} "), Style::new().fg(theme::crit())));
     }
     Line::from(spans)
 }
@@ -150,7 +150,7 @@ pub fn in_plane(vol: &Volume, t: usize, p: Plane, radiological: bool) -> Option<
 
 /// The compass glyph's style: that of the panes' orientation letters, which it is read against.
 pub fn compass_style() -> Style {
-    Style::new().fg(theme::LABEL).add_modifier(Modifier::BOLD)
+    Style::new().fg(theme::label_fg()).add_modifier(Modifier::BOLD)
 }
 
 /// The gradient compass for pane `p`'s bottom edge: ` g ╲ 71% ` (the direction's axis on screen and how much of it
@@ -216,7 +216,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         let (text, st) = if g.bvecs.is_some() {
             ("no b-values; directions are on each image's edge", theme::dim())
         } else {
-            ("gradient table not usable", Style::new().fg(theme::CRIT))
+            ("gradient table not usable", Style::new().fg(theme::crit()))
         };
         f.buffer_mut().set_stringn(graph.x + 1, graph.y, text, graph.width as usize - 1, st);
         return;

@@ -25,4 +25,4 @@ expression: "frame(&a, 100, 24)"
 ┃ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││                               │
 ┃ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀P▀▀▀▀▀▀▀▀▀▀▀▀▀▀ ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀I▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││               I               │
 ┗━ half-blocks · low res ━━━━━━━┛╰─ half-blocks · low res ────────╯╰─ half-blocks · low res ───────╯
- vox 11 14 13  mm 3.0 3.5 3.2  value 911  Tab pane ↑↓ slice : go to ' jump n p o file ? help q quit
+ vox 11 14 13  mm 3.0 3.5 3.2  value 911        Tab pane ↑↓ slice n p o file z + zoom ? help q quit

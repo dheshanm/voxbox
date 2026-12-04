@@ -25,15 +25,19 @@ fn tail(s: &str, w: usize) -> String {
 /// What a layer looks like, in a few words: `hot 3.1…8 · 70%`, `labels · outline · 60%`; for a 4D layer, the
 /// volume it shows alongside base volume `t` (of `base_nt`): `· vol 7/40`.
 pub fn style_summary(l: &Layer, t: usize, base_nt: usize) -> String {
-    let pct = |o: f32| if o >= 1.0 { String::new() } else { format!(" · {:.0}%", o * 100.0) };
-    let mut s = match &l.style {
-        LStyle::Scalar { window, cmap, opacity } => {
-            format!("{} {}…{}{}", cmap.name(), num(window.lo as f64), num(window.hi as f64), pct(*opacity))
+    let rest = style_rest(l, t, base_nt);
+    match &l.style {
+        LStyle::Scalar { window, cmap, .. } => {
+            format!("{} {}…{}{rest}", cmap.name(), num(window.lo as f64), num(window.hi as f64))
         }
-        LStyle::Labels { opacity, outline, .. } => {
-            format!("labels{}{}", if *outline { " · outline" } else { "" }, pct(*opacity))
-        }
-    };
+        LStyle::Labels { outline, .. } => format!("labels{}{rest}", if *outline { " · outline" } else { "" }),
+    }
+}
+
+/// The end of `style_summary`, after the window: the opacity unless full, and a 4D layer's volume.
+pub fn style_rest(l: &Layer, t: usize, base_nt: usize) -> String {
+    let o = l.style.opacity();
+    let mut s = if o >= 1.0 { String::new() } else { format!(" · {:.0}%", o * 100.0) };
     if l.vol.nt > 1 {
         s.push_str(&format!(" · vol {}/{}", l.volume_index(t, base_nt), l.vol.nt));
     }
@@ -98,7 +102,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut rows = Vec::new();
     let mut dots = Vec::new();
-    let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::FAINT));
+    let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::faint()));
 
     // the stack, bottom first (the base wherever it has been moved to); two lines a row: name, then its look
     let bs = app.layers.base();
@@ -125,7 +129,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
         let on = s == sel;
         let mut st = if visible { Style::new() } else { theme::dim() };
         if on {
-            st = st.fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+            st = st.fg(theme::accent()).add_modifier(Modifier::BOLD);
         }
         let tagw = if tag.is_empty() { 0 } else { tag.chars().count() + 1 };
         let namew = width.saturating_sub(indent + tagw).max(4);
@@ -135,7 +139,10 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
                 if on { theme::key() } else { theme::dim() },
             ),
             Span::styled(format!("{:<namew$}", middle(&name, namew)), st),
-            Span::styled(if tag.is_empty() { String::new() } else { format!(" {tag}") }, Style::new().fg(theme::LABEL)),
+            Span::styled(
+                if tag.is_empty() { String::new() } else { format!(" {tag}") },
+                Style::new().fg(theme::label_fg()),
+            ),
         ];
         let second = vec![
             Span::raw(" ".repeat(indent)),
@@ -157,7 +164,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     }
     if let Some(e) = &app.layer_error {
         for part in wrap_plain(&format!("could not add a layer: {e}"), width) {
-            out.push(Line::styled(part, Style::new().fg(theme::CRIT)));
+            out.push(Line::styled(part, Style::new().fg(theme::crit())));
         }
     }
     if app.layers.is_empty() && app.layer_loads.is_empty() {
@@ -178,7 +185,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
 /// A selected row's line: highlighted across the panel.
 fn highlight(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
     let used: usize = spans.iter().map(|s| s.width()).sum();
-    let bg = Style::new().bg(theme::HEADER_BG);
+    let bg = theme::row_bg();
     let mut v: Vec<Span<'static>> = spans.into_iter().map(|s| s.patch_style(bg)).collect();
     v.push(Span::styled(" ".repeat(width.saturating_sub(used)), bg));
     Line::from(v)
@@ -305,7 +312,7 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
             out.push(Line::from(vec![k(what), Span::styled(head(&at, vw), theme::bold())]));
             for n in l.notes(base) {
                 for part in wrap_plain(&format!("⚠ {n}"), width) {
-                    out.push(Line::styled(part, Style::new().fg(theme::WARN)));
+                    out.push(Line::styled(part, Style::new().fg(theme::warn())));
                 }
             }
             if !l.visible {
@@ -403,7 +410,7 @@ pub fn lines(app: &App, base: &Volume, width: usize, height: usize, at: &mut Tar
     if body + 1 + keys <= height {
         // keep the grid in the same place for every selection
         out.resize(body, Line::from(""));
-        out.push(Line::styled("─".repeat(width.max(20)), Style::new().fg(theme::FAINT)));
+        out.push(Line::styled("─".repeat(width.max(20)), Style::new().fg(theme::faint())));
         let top = out.len() as u16;
         at.buttons = b.buttons.into_iter().map(|(r, k)| (ratatui::layout::Rect { y: r.y + top, ..r }, k)).collect();
         out.extend(b.keys);

@@ -20,7 +20,7 @@ expression: "frame(&a, 100, 30)"
 ┃L│                                                  click, drag  go to that volume               ││
 ┃▀│ Panes                                             Space  < >  play / pause · speed, reverse   ││
 ┃▀│          x  X  hide this pane / show all         .bval .bvec  gradients strip (DWI)           ││
-┃▀│             #  crosshair on / off                                                             ││
+┃▀│          #  P  crosshair · plane colours                                                      ││
 ┃▀│             m  lightbox: many slices at once   Panels                                         ││
 ┃▀│                                                      i  J  L  header / sidecar / layers panel ││
 ┃▀│ Zoom                                             click a tab  switch panel                    ││

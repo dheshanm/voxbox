@@ -78,7 +78,7 @@ fn row<'a>(text: String, style: Style, current: bool, marked: bool, selected: bo
     };
     let mut style = if current { style.patch(theme::bold()) } else { style };
     if selected {
-        style = style.bg(theme::HEADER_BG).fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+        style = style.patch(theme::row_bg()).fg(theme::accent()).add_modifier(Modifier::BOLD);
     }
     Line::from(vec![mark, Span::styled(format!("{text:<w$}"), style)])
 }
@@ -130,7 +130,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let mut lines = vec![Line::from(vec![
         Span::styled("› ", theme::key()),
         Span::raw(p.query.clone()),
-        Span::styled("▏", Style::new().fg(theme::ACCENT)),
+        Span::styled("▏", Style::new().fg(theme::accent())),
     ])];
     let hint = match (browse, can_mark) {
         (true, true) => "type to filter (. for hidden) · ← up · → into · Space marks · a path or glob + Enter",
@@ -139,8 +139,8 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         (false, false) => "type to filter, or a path, directory or glob (**/*.nii.gz) + Enter",
     };
     lines.push(match &p.note {
-        Some((e, true)) => Line::styled(e.clone(), Style::new().fg(theme::CRIT)),
-        Some((n, false)) => Line::styled(n.clone(), Style::new().fg(theme::ACCENT)),
+        Some((e, true)) => Line::styled(e.clone(), Style::new().fg(theme::crit())),
+        Some((n, false)) => Line::styled(n.clone(), Style::new().fg(theme::accent())),
         None => Line::styled(hint, theme::dim()),
     });
     lines.push(Line::from(""));
@@ -160,7 +160,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             .flatten();
         let empty = match (&b.entries, &b.error) {
             (None, _) => Some(("reading…".to_string(), theme::dim())),
-            (_, Some(e)) => Some((e.clone(), Style::new().fg(theme::CRIT))),
+            (_, Some(e)) => Some((e.clone(), Style::new().fg(theme::crit()))),
             _ if n_rows > 0 => None,
             _ if !p.query.trim().is_empty() => Some(("no match: Enter tries it as a path".into(), theme::dim())),
             _ if matches!(p.purpose, Purpose::Lut(_)) => Some(("no colour tables here".into(), theme::dim())),
@@ -171,11 +171,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         }
         for (i, r) in app.browse_rows().iter().enumerate().skip(first).take(rows) {
             let (text, style, current, mark) = match *r {
-                Row::Parent => ("../".to_string(), Style::new().fg(theme::ACCENT), false, false),
+                Row::Parent => ("../".to_string(), Style::new().fg(theme::accent()), false, false),
                 Row::Entry(j) => {
                     let e = &entries[j];
                     if e.is_dir {
-                        (format!("{}/", e.name), Style::new().fg(theme::ACCENT), false, false)
+                        (format!("{}/", e.name), Style::new().fg(theme::accent()), false, false)
                     } else {
                         let current = shown.as_ref() == Some(&e.path);
                         (e.name.clone(), Style::new(), current, marked.contains(e.path.as_path()))

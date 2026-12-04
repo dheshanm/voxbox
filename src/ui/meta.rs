@@ -17,7 +17,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     let Some(m) = app.meta else { return };
     let tab = |key: &str, name: &str, on: bool| {
         let st = if on {
-            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD | Modifier::REVERSED)
         } else {
             theme::dim()
         };
@@ -108,7 +108,7 @@ impl Lines {
         if !self.out.is_empty() {
             self.out.push(Line::from(""));
         }
-        self.out.push(Line::styled(title.to_string(), Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
+        self.out.push(Line::styled(title.to_string(), theme::heading()));
     }
 
     fn text(&mut self, s: &str, style: Style) {
@@ -135,7 +135,7 @@ impl Lines {
             let k = if i == 0 { format!("{}{key}", " ".repeat(indent)) } else { String::new() };
             let mut spans = vec![Span::styled(format!("{k:<kw$} "), theme::dim()), Span::styled(c, style)];
             if i == last && !note.is_empty() {
-                spans.push(Span::styled(format!("  {note}"), Style::new().fg(theme::FAINT)));
+                spans.push(Span::styled(format!("  {note}"), Style::new().fg(theme::faint())));
             }
             self.out.push(Line::from(spans));
         }
@@ -502,7 +502,7 @@ pub fn sidecar_lines(vol: &Volume, width: usize) -> Vec<Line<'static>> {
         l.text(&format!("{label}{p}{name}"), theme::dim());
     }
     for e in &sc.errors {
-        l.text(&format!("unreadable: {e}"), Style::new().fg(theme::WARN));
+        l.text(&format!("unreadable: {e}"), Style::new().fg(theme::warn()));
     }
     let present: Vec<&(&str, &str)> = KEY_FIELDS.iter().filter(|(k, _)| sc.fields.contains_key(*k)).collect();
     if !present.is_empty() {

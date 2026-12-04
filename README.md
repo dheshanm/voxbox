@@ -116,6 +116,7 @@ voxbox --detect                             # version, terminal support, and how
 | `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
 | `F10` | menus (File, View, Display, …) | `a` | add a layer |
 | `m` | lightbox: many slices at once | `Space` `<` `>` | play / pause volumes (4D), speed and direction |
+| `#` `P` | crosshair, plane colours (on: lines match panes) | `Esc` | close a panel or view (never quits) |
 
 New to the terminal? The menubar on the top row (File, View, Display, Navigate, Panels, Help) works like a desktop
 app's: click a title, pick an item. Every item shows its key, so the menus also teach the shortcuts (`F10` opens them
@@ -124,7 +125,7 @@ from the keyboard; `--no-menu` hides the bar).
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window (or click it in
 the header for the window box), double-click a pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
-options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--jump-timeout MS`, `--fps N`
+options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--jump-timeout MS`, `--fps N`
 (`voxbox --help` for all).
 
 **[User guide →](docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,

@@ -22,6 +22,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph, Wrap
 use ratatui::{Frame, Terminal};
 
 use crate::app::App;
+use crate::render::cmap::Colormap;
+use crate::render::layer::Style as LStyle;
 
 /// Draw one frame, after a full redraw if the app asked for one (images must be re-sent after overlays close or
 /// the renderer changes).
@@ -151,7 +153,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             let mut lines = vec![
                 Line::styled(format!("cannot open {}", app.file), theme::bold()),
                 Line::from(""),
-                Line::styled(e.clone(), Style::new().fg(theme::CRIT)),
+                Line::styled(e.clone(), Style::new().fg(theme::crit())),
             ];
             let hint =
                 if app.files.len() > 1 { "n / p: next / previous file · o: pick one" } else { "o: pick a file" };
@@ -165,7 +167,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             let mb = l.total as f64 / 1e6;
             let g = Gauge::default()
                 .block(panel("loading"))
-                .gauge_style(Style::new().fg(theme::ACCENT).bg(theme::HEADER_BG))
+                .gauge_style(Style::new().fg(theme::accent()).bg(theme::header_bg()))
                 .ratio(l.fraction())
                 .label(format!("{:.0}% of {mb:.1} MB", l.fraction() * 100.0));
             f.render_widget(g, r);
@@ -253,23 +255,26 @@ fn images_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
     }
 }
 
-/// Panel whose border shows keyboard focus.
+/// Panel whose border shows keyboard focus: thick, and with its title, in the accent.
 pub fn panel_focus(title: &str, focused: bool) -> Block<'_> {
-    let b = panel(title);
-    if focused { b.border_style(Style::new().fg(theme::ACCENT)).border_type(BorderType::Thick) } else { b }
+    if focused {
+        titled(title, theme::key()).border_style(Style::new().fg(theme::accent())).border_type(BorderType::Thick)
+    } else {
+        panel(title)
+    }
 }
 
-/// Standard bordered panel with a title.
+/// Standard bordered panel with a title (a heading: plain bold, since the accent means focus).
 pub fn panel(title: &str) -> Block<'_> {
+    titled(title, theme::heading())
+}
+
+fn titled(title: &str, style: Style) -> Block<'_> {
     let b = Block::new()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(theme::BORDER));
-    if title.is_empty() {
-        b
-    } else {
-        b.title(Span::styled(format!(" {title} "), Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)))
-    }
+        .border_style(Style::new().fg(theme::border()));
+    if title.is_empty() { b } else { b.title(Span::styled(format!(" {title} "), style)) }
 }
 
 pub(crate) fn centered(r: Rect, w: u16, h: u16) -> Rect {
@@ -279,16 +284,14 @@ pub(crate) fn centered(r: Rect, w: u16, h: u16) -> Rect {
 }
 
 fn header(f: &mut Frame, app: &App, r: Rect) {
-    let sep = || Span::styled(" │ ", Style::new().fg(theme::FAINT));
+    let sep = || Span::styled(" │ ", Style::new().fg(theme::faint()));
     // with the menubar, the app's name and the renderer are on it, and this line is only about the open image
-    let mut spans = if app.show_menu {
-        vec![Span::raw(" ")]
-    } else {
-        vec![Span::styled(" voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))]
-    };
+    let mut spans = if app.show_menu { vec![Span::raw(" ")] } else { vec![Span::styled(" voxbox ", theme::heading())] };
+    // where the window's text is (start column, first and end span) and its `…` that may become a colour bar
+    let mut window_at = None;
     if app.files.len() > 1 {
         let n = format!("[{}/{}] ", app.file_idx + 1, app.files.len());
-        spans.push(Span::styled(n, Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(n, Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD)));
     }
     match &app.vol {
         Some(v) => {
@@ -297,7 +300,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             spans.push(Span::styled(v.name(), theme::bold()));
             if v.nt > 1 {
                 spans.push(sep());
-                let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
+                let st = Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD);
                 if app.play.is_some() {
                     spans.push(Span::styled(format!("{} vol {} of {}", play_arrow(app.fps), app.t, v.nt), st));
                     spans.push(Span::styled(format!(" · {}", fps_label(app.fps)), theme::dim()));
@@ -321,7 +324,7 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             spans.push(sep());
             spans.push(Span::raw(format!("{}→RAS", v.canon.code())));
             if v.canon.oblique {
-                spans.push(Span::styled(format!(" oblique {:.0}°", v.canon.obliquity), Style::new().fg(theme::WARN)));
+                spans.push(Span::styled(format!(" oblique {:.0}°", v.canon.obliquity), Style::new().fg(theme::warn())));
             }
         }
         None => spans.push(Span::styled(app.file.clone(), theme::bold())),
@@ -332,29 +335,36 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         // it opens the window box
         let x0 = r.x + spans.iter().map(|s| s.width() as u16).sum::<u16>();
         let n0 = spans.len();
-        match app.selected() {
-            None => spans.push(Span::raw(format!(
-                "{} {} … {}",
-                app.cmap.name(),
-                panes::num(app.window.lo as f64),
-                panes::num(app.window.hi as f64)
-            ))),
+        // `gray 0 … 919`: the `…` becomes a colour bar of the map when the line has room for it (below)
+        let scalar = match app.selected() {
+            None => Some((app.cmap, app.window, String::new())),
             Some(l) => {
-                spans.push(Span::styled(format!("‹{}› ", l.name()), Style::new().fg(theme::ACCENT)));
-                spans.push(Span::raw(layers::style_summary(l, app.t, v.nt)));
+                spans.push(Span::styled(format!("‹{}› ", l.name()), Style::new().fg(theme::accent())));
+                match &l.style {
+                    LStyle::Scalar { window, cmap, .. } => Some((*cmap, *window, layers::style_rest(l, app.t, v.nt))),
+                    LStyle::Labels { .. } => {
+                        spans.push(Span::raw(layers::style_summary(l, app.t, v.nt)));
+                        None
+                    }
+                }
             }
+        };
+        let mut bar = None;
+        if let Some((cmap, w, rest)) = scalar {
+            spans.push(Span::raw(format!("{} {}", cmap.name(), panes::num(w.lo as f64))));
+            bar = Some((spans.len(), cmap));
+            spans.push(Span::raw(" … "));
+            spans.push(Span::raw(format!("{}{rest}", panes::num(w.hi as f64))));
         }
-        let w: u16 = spans[n0..].iter().map(|s| s.width() as u16).sum();
-        let hr = Rect::new(x0, r.y, w, 1).intersection(r);
-        app.hits.borrow_mut().header_window = (!hr.is_empty()).then_some(hr);
+        window_at = Some((x0, n0, spans.len(), bar));
         // say plainly when the display is interpolated rather than the raw voxels
         if app.smooth {
-            spans.push(Span::styled(" bilinear", Style::new().fg(theme::WARN)));
+            spans.push(Span::styled(" bilinear", Style::new().fg(theme::warn())));
         } else {
             spans.push(Span::styled(" nearest", theme::dim()));
         }
         if app.radiological {
-            spans.push(Span::styled(" radiological", Style::new().fg(theme::WARN)));
+            spans.push(Span::styled(" radiological", Style::new().fg(theme::warn())));
         }
         if let Some(sc) = &v.sidecar {
             spans.push(sep());
@@ -371,17 +381,51 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             spans.push(Span::raw(t));
         }
         if !app.layers.base().visible {
-            spans.push(Span::styled(" base hidden (v)", Style::new().fg(theme::WARN)));
+            spans.push(Span::styled(" base hidden (v)", Style::new().fg(theme::warn())));
         }
         if app.layer_error.is_some() {
-            spans.push(Span::styled(" layer error (L)", Style::new().fg(theme::CRIT)));
+            spans.push(Span::styled(" layer error (L)", Style::new().fg(theme::crit())));
         }
     }
     if app.vol.is_some() && !app.show_menu {
         spans.push(sep());
         spans.push(Span::styled(app.graphics().map_or("half-blocks", |g| g.name()), theme::dim()));
     }
-    f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
+    // the window as a colour bar instead of `…`, if the whole line still fits (the warnings at its end must show);
+    // the window's text, bar included, is a button for the window box
+    if let Some((x0, n0, mut n1, bar)) = window_at {
+        let used: usize = spans.iter().map(|s| s.width()).sum();
+        // ` … ` (3 cells) becomes ` ████████ `
+        if let Some((i, cmap)) = bar
+            && used + COLOR_BAR + 2 <= r.width as usize + 3
+        {
+            let mut cells = vec![Span::raw(" ")];
+            cells.extend(color_bar(cmap, app.mode));
+            cells.push(Span::raw(" "));
+            n1 += cells.len() - 1;
+            spans.splice(i..=i, cells);
+        }
+        let w: u16 = spans[n0..n1].iter().map(|s| s.width() as u16).sum();
+        let hr = Rect::new(x0, r.y, w, 1).intersection(r);
+        app.hits.borrow_mut().header_window = (!hr.is_empty()).then_some(hr);
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::header_bg()).fg(theme::header_fg())),
+        r,
+    );
+}
+
+/// Cells in the header's colour bar.
+pub const COLOR_BAR: usize = 8;
+
+/// A colour map from its low end to its high end, `COLOR_BAR` cells wide.
+pub fn color_bar(cmap: Colormap, mode: crate::render::cmap::ColorMode) -> Vec<Span<'static>> {
+    (0..COLOR_BAR)
+        .map(|i| {
+            let n = (i as f32 + 0.5) / COLOR_BAR as f32;
+            Span::styled("█", Style::new().fg(crate::render::cmap::color(n, cmap, mode)))
+        })
+        .collect()
 }
 
 /// The go-to prompt, in the footer's row `r` (so it covers no image): what was typed, then the ranges or the error.
@@ -390,11 +434,11 @@ fn goto_line(app: &App, g: &crate::app::Goto, r: Rect) -> Line<'static> {
     let mut spans = vec![
         Span::styled(" : ", theme::key()),
         Span::raw(g.query.clone()),
-        Span::styled("▏", Style::new().fg(theme::ACCENT)),
+        Span::styled("▏", Style::new().fg(theme::accent())),
         Span::raw("  "),
     ];
     if let Some(e) = &g.note {
-        spans.push(Span::styled(e.clone(), Style::new().fg(theme::CRIT)));
+        spans.push(Span::styled(e.clone(), Style::new().fg(theme::crit())));
         return Line::from(spans);
     }
     let nt = app.goto_nt();
@@ -457,7 +501,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     };
     // a message (a snapshot saved) takes the hints' place for a moment
     if let Some(fl) = app.flash.as_ref().filter(|_| app.jump.is_none()) {
-        let st = Style::new().fg(if fl.error { theme::CRIT } else { theme::ACCENT });
+        let st = Style::new().fg(if fl.error { theme::crit() } else { theme::accent() });
         let msg = Span::styled(format!(" {} ", fl.text), st);
         let (lw, mw) = (left.iter().map(|s| s.width()).sum::<usize>(), msg.width());
         if lw + mw < r.width as usize {
@@ -524,32 +568,30 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     } else if app.vol.is_none() {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
-        let mut h = vec![("Tab", "pane"), ("↑↓", "slice"), (":", "go to"), ("'", "jump")];
+        // in priority order, since the end goes first on a narrow screen: the everyday keys (step, files, zoom,
+        // colours, contrast) before the power ones (go to, jump)
+        let mut h = vec![("Tab", "pane"), ("↑↓", "slice")];
         let base_4d = app.vol.as_ref().is_some_and(|v| v.nt > 1);
         if base_4d || app.selected().is_some_and(|l| l.vol.nt > 1) {
             h.push(("←→", "volume"));
         }
         play_hints(app, &mut h);
-        if base_4d {
-            h.push(("t", "time series"));
-        }
+        // many files are opened to step through them (QC): stepping comes first
         if app.files.len() > 1 {
             h.push(("n p o", "file"));
+        }
+        h.extend([("z +", "zoom"), ("c", "colors"), ("w b", "contrast")]);
+        if base_4d {
+            h.push(("t", "time series"));
         }
         if !app.layers.is_empty() {
             h.push(("L v", "layers"));
         }
-        h.extend([
-            ("z +", "zoom"),
-            ("i", "header"),
-            ("J", "sidecar"),
-            ("c", "colors"),
-            ("w b", "window"),
-            ("x", "hide"),
-        ]);
+        h.extend([("i", "header"), ("J", "sidecar")]);
         if app.files.len() < 2 {
             h.push(("o", "open"));
         }
+        h.extend([(":", "go to"), ("'", "jump"), ("x", "hide")]);
         if app.gfx.is_some() {
             h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
         }
@@ -620,7 +662,11 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "Panes",
-        &[("x  X", "hide this pane / show all"), ("#", "crosshair on / off"), ("m", "lightbox: many slices at once")],
+        &[
+            ("x  X", "hide this pane / show all"),
+            ("#  P", "crosshair · plane colours"),
+            ("m", "lightbox: many slices at once"),
+        ],
     ),
     (
         "Zoom",
@@ -691,17 +737,15 @@ fn renderer(app: &App) -> String {
 fn about(f: &mut Frame, app: &App, area: Rect) {
     let row = |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:>9}  "), theme::dim()), Span::raw(v)]);
     let mut lines = vec![
-        Line::from(vec![
-            Span::styled("voxbox ", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled(crate::VERSION, theme::bold()),
-        ]),
+        Line::from(vec![Span::styled("voxbox ", theme::heading()), Span::styled(crate::VERSION, theme::bold())]),
         // the package description up to its colon: "Terminal viewer for NIfTI neuroimaging volumes"
         Line::from(env!("CARGO_PKG_DESCRIPTION").split(':').next().unwrap_or_default()),
         Line::from(""),
         row("display", renderer(app)),
     ];
     if let Some(n) = &app.gfx_note {
-        lines.push(Line::from(vec![Span::raw(" ".repeat(11)), Span::styled(n.clone(), Style::new().fg(theme::WARN))]));
+        lines
+            .push(Line::from(vec![Span::raw(" ".repeat(11)), Span::styled(n.clone(), Style::new().fg(theme::warn()))]));
     }
     lines.extend([
         row("keys", "? in the viewer, or the menus (F10)".into()),
@@ -728,7 +772,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     let section = |title: &str, items: &[(&str, &str)]| -> Vec<Line<'static>> {
         let mut v = Vec::new();
         if !title.is_empty() {
-            v.push(Line::styled(title.to_string(), Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)));
+            v.push(Line::styled(title.to_string(), theme::heading()));
         }
         for (k, d) in items {
             v.push(Line::from(vec![Span::styled(format!("{k:>13}  "), theme::key()), Span::raw(d.to_string())]));
@@ -751,7 +795,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     // status lines span both columns at the bottom
     let mut bottom = vec![Line::styled(renderer(app), theme::dim())];
     if let Some(n) = &app.gfx_note {
-        bottom.push(Line::styled(n.clone(), Style::new().fg(theme::WARN)));
+        bottom.push(Line::styled(n.clone(), Style::new().fg(theme::warn())));
     }
     bottom.push(Line::styled(
         "click a key in the footer, a panel or the picker to press it · any key or click closes",

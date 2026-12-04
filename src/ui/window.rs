@@ -94,7 +94,7 @@ pub fn draw(f: &mut Frame, app: &App, v: &Volume, r: Rect) {
         block = block.title(Line::styled(format!(" {} ", c.name()), theme::dim()).right_aligned());
     }
     if let Some(n) = &app.win_edit.note {
-        block = block.title_bottom(Line::styled(format!(" {n} "), Style::new().fg(theme::CRIT)));
+        block = block.title_bottom(Line::styled(format!(" {n} "), Style::new().fg(theme::crit())));
     }
     let inner = block.inner(r);
     f.render_widget(block, r);
@@ -138,13 +138,13 @@ fn draw_track(f: &mut Frame, app: &App, hist: Option<&Histogram>, track: &Track,
         let x = r.x + c as u16;
         let v = track.value_at(x);
         let inside = v >= win.lo && v <= win.hi;
-        let st = Style::new().fg(if inside { theme::ACCENT } else { theme::FAINT });
+        let st = Style::new().fg(if inside { theme::accent() } else { theme::faint() });
         top.push(Span::styled(EIGHTHS[h.saturating_sub(8) as usize], st));
         bottom.push(Span::styled(EIGHTHS[h.min(8) as usize], st));
         let n = ((v - win.lo) / win.width()).clamp(0.0, 1.0);
         let handle = x == lc || x == hc;
         ramp.push(if overlay && v < win.lo && !handle {
-            Span::styled("·", Style::new().fg(theme::FAINT))
+            Span::styled("·", Style::new().fg(theme::faint()))
         } else {
             let rgb = cmap.rgb(n);
             let bg = cmap::color(n, cmap, app.mode);

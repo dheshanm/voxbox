@@ -79,6 +79,11 @@ pub struct Args {
     )]
     pub labels: Vec<LayerSpec>,
 
+    /// Start in the radiological convention: the patient's right on the screen's left (`R` switches while running;
+    /// also the default for `--snapshot`, as its `radio` option).
+    #[arg(long)]
+    pub radiological: bool,
+
     /// Interpolate (bilinear) when enlarging instead of showing crisp voxels (`s` switches while running).
     #[arg(long)]
     pub smooth: bool,

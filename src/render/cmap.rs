@@ -131,6 +131,18 @@ impl Colormap {
         }
     }
 
+    /// The crosshair's colours in a pane of `plane`: its vertical line, then its horizontal one. Each line is where
+    /// another plane cuts this one; with `linked` it is drawn in that plane's colour (`PLANE_RGB`), else both in
+    /// `crosshair`.
+    pub fn cross_colors(self, plane: crate::render::Plane, linked: bool) -> [[u8; 3]; 2] {
+        if linked {
+            let (ax, ay) = plane.axes();
+            [PLANE_RGB[ax], PLANE_RGB[ay]]
+        } else {
+            [self.crosshair(); 2]
+        }
+    }
+
     /// A crosshair colour that stands out against this map.
     pub fn crosshair(self) -> [u8; 3] {
         match self {
@@ -140,6 +152,12 @@ impl Colormap {
         }
     }
 }
+
+/// Each plane's colour, by its normal (canonical axis x, y, z): sagittal red, coronal green, axial blue, as the
+/// diffusion direction colours (red left–right, green front–back, blue up–down). With plane colours on (the default; `P` switches), a
+/// crosshair line in one pane is drawn in the colour of the plane it shows, and that plane's pane number in its
+/// title is too.
+pub const PLANE_RGB: [[u8; 3]; 3] = [[240, 80, 80], [80, 210, 110], [80, 150, 255]];
 
 /// Degree-6 polynomial fits of matplotlib's viridis and inferno (per channel, coefficients c0..c6).
 const VIRIDIS: [[f64; 3]; 7] = [

@@ -113,8 +113,10 @@ impl Raster {
     }
 
     /// Crosshair through the centre of voxel `cursor`, `th` pixels thick, over the slice only, with a gap that
-    /// keeps the cursor voxel itself visible. Off-canvas parts are simply not drawn.
-    pub fn crosshair(&mut self, (cx, cy): (usize, usize), color: [u8; 3], th: i64) {
+    /// keeps the cursor voxel itself visible: its vertical line in `colors[0]`, its horizontal one in `colors[1]`.
+    /// Off-canvas parts are simply not drawn.
+    pub fn crosshair(&mut self, (cx, cy): (usize, usize), colors: [[u8; 3]; 2], th: i64) {
+        let [vertical, horizontal] = colors;
         let (fx, fy) = self.region.pixel_of(self.cw, self.ch, cx as f64 + 0.5, cy as f64 + 0.5);
         let (px, py) = (fx.floor() as i64, fy.floor() as i64);
         let ppx = self.cw as f64 / self.region.width();
@@ -128,7 +130,7 @@ impl Raster {
                 for d in 0..th {
                     let x = px - half + d;
                     if (x0..x1).contains(&x) {
-                        self.set(x, y, color);
+                        self.set(x, y, vertical);
                     }
                 }
             }
@@ -138,7 +140,7 @@ impl Raster {
                 for d in 0..th {
                     let y = py - half + d;
                     if (y0..y1).contains(&y) {
-                        self.set(x, y, color);
+                        self.set(x, y, horizontal);
                     }
                 }
             }

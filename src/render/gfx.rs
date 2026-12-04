@@ -265,6 +265,7 @@ struct Key {
     cmap: Colormap,
     radiological: bool,
     crosshair: bool,
+    plane_colors: bool,
     smooth: bool,
     jump: Option<([u64; 4], bool)>,
     /// `Layers::generation`: any change to the layers redraws.
@@ -340,6 +341,8 @@ pub struct Look {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Marks {
     pub cursor: Option<(usize, usize)>,
+    /// The crosshair's line colours (`Colormap::cross_colors`); None: both in the colour map's crosshair colour.
+    pub cross_colors: Option<[[u8; 3]; 2]>,
     pub overview: Option<Region>,
     pub jump: Option<JumpMark>,
 }
@@ -358,7 +361,15 @@ pub fn paint(
     overview: Option<Region>,
     font_w: u16,
 ) -> RgbImage {
-    paint_with(s, canvas, region, Look { window, cmap, smooth }, Marks { cursor, overview, jump: None }, None, font_w)
+    paint_with(
+        s,
+        canvas,
+        region,
+        Look { window, cmap, smooth },
+        Marks { cursor, overview, ..Marks::default() },
+        None,
+        font_w,
+    )
 }
 
 /// `paint`, with layers drawn over the slice (under the overview box and crosshair), and the jump grid: its lines
@@ -373,7 +384,7 @@ pub fn paint_with(
     font_w: u16,
 ) -> RgbImage {
     let Look { window, cmap, smooth } = look;
-    let Marks { cursor, overview, jump } = marks;
+    let Marks { cursor, cross_colors, overview, jump } = marks;
     let (cw, ch) = canvas;
     let mut r = Raster::new(s, region, cw, ch, window, cmap, smooth);
     let th = (font_w as i64 / 8).max(1); // ~1 px at 1×, 2 px on HiDPI
@@ -387,7 +398,7 @@ pub fn paint_with(
         r.jump_mark(m, cmap.box_color(), th);
     }
     if let Some(c) = cursor {
-        r.crosshair(c, cmap.crosshair(), th);
+        r.crosshair(c, cross_colors.unwrap_or([cmap.crosshair(); 2]), th);
     }
     if let Some(m) = jump.filter(|m| m.labels) {
         r.jump_labels(&m.grid, cmap.box_color(), [0, 0, 0], super::glyphs::label_scale(font_w));
@@ -436,6 +447,8 @@ pub struct Job<'a> {
     pub cmap: Colormap,
     pub radiological: bool,
     pub crosshair: bool,
+    /// Crosshair lines in the colours of the planes they show (`Colormap::cross_colors`).
+    pub plane_colors: bool,
     pub smooth: bool,
     /// Jump mode's grid, on the view it is over.
     pub jump: Option<JumpMark>,
@@ -477,6 +490,7 @@ impl Gfx {
             cmap: j.cmap,
             radiological: j.radiological,
             crosshair: j.crosshair,
+            plane_colors: j.plane_colors,
             smooth: j.smooth,
             jump: j.jump.map(|m| (m.grid.region.bits(), m.labels)),
             layers: j.layers_gen,
@@ -500,7 +514,8 @@ impl Gfx {
             smooth: j.smooth,
         });
         let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
-        let marks = Marks { cursor: cur, overview: j.overview, jump: j.jump };
+        let cross_colors = Some(j.cmap.cross_colors(j.plane, j.plane_colors));
+        let marks = Marks { cursor: cur, cross_colors, overview: j.overview, jump: j.jump };
         let img = paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), fs.width);
         protocol(picker, img, Size::new(j.rect.width, j.rect.height), in_place)
     }

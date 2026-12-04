@@ -418,7 +418,11 @@ fn metadata_panel_focus_scroll_and_close() {
     // Esc closes the panel instead of quitting
     press(&mut a, "Esc");
     assert!(a.meta.is_none() && !a.quit);
+    // with nothing left to close, Esc says how to quit instead of quitting
     press(&mut a, "Esc");
+    assert!(!a.quit);
+    assert!(a.flash.as_ref().is_some_and(|f| f.text.contains("q quits")));
+    press(&mut a, "q");
     assert!(a.quit);
 }
 
@@ -1414,13 +1418,13 @@ fn gradients_strip_colours_shells() {
     assert_eq!(fg(1, 1), fg(3, 1));
     assert_eq!(fg(5, 1), fg(7, 1));
     assert_ne!(fg(1, 1), fg(5, 1));
-    assert_eq!(fg(4, 1), voxbox::ui::theme::DIM);
+    assert_eq!(fg(4, 1), voxbox::ui::theme::dim_fg());
     // the current volume (0, a b0) keeps its shell's colour across its whole bar: colour only ever means shell
     let cols = |t: usize| (g.graph.x..g.graph.right()).filter(move |&c| g.volume_at(c) == t);
     assert!(cols(0).count() > 1, "several columns per volume at this width");
     for c in cols(0) {
         let cell = &buf[(c, g.graph.y + 1)];
-        assert_eq!((cell.fg, cell.bg), (voxbox::ui::theme::DIM, Color::Reset), "column {c}");
+        assert_eq!((cell.fg, cell.bg), (voxbox::ui::theme::dim_fg(), Color::Reset), "column {c}");
     }
     // ... and is marked by a tick on the bottom border under the whole bar, and only there
     let tick = g.graph.bottom();
@@ -1600,7 +1604,7 @@ fn gradient_compass_colours_and_graphics_mode() {
     let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     let y = coronal.bottom() - 1;
     let x = (coronal.x..coronal.right()).find(|&x| buf[(x, y)].symbol() == "│").unwrap();
-    assert_eq!(buf[(x, y)].fg, voxbox::ui::theme::LABEL);
+    assert_eq!(buf[(x, y)].fg, voxbox::ui::theme::label_fg());
     assert_eq!(buf[(x + 2, y)].symbol(), "1", "the share follows: 100%");
     assert_eq!(buf[(x + 2, y)].fg, Color::Reset, "not the border's colour");
     // graphics mode: the images are still sent, and the compass sits on the border outside them
@@ -2167,4 +2171,47 @@ fn snapshot_lightbox() {
     frame(&a, 120, 36);
     press(&mut a, "Up");
     insta::assert_snapshot!(frame(&a, 120, 36));
+}
+
+#[test]
+fn display_convention_toggles_say_what_changed() {
+    let mut a = app(1);
+    press(&mut a, "R");
+    assert!(a.radiological);
+    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("radiological")));
+    press(&mut a, "R");
+    assert!(!a.radiological);
+    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("neurological")));
+    press(&mut a, "s");
+    assert!(a.smooth);
+    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("bilinear")));
+}
+
+#[test]
+fn volume_keys_on_a_3d_image_say_what_they_are_for() {
+    let mut a = app(1);
+    let cursor = a.cursor;
+    press(&mut a, "Right");
+    assert_eq!(a.cursor, cursor);
+    assert!(a.flash.as_ref().is_some_and(|f| f.text.contains("4D") && f.text.contains("h l")));
+    // a 4D image steps without a message
+    let mut a = app(4);
+    press(&mut a, "Right");
+    assert_eq!(a.t, 1);
+    assert!(a.flash.is_none());
+}
+
+#[test]
+fn the_window_shows_as_a_colour_bar_when_the_header_has_room() {
+    let a = app(1);
+    // 100 columns: no room, the window reads `gray 0 … 919`
+    let text = frame(&a, 100, 30);
+    assert!(text.lines().next().unwrap().contains("gray 0 … 919"), "{text}");
+    // 140: a bar of the colour map instead, part of the button that opens the window box
+    let text = frame(&a, 140, 30);
+    let head = text.lines().next().unwrap();
+    assert!(head.contains("gray 0 ████████ 919"), "{head}");
+    let col = head.chars().position(|c| c == '█').unwrap() as u16;
+    let hit = a.hits.borrow().header_window.unwrap();
+    assert!(hit.x <= col && col + 8 <= hit.right() && head.chars().count() as u16 > hit.right());
 }

@@ -31,6 +31,8 @@ fn start_up_options() {
     assert_eq!(a.at, Some(At::Vox([1, 2, 3])));
     let a = parse(&["f.nii"]).unwrap();
     assert_eq!((a.at, a.vol, a.window, a.cmap), (None, None, None, Colormap::Gray));
+    assert!(!a.radiological, "neurological unless asked");
+    assert!(parse(&["--radiological", "f.nii"]).unwrap().radiological);
 }
 
 #[test]

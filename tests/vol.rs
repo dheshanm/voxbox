@@ -367,6 +367,7 @@ fn shrinking_averages_instead_of_aliasing() {
         mode: ColorMode::TrueColor,
         smooth: true,
         crosshair: None,
+        cross_colors: [[0; 3]; 2],
         overview: None,
         overlay: None,
         jump: None,
@@ -519,4 +520,32 @@ fn series_stats_mean_sd_tsnr() {
     assert_eq!((s.mean, s.n), (2.0, 2));
     assert_eq!(series_stats(&[f32::NAN]), None);
     assert_eq!(series_stats(&[]), None);
+}
+
+#[test]
+fn plane_colours_draw_each_crosshair_line_in_the_colour_of_the_plane_it_shows() {
+    use voxbox::render::Plane;
+    use voxbox::render::cmap::{Colormap, PLANE_RGB, Window};
+    use voxbox::render::gfx::{Look, Marks, paint_with};
+    use voxbox::render::view::Region;
+    // off: both lines in the colour map's crosshair colour
+    assert_eq!(Colormap::Gray.cross_colors(Plane::Axial, false), [Colormap::Gray.crosshair(); 2]);
+    // an axial pane: its vertical line is a sagittal slice (red), its horizontal one a coronal slice (green);
+    // a sagittal pane: coronal (green) and axial (blue)
+    let [red, green, blue] = PLANE_RGB;
+    assert_eq!(Colormap::Gray.cross_colors(Plane::Axial, true), [red, green]);
+    assert_eq!(Colormap::Gray.cross_colors(Plane::Coronal, true), [red, blue]);
+    assert_eq!(Colormap::Gray.cross_colors(Plane::Sagittal, true), [green, blue]);
+
+    let s = slice::Slice { w: 10, h: 10, sx: 1.0, sy: 1.0, px: vec![0.5; 100] };
+    let whole = Region { x0: 0.0, x1: 10.0, y0: 0.0, y1: 10.0 };
+    let look = Look { window: Window { lo: 0.0, hi: 1.0 }, cmap: Colormap::Gray, smooth: false };
+    let marks = Marks {
+        cursor: Some((2, 7)),
+        cross_colors: Some(Colormap::Gray.cross_colors(Plane::Axial, true)),
+        ..Marks::default()
+    };
+    let img = paint_with(&s, (100, 100), whole, look, marks, None, 10);
+    assert_eq!(img.get_pixel(25, 5).0, red, "vertical line: the sagittal slice");
+    assert_eq!(img.get_pixel(95, 75).0, green, "horizontal line: the coronal slice");
 }

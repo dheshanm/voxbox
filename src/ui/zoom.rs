@@ -96,9 +96,9 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
 /// How screen pixels relate to voxels right now (QC: is this the raw data?).
 pub fn shown(smooth: bool, pixels_per_voxel: f64) -> Span<'static> {
     if pixels_per_voxel < 1.0 {
-        Span::styled("averaged (voxel < 1 px)", Style::new().fg(theme::WARN))
+        Span::styled("averaged (voxel < 1 px)", Style::new().fg(theme::warn()))
     } else if smooth {
-        Span::styled("bilinear (s: crisp)", Style::new().fg(theme::WARN))
+        Span::styled("bilinear (s: crisp)", Style::new().fg(theme::warn()))
     } else {
         Span::styled("raw voxels", theme::dim())
     }

@@ -3,7 +3,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -65,13 +65,13 @@ pub fn uncover(app: &App, area: Rect, jobs: &mut Vec<Job>) {
 
 /// The highlighted row's colours, and an open title's.
 fn chosen() -> Style {
-    Style::new().bg(theme::ACCENT).fg(Color::Black)
+    theme::chosen()
 }
 
 /// The menubar in row `r`; its titles are buttons unless something modal (picker, prompt, help) is open.
 pub fn bar(f: &mut Frame, app: &App, r: Rect) {
     let rects = title_rects(r);
-    let mut spans = vec![Span::styled(BRAND, Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))];
+    let mut spans = vec![Span::styled(BRAND, theme::heading())];
     for (i, (name, _)) in MENUS.iter().enumerate() {
         let st =
             if app.menu.is_some_and(|m| m.top == i) { chosen().add_modifier(Modifier::BOLD) } else { Style::new() };
@@ -82,7 +82,7 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
     let used: u16 = spans.iter().map(|s| s.width() as u16).sum();
     let hint = if app.menu.is_some() { "↑↓←→ Enter · Esc close " } else { "F10 menu " };
     let renderer = app.graphics().map_or("half-blocks", |g| g.name());
-    let sep = Span::styled(" │ ", Style::new().fg(theme::FAINT));
+    let sep = Span::styled(" │ ", Style::new().fg(theme::faint()));
     let right = [
         vec![Span::styled(renderer, theme::dim()), sep, Span::styled(hint, theme::dim())],
         vec![Span::styled(renderer, theme::dim()), Span::raw(" ")],
@@ -95,7 +95,10 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
         spans.extend(right);
     }
     f.render_widget(Clear, r);
-    f.render_widget(Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::HEADER_BG)), r);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::header_bg()).fg(theme::header_fg())),
+        r,
+    );
     let modal = app.picker.is_some() || app.goto.is_some() || app.jump.is_some() || app.show_help || app.show_about;
     if !modal {
         app.hits.borrow_mut().menu_titles = rects.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
@@ -117,7 +120,7 @@ pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
         let line = match *item {
             Item::Sep => {
                 // a rule across the box, joined to its border
-                let st = Style::new().fg(theme::BORDER);
+                let st = Style::new().fg(theme::border());
                 let buf = f.buffer_mut();
                 buf[(r.x, y)].set_symbol("├").set_style(st);
                 buf[(r.right() - 1, y)].set_symbol("┤").set_style(st);
@@ -135,7 +138,7 @@ pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
                 let (base, kst) = match (i == m.item && on, on) {
                     (true, _) => (chosen(), chosen().add_modifier(Modifier::BOLD)),
                     (false, true) => (Style::new(), theme::key()),
-                    (false, false) => (Style::new().fg(theme::FAINT), Style::new().fg(theme::FAINT)),
+                    (false, false) => (Style::new().fg(theme::faint()), Style::new().fg(theme::faint())),
                 };
                 rows.push((Rect::new(inner.x, y, inner.width, 1), i));
                 Line::from(vec![

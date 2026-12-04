@@ -65,6 +65,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--overlay FILE[:OPTS]` | draw a statistical map, mask or probability map over the image (repeatable; see [Layers](#layers-overlays-and-label-maps)) |
 | `--labels FILE[:OPTS]` | draw a segmentation, parcellation or atlas over the image, coloured and named by a lookup table (repeatable) |
 | `--smooth` | bilinear interpolation instead of crisp voxels (`s` while running) |
+| `--radiological` | radiological convention: the patient's right on the screen's left (`R` while running; also the default for `--snapshot`) |
 | `--graphics MODE` | `auto` (default), `kitty`, `sixel`, `iterm2` or `off` (half blocks) |
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
@@ -123,6 +124,7 @@ version, how voxbox is drawing, and where to read more).
 | `m` | lightbox on / off: many slices of the active plane at once (see [Lightbox](#lightbox)) |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
 | `#` | toggle the crosshair |
+| `P` | plane colours on / off (on by default): each crosshair line in the colour of the plane it shows (sagittal red, coronal green, axial blue, as in diffusion colour maps), and each pane's number too, so a line in one pane is seen to be the slice another shows |
 | `t` | time-series plot on / off (4D) |
 | `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm (of the selected layer) |
 | `w` / `W` | more / less contrast (narrower / wider window) of the selected layer |
@@ -141,7 +143,7 @@ version, how voxbox is drawing, and where to read more).
 | `a` | add a layer (the file picker; also in the layers panel) |
 | `?` | help |
 | `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |
-| `q` / `Ctrl-C` | quit (`Esc` closes the panel first) |
+| `q` / `Ctrl-C` | quit (`Esc` closes panels, the zoom view and the lightbox, and never quits) |
 
 | Mouse | Action |
 |---|---|
@@ -149,7 +151,7 @@ version, how voxbox is drawing, and where to read more).
 | wheel over a pane | step that pane's slices (in zoom view: zoom at the pointer) |
 | right-drag | window: left/right for contrast, up/down for brightness |
 | click a menu title on the top row | open that menu (see [Menus](#menus)) |
-| click the window in the header | open the window box (`gray 0 … 919`, or the selected layer's) |
+| click the window in the header | open the window box (`gray 0 ████████ 919`, or the selected layer's) |
 | drag / wheel in the window box | move an end of the window, or the whole window; nudge a field (see [The window box](#the-window-box)) |
 | click / drag on the time-series plot | go to that volume |
 | wheel over the time-series plot | step volumes |
@@ -476,12 +478,15 @@ A label map has no window: the box says so.
   - Oblique acquisitions are flagged in the header with their tilt (e.g. `oblique 12°`).
   - Axial is seen from Superior (anterior up), coronal from Anterior, and sagittal from the Right (nose to the
     right).
-  - The default is neurological convention: the subject's left is on screen left. `R` switches to radiological.
+  - The default is neurological convention: the subject's left is on screen left. `R` switches to radiological
+    (and says so in the footer), `--radiological` starts there.
 - **Aspect.** Voxel size (mm) is honoured, so anisotropic voxels look right. Images use the cell size the terminal
   reports. If half blocks look squashed with your font, adjust `--cell-aspect` (cell height / width, default 2).
 - **Window.** The display range starts at the 2nd to 99.5th percentile of the first volume's non-zero voxels. Adjust
   it with `w`/`b` or a right-drag, finely or to exact values in the [window box](#the-window-box) (`L`, then
-  `Tab`), and reset it with `r`. The header shows the colormap and the current window.
+  `Tab`), and reset it with `r`. The header shows the colormap and the current window, with a colour bar of the
+  map between its ends when the line has room (`gray 0 ████████ 919`; `gray 0 … 919` on a narrow screen, so the
+  warnings at the end of the line always show).
 - **Voxels.** Enlarged voxels are shown as they are: crisp squares (nearest neighbour), for QC. `s` or `--smooth`
   switches to bilinear interpolation; the header then shows `bilinear` in amber.
 - **Downsampling.** When a slice is larger than its pane, each pixel averages the voxels it covers. That keeps a
@@ -536,6 +541,13 @@ the font size changes. Without `enableImages`, voxbox uses half blocks and the h
 acceleration off, half blocks also show thin seams between rows, because the DOM renderer draws `▀` from the font.
 
 While the window is being resized, voxbox waits until the size is stable (150 ms) and then redraws everything once.
+
+**Colours of the interface.** Each colour means one thing: blue marks what responds (a key you can press or click,
+the focused pane or panel, the selected row); orange, a picture that is not plainly the data (radiological,
+bilinear, oblique, a hidden base); red, an error. Headings are plain bold. The header and menu bars set their own
+text colour, so they read the same on a light terminal background as on a dark one. With `NO_COLOR` set, the
+interface uses the terminal's own colours (bold, reverse video and the focused pane's thick border carry what colour
+did); the images keep theirs.
 
 ## Snapshots
 

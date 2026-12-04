@@ -24,6 +24,8 @@ pub struct SliceView<'a> {
     pub smooth: bool,
     /// Cursor in slice voxel coordinates, drawn as a crosshair (with a small gap around the cursor itself).
     pub crosshair: Option<(usize, usize)>,
+    /// The crosshair's vertical and horizontal line colours (`Colormap::cross_colors`).
+    pub cross_colors: [[u8; 3]; 2],
     /// On an overview: the region the zoomed view shows, outlined (the rest dimmed).
     pub overview: Option<Region>,
     /// Layers drawn over the slice.
@@ -47,7 +49,7 @@ impl SliceView<'_> {
             r.jump_mark(m, self.cmap.box_color(), 1);
         }
         if let Some(c) = self.crosshair {
-            r.crosshair(c, self.cmap.crosshair(), 1);
+            r.crosshair(c, self.cross_colors, 1);
         }
         r.px.into_iter().map(|p| p.map(|c| cmap::term_color(c, self.mode))).collect()
     }

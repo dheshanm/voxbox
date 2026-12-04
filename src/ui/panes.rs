@@ -188,6 +188,17 @@ pub fn draw_view<'a>(
     let block = panel_focus(title, active);
     let i = block.inner(r);
     f.render_widget(block, r);
+    // plane colours: the pane's number (the title's first character, ` 1 Axial …`) in its plane's colour, as the
+    // crosshair lines that stand for this plane in the other panes
+    if app.plane_colors {
+        let digit = char::from(b'1' + p.index() as u8);
+        if title.starts_with(digit)
+            && let Some(c) = f.buffer_mut().cell_mut((r.x + 2, r.y))
+        {
+            let col = cmap::term_color(cmap::PLANE_RGB[p.normal()], app.mode);
+            c.set_style(Style::new().fg(col).add_modifier(Modifier::BOLD));
+        }
+    }
     if i.width == 0 || i.height == 0 {
         return None;
     }
@@ -222,7 +233,7 @@ pub fn draw_view<'a>(
 /// touch).
 pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
     let (l, rr, t, b) = p.labels(app.radiological);
-    let st = Style::new().fg(theme::LABEL).bg(Color::Reset).add_modifier(Modifier::BOLD);
+    let st = Style::new().fg(theme::label_fg()).bg(Color::Reset).add_modifier(Modifier::BOLD);
     let buf = f.buffer_mut();
     let (mx, my) = (i.x + i.width / 2, i.y + i.height / 2);
     for (x, y, ch) in
@@ -326,6 +337,7 @@ pub fn draw_image<'a>(
             cmap: app.cmap,
             radiological: app.radiological,
             crosshair: img.crosshair,
+            plane_colors: app.plane_colors,
             smooth: app.smooth,
             jump,
             layers: app.layers.list(),
@@ -343,6 +355,7 @@ pub fn draw_image<'a>(
             mode: app.mode,
             smooth: app.smooth,
             crosshair,
+            cross_colors: app.cmap.cross_colors(p, app.plane_colors),
             overview: img.overview,
             overlay: (!app.layers.is_empty() || !app.layers.base().is_plain()).then_some(Overlay {
                 base: vol,
@@ -370,7 +383,10 @@ pub fn draw_image<'a>(
 pub fn low_res_note(menu: bool, width: usize) -> Option<Line<'static>> {
     let texts: &[&str] =
         if menu { &[" low res while menu is open ", " low res "] } else { &[" half-blocks · low res ", " low res "] };
-    texts.iter().find(|t| t.chars().count() <= width).map(|t| Line::styled(t.to_string(), Style::new().fg(theme::WARN)))
+    texts
+        .iter()
+        .find(|t| t.chars().count() <= width)
+        .map(|t| Line::styled(t.to_string(), Style::new().fg(theme::warn())))
 }
 
 /// The frame a zoomed view gets inside `i` (a pane inside its border: the whole of it, less the letters' margin
@@ -549,7 +565,7 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
     };
     let mut orient = vec![k("orient"), Span::raw(format!("{} ({})", c.code(), c.source.name()))];
     if c.oblique {
-        orient.push(Span::styled(format!(" oblique {:.1}°", c.obliquity), Style::new().fg(theme::WARN)));
+        orient.push(Span::styled(format!(" oblique {:.1}°", c.obliquity), Style::new().fg(theme::warn())));
     }
     let v = c.voxel(app.cursor);
     let w = c.world(app.cursor);

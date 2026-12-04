@@ -373,7 +373,8 @@ pub fn pane_image(app: &App, plane: Plane, frame: Frame, region: Region) -> Resu
     let ((cw, ch), _) = canvas(part, s.sx, s.sy, k);
     let look = Look { window: app.window, cmap: app.cmap, smooth: app.smooth };
     let cursor = app.crosshair.then(|| plane.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
-    let marks = Marks { cursor, overview: None, jump: None };
+    let cross_colors = Some(app.cmap.cross_colors(plane, app.plane_colors));
+    let marks = Marks { cursor, cross_colors, overview: None, jump: None };
     let o = overlay(app, vol, plane, app.cursor, app.radiological);
     // lines (crosshair, label outlines) as heavy for the picture's size as on a pane: ~1 px per 600
     let th = (cw.max(ch) as f64 / 600.0).round().max(1.0) as u16;

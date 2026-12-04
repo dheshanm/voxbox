@@ -2,7 +2,7 @@
 source: tests/render.rs
 expression: "frame(&a, 120, 40)"
 ---
- voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-blocks
+ voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 ████████ 919 nearest │ half-blocks
 ┏ 1 Axial · Superior · 14/26 ━━━━━━━━━━┓┏ jump · ×1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                   A                  ┃┃            a▀▀▀▀▀▀▀▀▀▀b▀▀▀▀▀▀▀▀▀c▀▀▀▀▀A▀▀▀▀d▀▀▀▀▀▀▀▀▀e▀▀▀▀▀▀▀▀▀▀f            ┃
 ┃                                      ┃┃             ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀             ┃
