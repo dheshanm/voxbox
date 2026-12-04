@@ -11,6 +11,11 @@ pub const HEADER_BG: Color = Color::Indexed(236);
 pub const WARN: Color = Color::Indexed(214);
 pub const CRIT: Color = Color::Indexed(203);
 pub const LABEL: Color = Color::Indexed(180);
+/// The current-volume tick on the gradients strip: a neutral bright, so that in the strip colour only ever means a
+/// shell.
+pub const CURRENT: Color = Color::Indexed(255);
+/// Text on a filled background (a highlighted legend entry, text under the current-volume tick).
+pub const ON_FILL: Color = Color::Indexed(234);
 /// Diffusion shells, lowest b-value first (b0 is `DIM`).
 pub const SHELLS: [Color; 6] = [
     Color::Indexed(110),

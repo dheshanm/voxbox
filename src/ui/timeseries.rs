@@ -148,7 +148,18 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         });
         if let Some((x, label)) = fits {
             let st = Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD);
-            f.buffer_mut().set_string(x, graph.y, label, st);
+            let buf = f.buffer_mut();
+            buf.set_string(x, graph.y, &label, st);
+            // the b-value in its shell's colour, as the gradients strip's bars and legend show it
+            let b = super::gradients::b_label(vol, app.t).map(|b| format!(" {b}"));
+            if let (Some(b), Some(c)) = (b, super::gradients::volume_color(vol, app.t))
+                && let Some(i) = label.find(&b)
+            {
+                let start = x + label[..i].chars().count() as u16 + 1;
+                for col in start..(start + b.chars().count() as u16 - 1).min(graph.right()) {
+                    buf[(col, graph.y)].set_fg(c);
+                }
+            }
         }
     }
     app.hits.borrow_mut().ts = Some(TsHit { panel: r, graph, nt });

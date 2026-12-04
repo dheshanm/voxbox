@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 license = "Unlicense"

@@ -1,5 +1,7 @@
 //! The gradients strip under the time-series plot (diffusion files with a `.bval` / `.bvec`): a b-value bar for
-//! every volume, on the plot's x axis, with the current volume highlighted. Directions are shown on the image panes
+//! every volume, on the plot's x axis, in its shell's colour. The current volume is marked without a colour of its
+//! own: a tick on the bottom border under its bar, its shell's legend entry filled, and its b-value in the shell's
+//! colour wherever it is written. Directions are shown on the image panes
 //! instead, by the gradient compass on each pane's bottom edge.
 
 use ratatui::Frame;
@@ -40,6 +42,12 @@ pub fn shell_color(g: &Gradients, i: usize) -> Color {
     }
 }
 
+/// The shell colour of volume `t`, as its bar and legend entry show it. None without b-values.
+pub fn volume_color(vol: &Volume, t: usize) -> Option<Color> {
+    let g = vol.gradients.as_ref()?;
+    g.shell.get(t).map(|&i| shell_color(g, i))
+}
+
 /// Volume `t` for the time-series marker label: `b=2000 g=(0.43 0.87 -0.22)`. None without a table.
 pub fn volume_label(vol: &Volume, t: usize) -> Option<String> {
     let g = vol.gradients.as_ref()?;
@@ -59,8 +67,9 @@ pub fn b_label(vol: &Volume, t: usize) -> Option<String> {
     vol.gradients.as_ref()?.bvals.get(t).map(|b| format!("b={}", num(*b)))
 }
 
-/// The top title: the shells, each in its colour (the legend for the bars).
-fn title(g: &Gradients) -> Line<'static> {
+/// The top title: the shells, each in its colour (the legend for the bars); the current volume's shell (`current`, an
+/// index in `shells`) is filled with its colour, so the bar and its legend entry need not be matched by eye.
+fn title(g: &Gradients, current: Option<usize>) -> Line<'static> {
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
     let mut spans = vec![Span::styled(" gradients", Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD))];
     if g.has_bvals() {
@@ -68,7 +77,14 @@ fn title(g: &Gradients) -> Line<'static> {
         spans.extend([k(" · "), Span::raw(format!("{n} shell{}", if n == 1 { "" } else { "s" }))]);
         for (i, (b, count)) in g.shells.iter().enumerate() {
             let name = if *b == 0 { "b0".to_string() } else { b.to_string() };
-            spans.extend([k(" · "), Span::styled(name, Style::new().fg(shell_color(g, i))), k(&format!("×{count}"))]);
+            let color = shell_color(g, i);
+            spans.push(k(" · "));
+            if current == Some(i) {
+                let st = Style::new().fg(theme::ON_FILL).bg(color).add_modifier(Modifier::BOLD);
+                spans.push(Span::styled(format!("{name}×{count}"), st));
+            } else {
+                spans.extend([Span::styled(name, Style::new().fg(color)), k(&format!("×{count}"))]);
+            }
         }
     } else if g.bvecs.is_some() {
         spans.extend([k(" · "), k("directions only")]);
@@ -167,15 +183,25 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     let Some(g) = &vol.gradients else { return };
     let nt = vol.nt;
     let mut left = sources(g);
-    // the current volume
-    let here = volume_label(vol, app.t).map(|l| Line::styled(format!(" vol {} · {l} ", app.t), theme::bold()));
+    // the current volume, its b-value in its shell's colour
+    let here = volume_label(vol, app.t).map(|l| {
+        let mut spans = vec![Span::styled(format!(" vol {} · ", app.t), theme::bold())];
+        match (b_label(vol, app.t), volume_color(vol, app.t)) {
+            (Some(b), Some(c)) if l.starts_with(&b) => spans.extend([
+                Span::styled(b.clone(), theme::bold().fg(c)),
+                Span::styled(format!("{} ", &l[b.len()..]), theme::bold()),
+            ]),
+            _ => spans.push(Span::styled(format!("{l} "), theme::bold())),
+        }
+        Line::from(spans)
+    });
     // the key, when the bottom edge has room for it beside the files and the current volume
     let key = legend(g);
     let used = left.width() + here.as_ref().map_or(0, Line::width) + 2;
     if used + key.iter().map(Span::width).sum::<usize>() < r.width as usize {
         left.spans.extend(key);
     }
-    let mut block = panel("").title(title(g)).title_bottom(left);
+    let mut block = panel("").title(title(g, g.shell.get(app.t).copied())).title_bottom(left);
     if let Some(h) = here {
         block = block.title_bottom(h.right_aligned());
     }
@@ -195,18 +221,34 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         f.buffer_mut().set_stringn(graph.x + 1, graph.y, text, graph.width as usize - 1, st);
         return;
     }
-    // the same columns as the plot above: the marker column shows the current volume
+    // the same columns as the plot above. Every bar keeps its shell's colour (colour means shell here, nothing
+    // else); the current volume is marked by a tick on the bottom border under its whole bar
     let marker = timeseries::marker_col(graph, app.t, nt);
     let bmax = g.bmax();
+    let tick = graph.bottom();
     let buf = f.buffer_mut();
     for col in graph.x..graph.right() {
-        let here = col == marker;
+        // the current volume's columns, plus the marker column (it carries the tick when a column holds several
+        // volumes, or when the plot's rounding puts the marker one column off the bar)
+        let here = col == marker || hit.volume_at(col) == app.t;
         let t = if here { app.t } else { hit.volume_at(col) };
-        let bg = if here { Style::new().bg(theme::FAINT) } else { Style::new() };
         let Some(b) = g.bvals.get(t) else { continue };
-        let color = if here { theme::WARN } else { shell_color(g, g.shell[t]) };
+        let color = shell_color(g, g.shell[t]);
         for (y, ch) in (graph.y..graph.bottom()).zip(bar(*b, bmax, g.is_b0(t))) {
-            buf[(col, y)].set_char(ch).set_style(bg.fg(color));
+            buf[(col, y)].set_char(ch).set_style(Style::new().fg(color));
         }
+        if here {
+            current_tick(&mut buf[(col, tick)]);
+        }
+    }
+}
+
+/// One cell of the current-volume tick on the strip's bottom border: the border line turns heavy and bright; text
+/// there (the edge's titles) stays readable, filled in the tick's colour, so the tick runs unbroken under the bar.
+fn current_tick(cell: &mut ratatui::buffer::Cell) {
+    if cell.symbol() == "─" {
+        cell.set_char('━').set_style(Style::new().fg(theme::CURRENT));
+    } else {
+        cell.set_style(Style::new().fg(theme::ON_FILL).bg(theme::CURRENT));
     }
 }

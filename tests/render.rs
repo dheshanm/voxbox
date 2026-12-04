@@ -1415,9 +1415,49 @@ fn gradients_strip_colours_shells() {
     assert_eq!(fg(5, 1), fg(7, 1));
     assert_ne!(fg(1, 1), fg(5, 1));
     assert_eq!(fg(4, 1), voxbox::ui::theme::DIM);
-    // the current volume (0) is highlighted
-    assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 0, 8), g.graph.y + 1)].bg, voxbox::ui::theme::FAINT);
-    assert_eq!(buf[(voxbox::ui::timeseries::marker_col(g.graph, 1, 8), g.graph.y + 1)].bg, Color::Reset);
+    // the current volume (0, a b0) keeps its shell's colour across its whole bar: colour only ever means shell
+    let cols = |t: usize| (g.graph.x..g.graph.right()).filter(move |&c| g.volume_at(c) == t);
+    assert!(cols(0).count() > 1, "several columns per volume at this width");
+    for c in cols(0) {
+        let cell = &buf[(c, g.graph.y + 1)];
+        assert_eq!((cell.fg, cell.bg), (voxbox::ui::theme::DIM, Color::Reset), "column {c}");
+    }
+    // ... and is marked by a tick on the bottom border under the whole bar, and only there
+    let tick = g.graph.bottom();
+    let ticked = |c: u16| {
+        let cell = &buf[(c, tick)];
+        cell.fg == voxbox::ui::theme::CURRENT || cell.bg == voxbox::ui::theme::CURRENT
+    };
+    assert!(cols(0).all(ticked), "under the whole bar");
+    assert!(!cols(1).any(ticked), "not under the next volume");
+}
+
+#[test]
+fn gradients_tie_the_current_volume_to_its_legend_entry() {
+    use ratatui::style::Color;
+    let mut a = app_dwi(BVAL, Some(BVEC));
+    press(&mut a, "Right"); // volume 1: b = 1000
+    let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
+    term.draw(|f| voxbox::ui::draw(f, &a)).unwrap();
+    let g = a.hits.borrow().grad.unwrap();
+    let buf = term.backend().buffer();
+    let shell = buf[(voxbox::ui::timeseries::marker_col(g.graph, 1, 8), g.graph.y + 1)].fg;
+    assert_ne!(shell, Color::Reset);
+    // the cells of a row whose text is `s`, found on that row
+    let find = |y: u16, s: &str| {
+        let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect();
+        let i = line.find(s).unwrap_or_else(|| panic!("{s:?} not on row {y}: {line}"));
+        let x = line[..i].chars().count() as u16;
+        (x..x + s.chars().count() as u16).map(|x| buf[(x, y)].clone()).collect::<Vec<_>>()
+    };
+    // the legend entry of its shell is filled with the shell's colour; the others are not
+    let top = g.panel.y;
+    assert!(find(top, "1000×3").iter().all(|c| c.bg == shell), "current shell filled");
+    assert!(find(top, "2000×3").iter().all(|c| c.bg == Color::Reset), "other shells not");
+    // its b-value is written in that colour on the strip's edge and on the plot's marker label
+    let b = format!("b={}", voxbox::ui::panes::num(1000.0));
+    assert!(find(g.panel.bottom() - 1, &b).iter().all(|c| c.fg == shell), "strip label");
+    assert!(find(a.hits.borrow().ts.unwrap().graph.y, &b).iter().all(|c| c.fg == shell), "plot label");
 }
 
 #[test]
