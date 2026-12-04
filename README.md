@@ -137,8 +137,15 @@ terminal setup (VS Code needs two settings for images) and scripting recipes.
 | FSLeyes, ITK-SNAP, MRtrix `mrview`, Freeview | full GUI viewers; over ssh they need X11 forwarding or a remote desktop |
 | `fslhd`, `nib-ls`, `mrinfo` | header as text, no image |
 | `fslstats`, nibabel scripts | numbers, not a look at the image |
+| [mrpeek](https://github.com/MRtrix3/mrpeek) (MRtrix3), [niicat](https://github.com/MIC-DKFZ/niicat) | images in the terminal through sixel; mrpeek also steps through 4D and plots it |
+| [pydcmview](https://github.com/apleynes/pydcmview) | 2D slices of DICOM, NRRD and NIfTI in the terminal (sixel, kitty or blocks), with windowing; a Python install |
+| [headjack](https://github.com/childmindresearch/headjack) | one slice at a time in terminal characters, with a metadata view |
+| [ascnii](https://pypi.org/project/ascnii/) | slices as ASCII art |
 
-voxbox is for the quick look in between: the image, header and sidecar, in the terminal you already have open.
+voxbox is for the quick look in between: the image, header and sidecar, in the terminal you already have open. Among
+the terminal viewers it adds three orthogonal panes through one cursor, overlays and segmentations, BIDS sidecars and
+diffusion gradients, many files at once for QC, batch snapshots and JSON output, and full resolution where the terminal
+allows it with half blocks everywhere else.
 
 ## Contributing
 
