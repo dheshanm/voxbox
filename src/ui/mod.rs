@@ -264,6 +264,18 @@ pub fn panel_focus(title: &str, focused: bool) -> Block<'_> {
     }
 }
 
+/// `panel_focus` with a title of its own spans (laid out as given: include the blanks either side).
+pub fn panel_focus_line(title: Line<'_>, focused: bool) -> Block<'_> {
+    let b = panel("");
+    let b = if focused { b.border_style(Style::new().fg(theme::accent())).border_type(BorderType::Thick) } else { b };
+    if title.spans.is_empty() { b } else { b.title(title) }
+}
+
+/// The style of a panel title: the accent when focused, else a heading.
+pub fn title_style(focused: bool) -> Style {
+    if focused { theme::key() } else { theme::heading() }
+}
+
 /// Standard bordered panel with a title (a heading: plain bold, since the accent means focus).
 pub fn panel(title: &str) -> Block<'_> {
     titled(title, theme::heading())
@@ -775,7 +787,18 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
             v.push(Line::styled(title.to_string(), theme::heading()));
         }
         for (k, d) in items {
-            v.push(Line::from(vec![Span::styled(format!("{k:>13}  "), theme::key()), Span::raw(d.to_string())]));
+            let mut spans = vec![Span::styled(format!("{k:>13}  "), theme::key())];
+            // `1 2 3`: each pane's key in its plane's colour (axial z, coronal y, sagittal x), as the pane titles
+            if *k == "1 2 3" && app.plane_colors {
+                spans = vec![Span::raw(" ".repeat(13 - k.len()))];
+                for (j, axis) in [2, 1, 0].into_iter().enumerate() {
+                    let st = Style::new().fg(theme::axis(axis, app.mode)).add_modifier(Modifier::BOLD);
+                    spans.push(Span::styled(format!("{}", j + 1), st));
+                    spans.push(Span::raw(if j < 2 { " " } else { "  " }));
+                }
+            }
+            spans.push(Span::raw(d.to_string()));
+            v.push(Line::from(spans));
         }
         v.push(Line::from(""));
         v

@@ -8,7 +8,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
 use super::panes::{Img, Show, draw_image, letters, low_res_note, num};
-use super::{panel_focus, theme};
+use super::theme;
 use crate::app::App;
 use crate::render::Plane;
 use crate::render::gfx::LIGHTBOX_SLOT;
@@ -40,7 +40,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     let cur = app.cursor[n];
 
     let every = if slices.len() > 1 { (hi - lo) as f64 / (slices.len() - 1) as f64 } else { 0.0 };
-    let mut title = format!("{} Lightbox · {} · {}/{} · ", p.index() + 1, p.title(), cur + 1, dims[n]);
+    let mut title = format!("{} {} · lightbox · {}/{} · ", p.index() + 1, p.title(), cur + 1, dims[n]);
     title += &if slices.len() > hi - lo {
         format!("all {} slices ({}–{})", slices.len(), lo + 1, hi + 1)
     } else {
@@ -54,7 +54,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         )
     };
     let active = !app.meta_focus;
-    f.render_widget(panel_focus(&title, active), body);
+    f.render_widget(super::panel_focus_line(super::panes::view_title(app, p, &title, active), active), body);
     if inner.width == 0 || inner.height == 0 {
         return;
     }

@@ -124,7 +124,7 @@ version, how voxbox is drawing, and where to read more).
 | `m` | lightbox on / off: many slices of the active plane at once (see [Lightbox](#lightbox)) |
 | `+` / `-` | zoom in / out (`+` from the normal view opens zoom view at the cursor) |
 | `#` | toggle the crosshair |
-| `P` | plane colours on / off (on by default): each crosshair line in the colour of the plane it shows (sagittal red, coronal green, axial blue, as in diffusion colour maps), and each pane's number too, so a line in one pane is seen to be the slice another shows |
+| `P` | plane colours on / off (on by default): each axis in one colour, everywhere it appears — left–right (x) vermillion, front–back (y) green, up–down (z) blue, as in diffusion colour maps. A crosshair line is drawn in the colour of the plane it shows, and that plane's name in its pane title (`1 Axial`), the orientation letters, the `vox` / `mm` numbers in the footer, the `1 2 3` keys and the gradient compass match (see [Colours of the interface](#terminals-and-image-quality)) |
 | `t` | time-series plot on / off (4D) |
 | `c` / `C` | next / previous colormap: gray, hot, inferno, viridis, cool-warm (of the selected layer) |
 | `w` / `W` | more / less contrast (narrower / wider window) of the selected layer |
@@ -235,7 +235,7 @@ wrap-around, a bad brain mask, a missing or corrupt slice, or a wrong field of v
 
 The tiles are spread over the slices that **hold data**, first and last included. All-zero slices at either end
 (padding, or what skull stripping or cropping left) are skipped, unless every slice is empty. The title says how many
-slices are shown out of how many, their range and the step (`1 Lightbox · Axial · 91/182 · 24 of 146 slices
+slices are shown out of how many, their range and the step (`1 Axial · lightbox · 91/182 · 24 of 146 slices
 (21–166) · every 6.3`). Each tile is numbered under it, counting from 1 as the pane titles do. The cursor's slice is
 highlighted and has the crosshair. Every tile has the same orientation, so the letters are on the outer border.
 
@@ -542,9 +542,14 @@ acceleration off, half blocks also show thin seams between rows, because the DOM
 
 While the window is being resized, voxbox waits until the size is stable (150 ms) and then redraws everything once.
 
-**Colours of the interface.** Each colour means one thing: blue marks what responds (a key you can press or click,
+**Colours of the interface.** Each colour means one thing: violet marks what responds (a key you can press or click,
 the focused pane or panel, the selected row); orange, a picture that is not plainly the data (radiological,
-bilinear, oblique, a hidden base); red, an error. Headings are plain bold. The header and menu bars set their own
+bilinear, oblique, a hidden base); red, an error. Headings are plain bold. With plane colours (`P`, on by default)
+the three axes have a colour each — x (left–right, sagittal) vermillion, y (front–back, coronal) green, z (up–down,
+axial) blue — chosen to stay apart for red–green colour blindness, and used wherever an axis shows: crosshair lines,
+pane names, orientation letters, coordinates, the `1 2 3` keys and the gradient compass. A `██` swatch before a
+layer's value or label name (`seg ██ 17 Left-Hippocampus`) is the colour it is drawn in at the cursor, and the
+layers panel shows each colour map as a bar. The header and menu bars set their own
 text colour, so they read the same on a light terminal background as on a dark one. With `NO_COLOR` set, the
 interface uses the terminal's own colours (bold, reverse video and the focused pane's thick border carry what colour
 did); the images keep theirs.

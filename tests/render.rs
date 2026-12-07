@@ -1277,7 +1277,8 @@ fn timeseries_labels_the_current_volume_at_its_marker() {
     assert_eq!(at(top, &label), Some(col - n), "label ends just left of the marker: {top}");
 }
 
-/// Which of the footer's (vox, mm) numbers are drawn in the accent colour.
+/// Which of the footer's (vox, mm) numbers is marked as the one slicing steps: underlined with plane colours, in the
+/// accent without them.
 fn footer_highlight(a: &App) -> (Option<usize>, Option<usize>) {
     let (cols, rows) = (160, 40);
     let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
@@ -1292,7 +1293,12 @@ fn footer_highlight(a: &App) -> (Option<usize>, Option<usize>) {
         let blank = c.symbol() == " ";
         if !blank {
             if prev_blank {
-                words.push((String::new(), c.fg == ratatui::style::Color::Indexed(110)));
+                let hi = if a.plane_colors {
+                    c.modifier.contains(ratatui::style::Modifier::UNDERLINED)
+                } else {
+                    c.fg == voxbox::ui::theme::accent()
+                };
+                words.push((String::new(), hi));
             }
             words.last_mut().unwrap().0.push_str(c.symbol());
         }
@@ -1326,6 +1332,33 @@ fn footer_highlights_the_coordinate_that_slicing_steps() {
     // the zoom view steps its own plane
     press(&mut a, "z");
     assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
+    // without plane colours, the same numbers in the accent
+    press(&mut a, "z P");
+    assert!(!a.plane_colors);
+    assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
+    press(&mut a, "1");
+    assert_eq!(footer_highlight(&a), (Some(0), Some(2)));
+}
+
+#[test]
+fn footer_coordinates_take_the_colour_of_their_axis() {
+    use voxbox::ui::theme;
+    // voxel axes 0, 1, 2 run towards S, R, A: vox numbers coloured z, x, y; mm numbers always x, y, z
+    let dir = tempfile::tempdir().unwrap();
+    let aff = [[0.0, 2.0, 0.0, -20.0], [0.0, 0.0, 2.0, -20.0], [2.0, 0.0, 0.0, -20.0]];
+    let s = Spec::new([20, 22, 24, 1], DType::I16, aff);
+    let p = synth::write_phantom(&dir.path().join("perm.nii"), &s).unwrap();
+    let v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
+    let mut a = App::new("perm.nii".into(), ColorMode::TrueColor, 2.0);
+    a.set_volume(Box::new(v));
+    let spans = voxbox::ui::panes::cursor_spans(&a, a.vol.as_ref().unwrap());
+    let fg = |label: &str| {
+        let i = spans.iter().position(|s| s.content.trim() == label).unwrap();
+        spans[i + 1..i + 6].iter().step_by(2).map(|s| s.style.fg).collect::<Vec<_>>()
+    };
+    let ax = |n| Some(theme::axis(n, ColorMode::TrueColor));
+    assert_eq!(fg("vox"), [ax(2), ax(0), ax(1)]);
+    assert_eq!(fg("mm"), [ax(0), ax(1), ax(2)]);
 }
 
 #[test]
@@ -1604,7 +1637,8 @@ fn gradient_compass_colours_and_graphics_mode() {
     let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     let y = coronal.bottom() - 1;
     let x = (coronal.x..coronal.right()).find(|&x| buf[(x, y)].symbol() == "│").unwrap();
-    assert_eq!(buf[(x, y)].fg, voxbox::ui::theme::label_fg());
+    // with plane colours (the default): the colour of the axis it runs along, up–down (z)
+    assert_eq!(buf[(x, y)].fg, voxbox::ui::theme::axis(2, ColorMode::TrueColor));
     assert_eq!(buf[(x + 2, y)].symbol(), "1", "the share follows: 100%");
     assert_eq!(buf[(x + 2, y)].fg, Color::Reset, "not the border's colour");
     // graphics mode: the images are still sent, and the compass sits on the border outside them

@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::{panel, panel_focus, theme};
+use super::{panel, theme};
 use crate::app::{App, ImageGeom, Jump};
 use crate::render::Plane;
 use crate::render::cmap;
@@ -185,20 +185,9 @@ pub fn draw_view<'a>(
     jump: Option<(&Jump, Role)>,
     jobs: &mut Vec<Job<'a>>,
 ) -> Option<Drawn> {
-    let block = panel_focus(title, active);
+    let block = super::panel_focus_line(view_title(app, p, title, active), active);
     let i = block.inner(r);
     f.render_widget(block, r);
-    // plane colours: the pane's number (the title's first character, ` 1 Axial …`) in its plane's colour, as the
-    // crosshair lines that stand for this plane in the other panes
-    if app.plane_colors {
-        let digit = char::from(b'1' + p.index() as u8);
-        if title.starts_with(digit)
-            && let Some(c) = f.buffer_mut().cell_mut((r.x + 2, r.y))
-        {
-            let col = cmap::term_color(cmap::PLANE_RGB[p.normal()], app.mode);
-            c.set_style(Style::new().fg(col).add_modifier(Modifier::BOLD));
-        }
-    }
     if i.width == 0 || i.height == 0 {
         return None;
     }
@@ -212,7 +201,13 @@ pub fn draw_view<'a>(
     let mut used = 0;
     if compass {
         let room = r.width.saturating_sub(6) as usize;
-        if let Some(l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
+        if let Some(mut l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
+            // plane colours: the glyph in the colour of the axis the direction mostly runs along
+            if let (true, Some(n), Some(g)) =
+                (app.plane_colors, super::gradients::dominant_axis(vol, app.t), l.spans.get_mut(1))
+            {
+                g.style = g.style.fg(theme::axis(n, app.mode));
+            }
             let w = l.width() as u16;
             buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
             used = w + 1;
@@ -229,18 +224,42 @@ pub fn draw_view<'a>(
     Some(drawn)
 }
 
+/// A view's title: with plane colours, its pane number and plane name (` 1 Axial`, how pane titles start) in the
+/// plane's colour, the colour of the crosshair lines that stand for this plane in the other panes; the rest in the
+/// title style.
+pub fn view_title<'a>(app: &App, p: Plane, title: &'a str, active: bool) -> Line<'a> {
+    let st = super::title_style(active);
+    let head = format!("{} {}", p.index() + 1, p.title());
+    match title.strip_prefix(head.as_str()) {
+        Some(rest) if app.plane_colors => Line::from(vec![
+            Span::styled(" ", st),
+            Span::styled(head, Style::new().fg(theme::axis(p.normal(), app.mode)).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{rest} "), st),
+        ]),
+        _ if title.is_empty() => Line::default(),
+        _ => Line::styled(format!(" {title} "), st),
+    }
+}
+
 /// The orientation letters of plane `p` just inside the edges of `i` (on a border, neighbouring panes' letters would
-/// touch).
+/// touch). With plane colours, each in its axis's colour: L R along x, A P along y, S I along z.
 pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
     let (l, rr, t, b) = p.labels(app.radiological);
-    let st = Style::new().fg(theme::label_fg()).bg(Color::Reset).add_modifier(Modifier::BOLD);
+    let (ax, ay) = p.axes();
+    let st = |axis: usize| {
+        let fg = if app.plane_colors { theme::axis(axis, app.mode) } else { theme::label_fg() };
+        Style::new().fg(fg).bg(Color::Reset).add_modifier(Modifier::BOLD)
+    };
     let buf = f.buffer_mut();
     let (mx, my) = (i.x + i.width / 2, i.y + i.height / 2);
-    for (x, y, ch) in
-        [(i.x, my, l), (i.right().saturating_sub(1), my, rr), (mx, i.y, t), (mx, i.bottom().saturating_sub(1), b)]
-    {
+    for (x, y, ch, axis) in [
+        (i.x, my, l, ax),
+        (i.right().saturating_sub(1), my, rr, ax),
+        (mx, i.y, t, ay),
+        (mx, i.bottom().saturating_sub(1), b, ay),
+    ] {
         if let Some(c) = buf.cell_mut((x, y)) {
-            c.set_char(ch).set_style(st);
+            c.set_char(ch).set_style(st(axis));
         }
     }
 }
@@ -522,20 +541,34 @@ pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
         let n = app.active.normal();
         (Some(vol.canon.src[n]), Some(n))
     };
-    let triple = |xs: [String; 3], hi: Option<usize>| {
+    // with plane colours, each number in the colour of the axis it runs along (the file's voxel axis i runs along
+    // the canonical axis n with src[n] = i); the one ↑↓ steps bold and underlined (in the accent without them)
+    let triple = |xs: [String; 3], axes: [usize; 3], hi: Option<usize>| {
         let mut out = Vec::with_capacity(5);
         for (i, x) in xs.into_iter().enumerate() {
             if i > 0 {
                 out.push(Span::raw(" "));
             }
-            out.push(if hi == Some(i) { Span::styled(x, theme::key()) } else { Span::raw(x) });
+            let st = match (app.plane_colors, hi == Some(i)) {
+                (true, on) => {
+                    let st = Style::new().fg(theme::axis(axes[i], app.mode));
+                    if on { st.add_modifier(Modifier::BOLD | Modifier::UNDERLINED) } else { st }
+                }
+                (false, true) => theme::key(),
+                (false, false) => Style::new(),
+            };
+            out.push(Span::styled(x, st));
         }
         out
     };
+    let mut vox_axes = [0; 3];
+    for (n, &i) in vol.canon.src.iter().enumerate() {
+        vox_axes[i] = n;
+    }
     let mut spans = vec![k(" vox ")];
-    spans.extend(triple(v.map(|x| x.to_string()), vi));
+    spans.extend(triple(v.map(|x| x.to_string()), vox_axes, vi));
     spans.push(k("  mm "));
-    spans.extend(triple(w.map(|x| format!("{x:.1}")), wi));
+    spans.extend(triple(w.map(|x| format!("{x:.1}")), [0, 1, 2], wi));
     spans.extend([k("  value "), Span::styled(num(val as f64), theme::bold())]);
     // the selected layer's value; with the base selected, the topmost visible label layer's label
     let shown = match app.selected() {
@@ -546,7 +579,9 @@ pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
         let name = l.name();
         let short = name.split('.').next().unwrap_or(&name).to_string();
         let text = super::layers::value_text(app, vol, l).unwrap_or_else(|| "—".into());
-        spans.extend([k(&format!("  {short} ")), Span::styled(text, theme::bold())]);
+        spans.push(k(&format!("  {short} ")));
+        spans.extend(super::layers::value_swatch(app, vol, l));
+        spans.push(Span::styled(text, theme::bold()));
     }
     spans
 }

@@ -63,6 +63,26 @@ pub fn value_text(app: &App, base: &Volume, l: &Layer) -> Option<String> {
     }
 }
 
+/// The swatch before a layer's value: `██ `.
+pub const SWATCH: &str = "██ ";
+
+/// A swatch of the colour layer `l` draws at the cursor in (a label's colour from its table, a value's from the
+/// colour map), so the value or label name is linked to the colour on the image; None where it draws nothing.
+pub fn value_swatch(app: &App, base: &Volume, l: &Layer) -> Option<Span<'static>> {
+    let v = sample_at(base, l, app.cursor, app.t);
+    let rgb = match &l.style {
+        LStyle::Labels { lut, .. } => lut.color(label_id(v)?),
+        LStyle::Scalar { window, cmap, .. } => {
+            // NaN, 0 and values under the window are not drawn (see `Style::Scalar`)
+            if v.is_nan() || v == 0.0 || v < window.lo {
+                return None;
+            }
+            cmap.rgb(window.norm(v)?)
+        }
+    };
+    Some(Span::styled(SWATCH, Style::new().fg(crate::render::cmap::term_color(rgb, app.mode))))
+}
+
 /// `s` cut to `w` columns, keeping its start.
 fn head(s: &str, w: usize) -> String {
     if s.chars().count() <= w {
@@ -144,10 +164,24 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
                 Style::new().fg(theme::label_fg()),
             ),
         ];
-        let second = vec![
+        let mut second = vec![
             Span::raw(" ".repeat(indent)),
             Span::styled(head(&look, width.saturating_sub(indent)), if visible { Style::new() } else { theme::dim() }),
         ];
+        // a colour bar of the map, when there is room after the look: the colours this row is drawn in
+        let map = match layer {
+            Some(l) => match &l.style {
+                LStyle::Scalar { cmap, .. } => Some(*cmap),
+                LStyle::Labels { .. } => None,
+            },
+            None => Some(app.cmap),
+        };
+        if let Some(cmap) = map
+            && indent + look.chars().count() + 1 + super::COLOR_BAR <= width
+        {
+            second.push(Span::raw(" "));
+            second.extend(super::color_bar(cmap, app.mode));
+        }
         dots.push((s, out.len()));
         for spans in [first, second] {
             rows.push((s, out.len()));
@@ -309,7 +343,16 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
             }
             let at = value_text(app, base, l).unwrap_or_else(|| "—".into());
             let what = if l.style.is_labels() { "label" } else { "value" };
-            out.push(Line::from(vec![k(what), Span::styled(head(&at, vw), theme::bold())]));
+            let mut line = vec![k(what)];
+            let vw = match value_swatch(app, base, l) {
+                Some(sw) => {
+                    line.push(sw);
+                    vw.saturating_sub(SWATCH.chars().count())
+                }
+                None => vw,
+            };
+            line.push(Span::styled(head(&at, vw), theme::bold()));
+            out.push(Line::from(line));
             for n in l.notes(base) {
                 for part in wrap_plain(&format!("⚠ {n}"), width) {
                     out.push(Line::styled(part, Style::new().fg(theme::warn())));

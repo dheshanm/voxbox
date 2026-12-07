@@ -148,6 +148,13 @@ pub fn in_plane(vol: &Volume, t: usize, p: Plane, radiological: bool) -> Option<
     Some((dx, g[ay]))
 }
 
+/// The canonical axis (x, y, z) volume `t`'s gradient direction mostly runs along: the axis colour its compass glyph
+/// takes with plane colours (as in a direction-encoded colour map). None without a direction (b0).
+pub fn dominant_axis(vol: &Volume, t: usize) -> Option<usize> {
+    let g = vol.gradient_canon(t)?;
+    (0..3).max_by(|&a, &b| g[a].abs().total_cmp(&g[b].abs()))
+}
+
 /// The compass glyph's style: that of the panes' orientation letters, which it is read against.
 pub fn compass_style() -> Style {
     Style::new().fg(theme::label_fg()).add_modifier(Modifier::BOLD)

@@ -33,8 +33,15 @@ fn chrome(i: u8) -> Color {
     if plain() { Color::Reset } else { Color::Indexed(i) }
 }
 
+/// Violet: clear of the axis colours (`cmap::PLANE_RGB`), so blue only ever means the up–down axis.
 pub fn accent() -> Color {
-    chrome(110)
+    chrome(141)
+}
+
+/// Canonical axis `n`'s colour (x, y, z: `cmap::PLANE_RGB`) in the terminal's colours. Kept with `NO_COLOR`: like
+/// the shells, it links things (a line in one pane, the pane it shows), it does not decorate.
+pub fn axis(n: usize, mode: crate::render::cmap::ColorMode) -> Color {
+    crate::render::cmap::term_color(crate::render::cmap::PLANE_RGB[n], mode)
 }
 
 pub fn dim_fg() -> Color {
@@ -76,14 +83,14 @@ pub fn label_fg() -> Color {
 pub const CURRENT: Color = Color::Indexed(255);
 /// Text on a filled background (a highlighted legend entry, text under the current-volume tick).
 pub const ON_FILL: Color = Color::Indexed(234);
-/// Diffusion shells, lowest b-value first (b0 is `dim_fg`): sky, green, yellow, orchid, lavender, pink, none of them
-/// a chrome colour (accent 110, label 180, warn 214, crit 203).
+/// Diffusion shells, lowest b-value first (b0 is `dim_fg`): sky, green, yellow, peach, pale cyan, pink, none of
+/// them a chrome colour (accent 141, label 180, warn 214, crit 203).
 pub const SHELLS: [Color; 6] = [
     Color::Indexed(81),
     Color::Indexed(150),
     Color::Indexed(228),
-    Color::Indexed(176),
-    Color::Indexed(147),
+    Color::Indexed(223),
+    Color::Indexed(152),
     Color::Indexed(217),
 ];
 

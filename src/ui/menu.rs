@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::{panel, theme};
-use crate::action::{Item, MENUS};
+use crate::action::{Action, Item, MENUS};
 use crate::app::App;
 use crate::render::gfx::Job;
 
@@ -135,9 +135,20 @@ pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
                 let key = a.key();
                 let pad = inner.width.saturating_sub(1 + 2 + key.chars().count() as u16 + 1) as usize;
                 let text = format!("{label:<w$}", w = (lw as usize).min(pad));
+                // Focus axial / coronal / sagittal: their keys in the plane's colour, as the pane titles
+                let plane = match a {
+                    Action::FocusAxial => Some(crate::render::Plane::Axial),
+                    Action::FocusCoronal => Some(crate::render::Plane::Coronal),
+                    Action::FocusSagittal => Some(crate::render::Plane::Sagittal),
+                    _ => None,
+                };
+                let key_st = match plane.filter(|_| app.plane_colors) {
+                    Some(p) => Style::new().fg(theme::axis(p.normal(), app.mode)).add_modifier(Modifier::BOLD),
+                    None => theme::key(),
+                };
                 let (base, kst) = match (i == m.item && on, on) {
                     (true, _) => (chosen(), chosen().add_modifier(Modifier::BOLD)),
-                    (false, true) => (Style::new(), theme::key()),
+                    (false, true) => (Style::new(), key_st),
                     (false, false) => (Style::new().fg(theme::faint()), Style::new().fg(theme::faint())),
                 };
                 rows.push((Rect::new(inner.x, y, inner.width, 1), i));

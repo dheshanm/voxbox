@@ -125,7 +125,8 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         Dataset::default()
             .marker(Marker::Dot)
             .graph_type(GraphType::Scatter)
-            .style(Style::new().fg(theme::warn()).add_modifier(Modifier::BOLD))
+            // neutral bright, as the gradients strip's current-volume tick (orange would say "not plainly the data")
+            .style(Style::new().fg(theme::CURRENT).add_modifier(Modifier::BOLD))
             .data(&here),
     ];
     // no axis labels: the graph fills the inner area, so a column maps straight to a volume (see `TsHit`)

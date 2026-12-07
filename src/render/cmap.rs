@@ -153,11 +153,12 @@ impl Colormap {
     }
 }
 
-/// Each plane's colour, by its normal (canonical axis x, y, z): sagittal red, coronal green, axial blue, as the
-/// diffusion direction colours (red left–right, green front–back, blue up–down). With plane colours on (the default; `P` switches), a
-/// crosshair line in one pane is drawn in the colour of the plane it shows, and that plane's pane number in its
-/// title is too.
-pub const PLANE_RGB: [[u8; 3]; 3] = [[240, 80, 80], [80, 210, 110], [80, 150, 255]];
+/// Each axis's colour (canonical x, y, z), which is also the colour of the plane it is the normal of: x (left–right,
+/// sagittal) vermillion, y (front–back, coronal) bluish green, z (up–down, axial) blue. The diffusion direction
+/// colours' red / green / blue, shifted towards the Okabe–Ito palette so that the x and y lines stay apart for
+/// red–green colour blindness. With plane colours on (the default; `P` switches) they mark every axis: the crosshair
+/// lines, the pane titles, the orientation letters, the coordinates and the gradient compass.
+pub const PLANE_RGB: [[u8; 3]; 3] = [[230, 97, 40], [0, 170, 120], [60, 130, 230]];
 
 /// Degree-6 polynomial fits of matplotlib's viridis and inferno (per channel, coefficients c0..c6).
 const VIRIDIS: [[f64; 3]; 7] = [

@@ -408,9 +408,10 @@ fn footer_label_matches_what_is_drawn_under_the_cursor() {
         let v = sample_at(base, l, c, 0);
         let footer = draw(&a, 200, 40).lines().last().unwrap().to_string();
         let want = match label_id(v) {
-            Some(1) => "aseg 1 Left-Thing".to_string(),
-            Some(2) => "aseg 2 Right-Thing".to_string(),
-            Some(id) => format!("aseg #{id}"),
+            // a swatch in the label's colour before it
+            Some(1) => "aseg ██ 1 Left-Thing".to_string(),
+            Some(2) => "aseg ██ 2 Right-Thing".to_string(),
+            Some(id) => format!("aseg ██ #{id}"),
             None => "aseg —".to_string(),
         };
         assert!(footer.contains(&want), "{c:?}: {footer}");
