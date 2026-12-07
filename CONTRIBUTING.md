@@ -55,10 +55,14 @@ FILE=scratch/phantom_t1.nii.gz cargo run --release --example gfxbench         # 
 ```
 
 `peek` also takes `COLS`, `ROWS` (default 160×48), `FORMAT=html` and `ARGS` (voxbox start-up options, e.g.
-`ARGS="--at -10,20,5 --vol 3"`). `KEYS` is a space-separated list: single
-characters, or `Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End`. `GRAPHICS=1` emulates an
-iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox would send. `shot.sh` needs
-Chrome or Chromium (set `CHROME=` if it is not found).
+`ARGS="--at -10,20,5 --vol 3"`, with `--overlay` / `--labels` layers loaded). `KEYS` is a space-separated list:
+single characters, or `Enter Esc Tab BackTab Space Up Down Left Right PgUp PgDn Home End F10`. `GRAPHICS=1` emulates
+an iTerm2-capable terminal at 10×20 px cells: the frame shows exactly the pixels voxbox would send. With `OUTDIR=dir`,
+`|` in `KEYS` ends a frame: each is written to `dir/000.html`, `001.html`, … from one load. `shot.sh` needs Chrome or
+Chromium (set `CHROME=` if it is not found); with `HTML=frame.html` it photographs a frame already written.
+
+The README's GIF and stills come from one open subject (AOMIC-PIOP1, CC0), not from the phantoms. After a UI change,
+make them again with `scripts/demo-data.sh && scripts/demo.sh` (about 75 MB into `scratch/aomic`; needs `gifski`).
 
 ## Deploying a test build
 
@@ -193,6 +197,7 @@ checks all three.
 | `crates/voxbox/src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `crates/voxbox/src/term.rs` | terminal graphics (kitty, sixel, iTerm2 through ratatui-image): detection and encoding |
 | `crates/voxbox/src/events.rs`, `print.rs`, `detect.rs` | crossterm events → the app's; `--snapshot -` in the terminal; `--detect` |
-| `crates/*/tests/`, `crates/*/examples/` | each crate's tests; examples `synth` (core: phantom volumes), `peek` (one frame without a terminal) and `gfxbench` (redraw timing) |
+| `crates/*/tests/`, `crates/*/examples/` | each crate's tests; examples `synth` (core: phantom volumes), `peek` (frames without a terminal) and `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |
+| `scripts/demo-data.sh`, `scripts/demo.sh` | the README's GIF and stills, from one AOMIC subject |
 | `crates/voxbox-core/build.rs`, `BUILD` | build numbers for local builds |

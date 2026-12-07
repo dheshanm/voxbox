@@ -1,11 +1,14 @@
-//! Render one frame without a terminal, for eyeballing layouts and for screenshots.
+//! Render frames without a terminal, for eyeballing layouts and for screenshots.
 //!
 //!   FILE=phantom.nii.gz KEYS="2 Up Up z" COLS=160 ROWS=48 cargo run --example peek
 //!   FORMAT=html ... > frame.html          (scripts/shot.sh turns that into a PNG)
+//!   OUTDIR=frames KEYS="Up | Up | z" ...  one frame per `|`-separated step: frames/000.html, 001.html, …
 //!
-//! ARGS takes voxbox's own start-up options, e.g. ARGS="--at -10,20,5 --vol 3 --window 0,800 --cmap hot".
-//! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Up Down Left Right PgUp PgDn Home End
-//! F10.
+//! ARGS takes voxbox's own start-up options, e.g. ARGS="--at -10,20,5 --vol 3 --window 0,800 --cmap hot", and loads
+//! their layers (`--overlay`, `--labels`) as the viewer would.
+//! KEYS is a space-separated list: single characters, or Enter Esc Tab BackTab Space Up Down Left Right PgUp PgDn Home
+//! End F10. With OUTDIR, `|` ends a frame: everything before it is drawn, and the next frame carries on from there
+//! (scripts/demo.sh renders the README's GIF this way).
 //! GRAPHICS=1 renders the panes as images (encoded as iTerm2 inline PNGs at 10×20 px cells, which the HTML output
 //! lays over their cells), i.e. exactly the pixels voxbox would send to a graphics-capable terminal.
 
@@ -37,6 +40,7 @@ fn key(name: &str) -> KeyEvent {
         "Home" => KeyCode::Home,
         "End" => KeyCode::End,
         "F10" => KeyCode::F(10),
+        "Space" => KeyCode::Char(' '),
         s => KeyCode::Char(s.chars().next().unwrap_or(' ')),
     };
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -63,28 +67,55 @@ fn main() {
     app.start = args.startup();
     app.cmap = args.cmap;
     app.show_menu = !args.no_menu;
+    app.smooth = args.smooth;
+    app.radiological = args.radiological;
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {
         Ok(v) => app.set_volume(Box::new(v)),
         Err(e) => app.error = Some(e),
+    }
+    for spec in args.overlay.iter().chain(&args.labels) {
+        app.add_layer(spec.clone(), false);
+    }
+    if let Err(e) = app.load_layers_now() {
+        eprintln!("layer: {e}");
+        std::process::exit(1);
     }
     if env("GRAPHICS", "0") == "1" {
         let mut picker = ratatui_image::picker::Picker::halfblocks();
         picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
         app.set_gfx(Some(voxbox::term::gfx(picker)), None);
     }
-    for k in env("KEYS", "").split_whitespace() {
-        app.handle_key(key(k));
-    }
-    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-    term.draw(|f| voxbox_core::ui::draw(f, &app)).unwrap();
-    let buf = term.backend().buffer().clone();
-    if env("FORMAT", "text") == "html" {
-        print!("{}", html(&buf));
-    } else {
-        for y in 0..rows {
-            let line: String = (0..cols).map(|x| buf[(x, y)].symbol().to_string()).collect();
-            println!("{}", line.trim_end());
+    let as_html = env("FORMAT", "text") == "html";
+    let frame = |app: &App| -> String {
+        let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        term.draw(|f| voxbox_core::ui::draw(f, app)).unwrap();
+        let buf = term.backend().buffer();
+        if as_html {
+            html(buf)
+        } else {
+            (0..rows)
+                .map(|y| {
+                    let line: String = (0..cols).map(|x| buf[(x, y)].symbol().to_string()).collect();
+                    format!("{}\n", line.trim_end())
+                })
+                .collect()
         }
+    };
+    let keys = env("KEYS", "");
+    let Ok(outdir) = std::env::var("OUTDIR") else {
+        for k in keys.split_whitespace() {
+            app.handle_key(key(k));
+        }
+        print!("{}", frame(&app));
+        return;
+    };
+    std::fs::create_dir_all(&outdir).unwrap();
+    for (i, step) in keys.split('|').enumerate() {
+        for k in step.split_whitespace() {
+            app.handle_key(key(k));
+        }
+        let out = format!("{outdir}/{i:03}.{}", if as_html { "html" } else { "txt" });
+        std::fs::write(&out, frame(&app)).unwrap();
     }
 }
 

@@ -6,40 +6,62 @@ without X11 forwarding or a desktop session.
 [![release](https://img.shields.io/github/v/release/dheshanm/voxbox)](https://github.com/dheshanm/voxbox/releases/latest)
 [![license](https://img.shields.io/badge/license-Unlicense-blue)](LICENSE)
 ![platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational)
+[![web](https://img.shields.io/badge/try_it-in_your_browser-8a63d2)](https://dheshanm.github.io/voxbox/)
 
-![voxbox: axial, coronal and sagittal panes through one cursor](docs/screenshot.png)
+![voxbox on a real subject: a T1w with its FreeSurfer segmentation, a BOLD run's time series, diffusion gradients, and the BIDS sidecar](docs/demo.gif)
+
+One static binary: no Python, FSL or X server. Images are drawn at full resolution in terminals that support
+graphics (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code), and in half-block characters everywhere else,
+including plain ssh and tmux. **[Try it in your browser](https://dheshanm.github.io/voxbox/)**: the same viewer as a
+web page, where files you drop are read in the tab and never uploaded.
 
 ## What it does
 
+**Look**
 - **Three orthogonal panes** (axial, coronal, sagittal) through one shared cursor, in RAS+ with correct voxel
-  proportions and oblique scans flagged. Step through slices and through the volumes of a 4D series, or play through them.
-- **Time series at the cursor** for 4D files: the voxel's signal across volumes, with mean, SD and tSNR; click the
-  plot to jump to a volume. Diffusion files show their b-values (`.bval`) under it, by shell, and each image pane
-  shows the current gradient direction (`.bvec`) as a compass on its edge.
-- **Full resolution** in terminals with image support (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code);
-  half-block characters everywhere else, including plain ssh and tmux.
-- **Zoom** into any plane with an overview inset, down to individual voxels shown crisp for QC.
-- **Lightbox** (`m`): evenly spaced slices of a plane side by side, as many as the screen holds, over the slices
-  with data: a whole volume at a glance for QC. Also saved as one PNG per file with `--snapshot …:lightbox`.
-- **Layers:** statistical maps, masks and segmentations over the image (`--overlay`, `--labels`), on any grid, with
-  FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor; a layers panel (`L`) to show,
-  hide, reorder and adjust them, with a window box under it for exact values and fine steps over a histogram.
-- **Header and sidecar panels:** every NIfTI header field spelled out, and the BIDS JSON sidecar (with inherited
-  sidecars) with the fields people check first: TR, TE, phase encoding, slice timing.
-- **Many files at once** for QC: `n` / `p` step through them at the same world position; `o` opens a picker that
-  filters the list, browses folders, or takes a new path or glob; mark several files with `Space` to open them
-  together. Run `voxbox` with no arguments to browse for a file.
-- **Scriptable:** `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
-- **Snapshots:** save what a pane shows as a high-resolution PNG (`S`), or slices at the image's own resolution for a whole
-  dataset at once (`--snapshot`), or draw one straight into the terminal.
+  proportions. Oblique scans are flagged.
+- **Zoom** into any plane down to individual voxels, with an overview inset.
+- **Lightbox** (`m`): evenly spaced slices of a plane side by side, covering the slices with data, for a whole
+  volume at a glance.
 
-Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), every common datatype, and FreeSurfer
-`.mgz` / `.mgh`. A single binary, no
-Python, FSL or other installs.
+**Layers**
+- Statistical maps, masks and segmentations over the image (`--overlay`, `--labels`), **on any grid**: a FreeSurfer
+  `aparc+aseg.mgz` sits on the native T1w by world coordinates.
+- FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor.
+- A layers panel (`L`) to show, hide, reorder and adjust layers, with a window box and histogram for exact values.
 
-| Zoom | Header and sidecar | Half blocks (any terminal) |
+**4D and diffusion**
+- **Time series at the cursor**: the voxel's signal across volumes, with mean, SD and tSNR. Click the plot to jump
+  to a volume; `Space` plays through them.
+- **Diffusion:** b-values (`.bval`) by shell under the plot, and the gradient direction (`.bvec`) of each volume as a
+  compass on each pane's edge.
+
+**Metadata**
+- Every NIfTI header field, spelled out (`i`).
+- The BIDS JSON sidecar (`J`), including sidecars inherited from higher in the dataset, with the fields people check
+  first: TR, TE, phase encoding, slice timing.
+
+**Many files, for QC**
+- `n` / `p` step through files at the same world position. `o` opens a picker that filters, browses folders, or
+  takes a path or glob, and `Space` marks several files to open together.
+- `voxbox` with no arguments browses for a file.
+
+**Scripting**
+- `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
+- `--snapshot` saves PNGs of slices or lightboxes at the image's own resolution, for a whole dataset at once.
+- `S` saves what a pane shows.
+
+Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze) in every common datatype, and FreeSurfer
+`.mgz` / `.mgh`.
+
+| Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
 |---|---|---|
-| [![zoom view](docs/zoom.png)](docs/zoom.png) | [![metadata panel](docs/metadata.png)](docs/metadata.png) | [![half-block renderer](docs/halfblocks.png)](docs/halfblocks.png) |
+| [![aparc+aseg outlines over a T1w, label name at the cursor](docs/screenshot.png)](docs/screenshot.png) | [![a BOLD run with the time series at the cursor](docs/timeseries.png)](docs/timeseries.png) | [![a DWI volume with b-values and gradient compass](docs/diffusion.png)](docs/diffusion.png) |
+| **Zoom** | **Lightbox** | **BIDS sidecar, with inheritance** |
+| [![zoomed coronal view with an overview inset](docs/zoom.png)](docs/zoom.png) | [![lightbox of axial slices](docs/lightbox.png)](docs/lightbox.png) | [![the sidecar panel: key fields and their sources](docs/metadata.png)](docs/metadata.png) |
+
+Without terminal graphics, for example over plain ssh or in tmux, the same view is drawn in
+[half blocks](docs/halfblocks.png).
 
 ## Install
 
@@ -58,17 +80,25 @@ curl -fLo ~/.local/bin/voxbox "https://github.com/dheshanm/voxbox/releases/lates
 chmod +x ~/.local/bin/voxbox
 ```
 
-Make sure `~/.local/bin` is on your `PATH`. To verify the download, compare it with the release's `SHA256SUMS`:
+Make sure `~/.local/bin` is on your `PATH`. The macOS binaries are not notarized: downloaded with `curl` they just
+run, but after a browser download run `xattr -d com.apple.quarantine voxbox` first.
+
+<details>
+<summary>Verify the download</summary>
+
+Compare it with the release's `SHA256SUMS`:
 
 ```sh
 curl -fsSL https://github.com/dheshanm/voxbox/releases/latest/download/SHA256SUMS | grep "voxbox-$t\$"
 shasum -a 256 ~/.local/bin/voxbox        # or sha256sum
 ```
 
-The macOS binaries are not notarized: downloaded with `curl` they just run, but after a browser download run
-`xattr -d com.apple.quarantine voxbox` first.
+</details>
 
-**Or build it** with Rust 1.90 or newer:
+<details>
+<summary>Build from source</summary>
+
+With Rust 1.90 or newer:
 
 ```sh
 cargo install --git https://github.com/dheshanm/voxbox voxbox
@@ -82,6 +112,8 @@ rustup target add x86_64-unknown-linux-musl
 cargo build --release --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/.local/bin/
 ```
+
+</details>
 
 Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxbox --man` (see the
 [guide](docs/GUIDE.md#shell-completions-and-man-page)).
@@ -166,6 +198,14 @@ cargo run -- scratch/phantom_t1.nii.gz
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for testing against your own data, the code layout, and how releases are made.
+
+## Data
+
+The images on this page are of one subject of **AOMIC-PIOP1** ([OpenNeuro ds002785](https://openneuro.org/datasets/ds002785),
+CC0): Snoek, L., van der Miesen, M.M., Beemsterboer, T., van der Leij, A., Eigenhuis, A., & Scholte, H.S. (2021).
+The Amsterdam Open MRI Collection, a set of multimodal MRI datasets for individual difference analyses.
+*Scientific Data* 8, 85. [doi:10.1038/s41597-021-00870-6](https://doi.org/10.1038/s41597-021-00870-6). The T1w is
+defaced, as published. To make them again: `scripts/demo-data.sh && scripts/demo.sh`.
 
 ## License
 

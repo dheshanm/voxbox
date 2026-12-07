@@ -636,7 +636,3 @@ mkdir -p ~/.local/share/man/man1 && voxbox --man > ~/.local/share/man/man1/voxbo
 ## Roadmap
 
 - **Sidecar search.** Filter keys by name in the sidecar panel.
-- **Cine.** Play through the volumes of a 4D series.
-- **Layers.** Two-sided overlays (a negative tail for signed maps), and per-subject layers when stepping through
-  files (e.g. each subject's own mask).
-- **Snapshots.** Ortho strips (the three planes in one image).
