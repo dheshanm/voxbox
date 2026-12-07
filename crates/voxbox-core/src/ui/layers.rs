@@ -23,7 +23,7 @@ fn tail(s: &str, w: usize) -> String {
 }
 
 /// What a layer looks like, in a few words: `hot 3.1…8 · 70%`, `labels · outline · 60%`; for a 4D layer, the
-/// volume it shows alongside base volume `t` (of `base_nt`): `· vol 7/40`.
+/// volume it shows alongside base volume `t` (of `base_nt`): `· vol 7 of 0–39`.
 pub fn style_summary(l: &Layer, t: usize, base_nt: usize) -> String {
     let rest = style_rest(l, t, base_nt);
     match &l.style {
@@ -39,7 +39,7 @@ pub fn style_rest(l: &Layer, t: usize, base_nt: usize) -> String {
     let o = l.style.opacity();
     let mut s = if o >= 1.0 { String::new() } else { format!(" · {:.0}%", o * 100.0) };
     if l.vol.nt > 1 {
-        s.push_str(&format!(" · vol {}/{}", l.volume_index(t, base_nt), l.vol.nt));
+        s.push_str(&format!(" · {}", super::vol_of(l.volume_index(t, base_nt), l.vol.nt)));
     }
     s
 }
@@ -135,7 +135,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
             Some(l) => (l.visible, &l.vol.path, style_summary(l, app.t, base.nt), ""),
             None => {
                 let pct = if bs.opacity < 1.0 { format!(" · {:.0}%", bs.opacity * 100.0) } else { String::new() };
-                let vol = if base.nt > 1 { format!(" · vol {}/{}", app.t, base.nt) } else { String::new() };
+                let vol = if base.nt > 1 { format!(" · {}", super::vol_of(app.t, base.nt)) } else { String::new() };
                 let look = format!(
                     "{} {}…{}{pct}{vol}",
                     app.cmap.name(),

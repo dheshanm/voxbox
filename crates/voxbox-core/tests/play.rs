@@ -240,7 +240,7 @@ fn the_direction_shows_in_the_header_and_on_the_plot() {
     space(&mut a);
     step(&mut a);
     let f = frame(&a, 160, 40);
-    assert!(f.lines().next().unwrap().contains("◀ vol 3 of 4 · 8/s"), "{f}");
+    assert!(f.lines().next().unwrap().contains("◀ vol 3 of 0–3 · 8/s"), "{f}");
     assert!(f.contains("Space ‖ ◀ 8/s · t hide"), "{f}");
     assert!(f.lines().last().unwrap().contains("< > speed / reverse"), "{f}");
 }
@@ -257,7 +257,7 @@ fn playback_shows_in_every_view() {
         step(&mut a);
         assert_eq!(a.t, 1);
         let f = frame(&a, 200, 50);
-        assert!(f.lines().next().unwrap().contains("▶ vol 1 of 4 · 5/s"), "header, view {keys:?}:\n{f}");
+        assert!(f.lines().next().unwrap().contains("▶ vol 1 of 0–3 · 5/s"), "header, view {keys:?}:\n{f}");
         assert!(f.lines().last().unwrap().contains("Space pause"), "footer, view {keys:?}:\n{f}");
         assert!(f.contains("Space ‖ ▶ 5/s · t hide"), "plot, view {keys:?}:\n{f}");
     }

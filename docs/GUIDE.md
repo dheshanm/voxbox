@@ -59,7 +59,7 @@ Open the viewer where you want to look, instead of stepping there:
 |---|---|
 | `--at X,Y,Z` | cursor at this world position in mm (the sform/qform space). Outside the image, the nearest voxel. |
 | `--at vox:I,J,K` | cursor at these voxel (slice) indices, as stored in the file and counting from 0 — the status bar's `vox`. Past the end of an axis, its last slice. |
-| `--vol N` | start at volume `N` of a 4D series, counting from 0 like the header (`vol 12 of 40`); clamped to the last |
+| `--vol N` | start at volume `N` of a 4D series, counting from 0 like the header (`vol 12 of 0–39`); clamped to the last |
 | `--window LO,HI` | display window in scaled values instead of the automatic range (`r` still resets to automatic) |
 | `--cmap MAP` | `gray` (default), `hot`, `inferno`, `viridis` or `cool-warm` |
 | `--overlay FILE[:OPTS]` | draw a statistical map, mask or probability map over the image (repeatable; see [Layers](#layers-overlays-and-label-maps)) |
@@ -281,7 +281,7 @@ quick way to spot head motion, signal dropout or a bad diffusion volume.
   each press. `>` does the same the other way. They work while playing (**Navigate → Faster / forward** and
   **Slower / backward** in the menu).
 - `--fps N` sets the speed playback starts at; a negative N plays backward (`--fps -5`).
-- While it plays, the header says so with the direction and speed (`▶ vol 12 of 200 · 5/s`, or `◀` backward). The
+- While it plays, the header says so with the direction and speed (`▶ vol 12 of 0–199 · 5/s`, or `◀` backward). The
   plot's bottom edge has a button, `Space ▶ play` or `Space ‖ ▶ 5/s`, that starts and stops it, as does the footer's
   `Space` hint and **Navigate → Play volumes**. Paused, the button shows which way `Space` will play.
 - Stepping a volume yourself (`←` `→` `[` `]`, a click or the wheel on the plot, or `:` with a volume) stops playback
@@ -372,7 +372,7 @@ voxbox sub-*/anat/*MNI*T1w.nii.gz --labels atlas.nii.gz:lut=atlas.lut   # the sa
 - **4D layers** follow the base's volume when they have as many volumes; otherwise they show their first (or
   `vol=N`). Select one and `←` `→` `[` `]` step its own volume, pinning it there: the base's volume no longer moves
   it, so two series (e.g. two DWI runs) can show different volumes. Select the base to step it alone; `f` in the
-  layers panel makes the layer follow the base again. The header and panel give each 4D image's volume (`vol 7/40`).
+  layers panel makes the layer follow the base again. The header and panel give each 4D image's volume (`vol 7 of 0–39`).
 - **The status line** shows the selected layer's value at the cursor; with the base selected, the label under the
   cursor of the topmost visible label map (`aseg 17 Left-Hippocampus`).
 - Layers stay when you switch files with `n` / `p`, so one atlas or mask can be checked over many subjects. Overlays
@@ -493,7 +493,7 @@ A label map has no window: the box says so.
   0.8 mm T1 from aliasing into speckle. Zoom in until a voxel is at least 1 px to see them unaveraged.
 - **Status line.** The voxel index (as stored in the file), world mm, and the value under the cursor
   (`scl_slope`/`scl_inter` applied).
-- **Header line.** File position (`[3/12]`), volume (`vol 3 of 40`), dimensions, voxel size, datatype, orientation,
+- **Header line.** File position (`[3/12]`), volume (`vol 3 of 0–39`), dimensions, voxel size, datatype, orientation,
   colormap and window, and the number of sidecar keys (`json 57`) when a sidecar was found: all about the open
   image.
 - **Menubar.** The app's name, the menus, and on the right how the terminal draws the panes (`kitty`, `iTerm2`,

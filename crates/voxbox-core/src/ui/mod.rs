@@ -363,10 +363,10 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
                 spans.push(sep());
                 let st = Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD);
                 if app.play.is_some() {
-                    spans.push(Span::styled(format!("{} vol {} of {}", play_arrow(app.fps), app.t, v.nt), st));
+                    spans.push(Span::styled(format!("{} {}", play_arrow(app.fps), vol_of(app.t, v.nt)), st));
                     spans.push(Span::styled(format!(" · {}", fps_label(app.fps)), theme::dim()));
                 } else {
-                    spans.push(Span::styled(format!("vol {} of {}", app.t, v.nt), st));
+                    spans.push(Span::styled(vol_of(app.t, v.nt), st));
                 }
             }
             spans.push(sep());
@@ -532,6 +532,13 @@ fn goto_line(app: &App, g: &crate::app::Goto, r: Rect) -> Line<'static> {
 /// A playback rate as the header and the plot show it, without its direction: `5/s`, `0.5/s`.
 pub fn fps_label(fps: f64) -> String {
     format!("{}/s", panes::num(fps.abs()))
+}
+
+/// Volume `t` of a 4D image with `nt` volumes, as the header and the layers panel show it: `vol 39 of 0–39`. The
+/// index counts from 0, as everywhere else (the go-to prompt, `--vol`, the plot's marker), so the range it can take
+/// follows it rather than the count, which made the last volume look like one short of the end (`vol 39 of 40`).
+pub fn vol_of(t: usize, nt: usize) -> String {
+    format!("vol {t} of 0–{}", nt.saturating_sub(1))
 }
 
 /// Which way playback goes at rate `fps`: `▶` forward, `◀` backward.

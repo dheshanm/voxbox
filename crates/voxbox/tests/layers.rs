@@ -1016,7 +1016,7 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
     arrow(&mut a, true);
     assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(1)));
     assert_eq!(value(&a), v0 + 100.0, "the value shown comes from the overlay's volume 1");
-    assert!(draw(&a, 200, 40).lines().next().unwrap().contains("vol 1/5"), "the header gives the layer's volume");
+    assert!(draw(&a, 200, 40).lines().next().unwrap().contains("vol 1 of 0–4"), "the header gives the layer's volume");
     // ] clamps to the layer's last volume
     press(&mut a, "]");
     assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(4));
