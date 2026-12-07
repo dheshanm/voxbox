@@ -15,6 +15,7 @@
 //! events (keys, mouse, resizes, files) and timers each run `frame`, which does what the loop body does and then
 //! asks for the next wake-up.
 
+mod grid;
 mod keys;
 mod overlay;
 
@@ -37,6 +38,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
 
+use crate::grid::Grid;
 use crate::overlay::Overlays;
 
 /// The font of the text grid (CSS font families, size in CSS pixels).
@@ -94,7 +96,7 @@ impl Pending {
 
 struct Host {
     app: App,
-    term: Terminal<WebGl2Backend>,
+    term: Terminal<Grid>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     settle: Settle,
@@ -142,7 +144,7 @@ fn start() -> Result<(), JsValue> {
     let backend = WebGl2Backend::new_with_options(options).map_err(|e| JsValue::from_str(&e.to_string()))?;
     let (cw, ch) = backend.cell_size_css_px();
     let font = backend.cell_size_px();
-    let term = Terminal::new(backend).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let term = Terminal::new(Grid(backend)).map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     let mut app = App::new(String::new(), ColorMode::TrueColor, f64::from(ch / cw.max(1.0)).clamp(0.5, 4.0));
     app.show_menu = true;
