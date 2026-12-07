@@ -31,7 +31,7 @@ jobs:
 
       - run: cargo test --locked
 
-      # not released yet, but it shares voxbox-core: make sure it still builds
+      # pages.yml builds and deploys it from the same tag; checked here too, as it shares voxbox-core
       - name: Web viewer compiles (wasm32)
         run: cargo check -p voxbox-web --target wasm32-unknown-unknown --locked
 

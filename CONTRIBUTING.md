@@ -96,6 +96,16 @@ The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknow
 `voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-<tag>-extras.tar.gz` (completions for bash, zsh,
 fish, elvish and PowerShell, and `man/voxbox.1`) and `SHA256SUMS`. The macOS binaries are not signed or notarized.
 
+The same tag also starts `.github/workflows/pages.yml`, which checks the version the same way, builds the web viewer
+with trunk (`trunk build --release --public-url ./`, relative paths because the site lives under `/voxbox/`) and
+deploys it to GitHub Pages: <https://dheshanm.github.io/voxbox/>. It runs apart from the release, so one can fail
+without the other. Run it by hand (`gh workflow run pages.yml --ref master`) for a dry run that attaches the site to
+the run as the `voxbox-web` artifact instead of deploying it.
+
+It needs a one-time setup in the repository's settings: Pages → Source **GitHub Actions**, and Environments →
+`github-pages` → Deployment branches and tags → add a tag rule `v*`. Without the tag rule the deploy job fails with
+"Tag vX.Y.Z is not allowed to deploy to github-pages due to environment protection rules".
+
 The man page's KEYS section is generated from the in-app help table (`HELP` in `crates/voxbox-core/src/ui/mod.rs`), so a new key only
 needs adding there.
 

@@ -1,0 +1,83 @@
+name: pages
+# Push a tag vX.Y.Z (matching Cargo.toml) to build the web viewer (crates/voxbox-web) with trunk and deploy it to
+# GitHub Pages; run manually for a dry run that uploads the site as a workflow artifact instead.
+#
+# One-time repo setup: Settings → Pages → Source "GitHub Actions", and Settings → Environments → github-pages →
+# Deployment branches and tags: add a tag rule `v*` (by default only the default branch may deploy).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# one deployment at a time; a newer tag waits for the running one instead of cancelling it
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  VOXBOX_RELEASE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "voxbox") | .version')
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != Cargo.toml v$v"; exit 1; }
+
+      # prebuilt binary; trunk fetches wasm-opt itself for index.html's data-wasm-opt links
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2
+
+      # relative asset paths: the site is served from /<repo>/, not from the host's root
+      - name: Build the site
+        working-directory: crates/voxbox-web
+        run: trunk build --release --locked --public-url ./
+
+      - name: Check the site
+        working-directory: crates/voxbox-web/dist
+        run: |
+          ls -l
+          ls index.html worker.js worker_bg.wasm > /dev/null
+          if grep -nE "(href=\"|from '|module_or_path: ')/" index.html; then
+            echo "index.html has root-relative asset paths: they break under a project Pages site"
+            exit 1
+          fi
+
+      - name: Pages artifact
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: crates/voxbox-web/dist
+
+      - name: Dry run artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: voxbox-web
+          path: crates/voxbox-web/dist/
+
+  deploy:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

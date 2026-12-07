@@ -89,7 +89,8 @@ Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxb
 ### In a browser
 
 The same viewer also builds as a static web page: drop files or a folder on it, and they are read in the browser tab
-and never uploaded. See [crates/voxbox-web/README.md](crates/voxbox-web/README.md) to build and host it.
+and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxbox/>; see
+[crates/voxbox-web/README.md](crates/voxbox-web/README.md) to build and host it yourself.
 
 ## Usage
 

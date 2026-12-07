@@ -25,7 +25,11 @@ trunk build --release         # static site in crates/voxbox-web/dist/
 
 `dist/` is the whole site: an `index.html`, the viewer (a `.js` loader and a `.wasm`) and its worker
 (`worker.js`, `worker_bg.wasm`). Any static host serves it: GitHub Pages, an S3 bucket, `python3 -m http.server`, a
-lab web server.
+lab web server. By default the page loads them from the host's root (`/voxbox-web-….js`); to serve the site from a
+subfolder (`https://host/voxbox/`), build it with relative paths: `trunk build --release --public-url ./`.
+
+Each release tag deploys it to <https://dheshanm.github.io/voxbox/> (`.github/workflows/pages.yml`, see
+[CONTRIBUTING.md](../../CONTRIBUTING.md#releasing)).
 
 ## How it fits together
 
