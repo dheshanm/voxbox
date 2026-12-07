@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crate::input::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::action::{Action, MENUS, MenuOpen};
@@ -335,7 +335,7 @@ pub struct Jump {
     /// The cursor before `'`, for Esc.
     pub origin: [usize; 3],
     /// When jump mode ends by itself; None until the first pick (the first grid waits).
-    pub deadline: Option<std::time::Instant>,
+    pub deadline: Option<web_time::Instant>,
 }
 
 /// How long jump mode waits for the next label after a pick (`--jump-timeout`).
@@ -346,7 +346,7 @@ pub const JUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Play {
     /// When the next volume is due.
-    pub next: std::time::Instant,
+    pub next: web_time::Instant,
 }
 
 /// Volumes per second playback starts at (`--fps`).
@@ -414,6 +414,15 @@ pub enum Row {
     Parent,
     /// `Browser::entries[i]`.
     Entry(usize),
+    /// Files from the user's computer, through the host's own chooser (the browser: `App::device_files`).
+    Device(Device),
+}
+
+/// What the host's file chooser picks (`App::want_device`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Files,
+    Folder,
 }
 
 /// What the picker's choice is for.
@@ -552,7 +561,7 @@ pub struct App {
     /// Where the mouse pointer is (for hover highlights), when the terminal reports motion.
     pub hover: Option<(u16, u16)>,
     /// The last left click (time, column, row), to spot double-clicks.
-    pub last_click: Option<(std::time::Instant, u16, u16)>,
+    pub last_click: Option<(web_time::Instant, u16, u16)>,
     /// Layers over the base image, bottom first. They stay when another file is shown.
     pub layers: Layers,
     /// Selected layer: 0 is the base image, i is `layers[i - 1]`. The display keys (w b c r, right-drag) act on it.
@@ -565,6 +574,11 @@ pub struct App {
     pub layer_error: Option<String>,
     /// Where `S` saves snapshots (the working directory).
     pub snap_dir: PathBuf,
+    /// The host can ask the user for files from their computer (the browser, where voxbox only sees files it is
+    /// given): the picker's browser then starts with rows for that, and the welcome screen says files can be dropped.
+    pub device_files: bool,
+    /// The host's file chooser, asked for by the picker; the files come back through `App::on_device_files`.
+    pub want_device: Option<Device>,
     /// A short message in the footer (a saved snapshot), until it expires.
     pub flash: Option<Flash>,
     /// The menubar row above the header (`--no-menu` turns it off; F10 still opens the menus, over the header).
@@ -582,7 +596,7 @@ pub struct App {
 pub struct Flash {
     pub text: String,
     pub error: bool,
-    pub until: std::time::Instant,
+    pub until: web_time::Instant,
 }
 
 /// How long a footer message stays.
@@ -650,6 +664,8 @@ impl App {
             next_layer_id: 0,
             layer_error: None,
             snap_dir: PathBuf::from("."),
+            device_files: false,
+            want_device: None,
             flash: None,
             show_menu: false,
             menu: None,
@@ -942,7 +958,8 @@ impl App {
         self.picker.as_ref().and_then(|p| p.list.as_deref()).unwrap_or(&self.files)
     }
 
-    /// The browser's rows: `..` (while nothing is typed), then the directories and the files the picker is for
+    /// The browser's rows: the computer's files and folders (the browser, while nothing is typed), `..` (while nothing
+    /// is typed), then the directories and the files the picker is for
     /// (images, or colour tables for `T`) whose name has every word of the query. Hidden entries are listed once
     /// the query starts with `.`; a query that is a path filters out everything (Enter goes there).
     pub fn browse_rows(&self) -> Vec<Row> {
@@ -953,6 +970,13 @@ impl App {
             return Vec::new();
         }
         let mut rows = Vec::new();
+        // the user's own computer first (the browser), wherever the browser is
+        if q.is_empty() && self.device_files {
+            rows.push(Row::Device(Device::Files));
+            if !matches!(p.purpose, Purpose::Lut(_)) {
+                rows.push(Row::Device(Device::Folder));
+            }
+        }
         if q.is_empty() && p.browse.dir.parent().is_some() {
             rows.push(Row::Parent);
         }
@@ -1058,11 +1082,11 @@ impl App {
         let Some(p) = self.picker.as_mut() else { return };
         let entries = p.browse.entries.as_deref().unwrap_or_default();
         let found = target.and_then(|t| rows.iter().position(|r| matches!(r, Row::Entry(i) if entries[*i].path == t)));
-        // the directory we came from; else the first entry rather than `..`, so `→ → →` goes down (unless a key
-        // has already moved the selection)
+        // the directory we came from; else the first entry rather than `..` (or the rows for the computer's files),
+        // so `→ → →` goes down (unless a key has already moved the selection)
         match found {
             Some(r) => p.sel = r,
-            None if p.sel == 0 && rows.first() == Some(&Row::Parent) && rows.len() > 1 => p.sel = 1,
+            None if p.sel == 0 => p.sel = rows.iter().position(|r| matches!(r, Row::Entry(_))).unwrap_or(0),
             None => {}
         }
     }
@@ -1083,6 +1107,10 @@ impl App {
         let entry = match rows.get(p.sel) {
             Some(Row::Parent) => return self.browse_up(),
             Some(Row::Entry(i)) => p.browse.entries.as_ref().map(|e| e[*i].clone()),
+            Some(Row::Device(d)) => {
+                self.want_device = Some(*d);
+                return;
+            }
             None => None,
         };
         match entry {
@@ -1211,7 +1239,7 @@ impl App {
     /// A key in jump mode: a label picks its intersection, Backspace takes the last pick back, Enter (or `'` again)
     /// keeps the cursor where it is, Esc puts it back where it was. Other keys do nothing, and neither do labels
     /// with Ctrl or Alt held.
-    fn jump_key(&mut self, k: KeyEvent, now: std::time::Instant) {
+    fn jump_key(&mut self, k: KeyEvent, now: web_time::Instant) {
         let Some(j) = self.jump.as_mut() else { return };
         let Some(v) = &self.vol else {
             self.end_jump();
@@ -1256,7 +1284,7 @@ impl App {
     }
 
     /// End jump mode if its time is up (the cursor stays where the last pick put it).
-    pub fn tick(&mut self, now: std::time::Instant) {
+    pub fn tick(&mut self, now: web_time::Instant) {
         if self.jump.as_ref().is_some_and(|j| j.deadline.is_some_and(|d| now >= d)) {
             self.end_jump();
         }
@@ -1277,7 +1305,7 @@ impl App {
     }
 
     /// How long until playback shows the next volume, if it is playing.
-    pub fn play_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+    pub fn play_wait(&self, now: web_time::Instant) -> Option<std::time::Duration> {
         self.play.map(|p| p.next.saturating_duration_since(now))
     }
 
@@ -1296,7 +1324,7 @@ impl App {
     pub fn toggle_play(&mut self) {
         self.play = match self.play {
             Some(_) => None,
-            None if self.can_play() => Some(Play { next: std::time::Instant::now() + self.play_interval() }),
+            None if self.can_play() => Some(Play { next: web_time::Instant::now() + self.play_interval() }),
             None => None,
         };
     }
@@ -1313,7 +1341,7 @@ impl App {
         };
         self.fps = to;
         if self.play.is_some() {
-            self.play = Some(Play { next: std::time::Instant::now() + self.play_interval() });
+            self.play = Some(Play { next: web_time::Instant::now() + self.play_interval() });
         }
     }
 
@@ -1337,11 +1365,11 @@ impl App {
 
     /// Show `text` in the footer for a moment (in the error colour when `error`).
     pub fn notify(&mut self, text: impl Into<String>, error: bool) {
-        self.flash = Some(Flash { text: text.into(), error, until: std::time::Instant::now() + FLASH_TIME });
+        self.flash = Some(Flash { text: text.into(), error, until: web_time::Instant::now() + FLASH_TIME });
     }
 
     /// How long until the footer message goes, if one is showing.
-    pub fn flash_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+    pub fn flash_wait(&self, now: web_time::Instant) -> Option<std::time::Duration> {
         self.flash.as_ref().map(|f| f.until.saturating_duration_since(now))
     }
 
@@ -1463,7 +1491,7 @@ impl App {
     }
 
     /// How long until jump mode ends by itself, if it will.
-    pub fn jump_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+    pub fn jump_wait(&self, now: web_time::Instant) -> Option<std::time::Duration> {
         self.jump.as_ref()?.deadline.map(|d| d.saturating_duration_since(now))
     }
 
@@ -1520,7 +1548,7 @@ impl App {
         match p.tab {
             Tab::Browse => match self.browse_rows().get(p.sel)? {
                 Row::Entry(i) => p.browse.entries.as_ref()?.get(*i).filter(|e| !e.is_dir).map(|e| e.path.clone()),
-                Row::Parent => None,
+                Row::Parent | Row::Device(_) => None,
             },
             Tab::Files => self.picker_matches().get(p.sel).map(|&i| absolute(&self.picker_files()[i])),
         }
@@ -1578,7 +1606,7 @@ impl App {
         }
         let matches = self.picker_matches();
         // adding a layer, a file named outright is taken as it is (opening, the highlighted file wins)
-        let named = p.purpose == Purpose::AddLayer && Path::new(&q).is_file();
+        let named = p.purpose == Purpose::AddLayer && crate::vfs::is_file(Path::new(&q));
         if !q.is_empty() && (crate::files::is_glob(&q) || matches.is_empty() || named) {
             self.submit_path(&q);
             return;
@@ -1636,7 +1664,10 @@ impl App {
         if let Some(p) = self.picker.as_mut() {
             p.sel = i;
         }
-        if double {
+        // the rows for the computer's files are buttons: one click
+        let button = self.picker.as_ref().is_some_and(|p| p.tab == Tab::Browse)
+            && matches!(self.browse_rows().get(i), Some(Row::Device(_)));
+        if double || button {
             self.picker_activate();
         }
     }
@@ -1649,7 +1680,7 @@ impl App {
         if p.tab == Tab::Browse && path.is_relative() {
             path = normalize(&p.browse.dir.join(path));
         }
-        if !crate::files::is_glob(q) && path.is_dir() {
+        if !crate::files::is_glob(q) && crate::vfs::is_dir(&path) {
             self.navigate(absolute(&path), None);
         } else if !crate::files::is_glob(q) && path.is_file() {
             self.choose(path);
@@ -1732,6 +1763,52 @@ impl App {
         }
         self.browse_dir = first.parent().map(Path::to_path_buf);
         self.close_picker();
+    }
+
+    /// Files the user handed over from their computer (the host's chooser, or dropped on the page), as the paths they
+    /// now have (in memory, `crate::vfs`): files, or folders to search. They go where the open picker would put its
+    /// choice: opened (appended to the session's files, the first one shown), added as layers, or used as the colour
+    /// table. With no picker open, they are opened.
+    pub fn on_device_files<S: AsRef<str>>(&mut self, roots: &[S]) {
+        let purpose = self.picker.as_ref().map_or(Purpose::Open, |p| p.purpose);
+        let refuse = |app: &mut App, why: String| match app.picker.as_mut() {
+            Some(p) => p.note = Some((why, true)),
+            None => app.notify(why, true),
+        };
+        if let Purpose::Lut(_) = purpose {
+            let table = roots.iter().map(|r| PathBuf::from(r.as_ref())).find(|p| crate::files::is_table(p));
+            match table {
+                Some(t) => self.choose(t),
+                None => refuse(self, "no colour table (.txt .lut .ctbl) among them".into()),
+            }
+            return;
+        }
+        // only the images: sidecars, `.img` halves and anything else chosen with them stay beside them in memory
+        let (found, errors) = crate::files::expand_all(roots);
+        let images: Vec<PathBuf> = found.into_iter().filter(|f| crate::files::is_image(f)).collect();
+        let Some(first) = images.first().cloned() else {
+            let why = errors.into_iter().next().unwrap_or_else(|| "no NIfTI, Analyze or MGH images among them".into());
+            return refuse(self, why);
+        };
+        match purpose {
+            Purpose::AddLayer => {
+                let n = images.len();
+                for (k, f) in images.into_iter().enumerate() {
+                    self.add_layer(LayerSpec::new(f, Kind::Auto), k + 1 == n);
+                }
+            }
+            _ => {
+                let idx: Vec<usize> = images.into_iter().map(|f| self.append_file(f)).collect();
+                self.show_file(idx[0]);
+            }
+        }
+        self.browse_dir = first.parent().map(Path::to_path_buf);
+        if self.picker.is_some() {
+            self.close_picker();
+        }
+        if let Some(e) = errors.into_iter().next() {
+            self.notify(e, true);
+        }
     }
 
     /// The files a path / directory / glob from the picker expanded to, shown in the files tab. Opening, they replace
@@ -2494,15 +2571,20 @@ impl App {
             return;
         }
         if self.jump.is_some() {
-            self.jump_key(k, std::time::Instant::now());
+            self.jump_key(k, web_time::Instant::now());
             return;
         }
-        if self.picker.is_some() {
-            self.picker_key(k);
-            return;
-        }
+        // a menu opened over the picker has the keys until it closes; F10 opens the menus over the picker too
         if self.menu.is_some() {
             self.menu_key(k);
+            return;
+        }
+        if self.picker.is_some() && !self.show_help && !self.show_about {
+            if k.code == KeyCode::F(10) {
+                self.open_menu(0);
+            } else {
+                self.picker_key(k);
+            }
             return;
         }
         if self.show_help || self.show_about {
@@ -3083,7 +3165,7 @@ impl App {
     /// A left click at (col, row) now: is it the second of a double-click? (Same row, at most a column apart,
     /// within [`DOUBLE_CLICK`].) A double-click is consumed, so a third click starts afresh.
     fn double_click(&mut self, col: u16, row: u16) -> bool {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let double = self.last_click.is_some_and(|(t, c, r)| {
             r == row && c.abs_diff(col) <= 1 && now.saturating_duration_since(t) <= DOUBLE_CLICK
         });
@@ -3111,8 +3193,8 @@ impl App {
             }
             return;
         }
-        // the menubar, and the open menu (which takes every event until it closes)
-        if self.picker.is_none() && self.goto.is_none() && self.jump.is_none() && self.menu_mouse(m) {
+        // the menubar, and the open menu (which takes every event until it closes); over the picker too
+        if self.goto.is_none() && self.jump.is_none() && self.menu_mouse(m) {
             return;
         }
         // a key hint: the click is that keypress (in the panel, with the panel focused, as its keys need)
@@ -3277,12 +3359,12 @@ pub const RESIZE_QUIET: std::time::Duration = std::time::Duration::from_millis(1
 /// for [`RESIZE_QUIET`].
 #[derive(Debug, Default)]
 pub struct Settle {
-    deadline: Option<std::time::Instant>,
+    deadline: Option<web_time::Instant>,
 }
 
 impl Settle {
     /// A resize happened at `now`.
-    pub fn resized(&mut self, now: std::time::Instant) {
+    pub fn resized(&mut self, now: web_time::Instant) {
         self.deadline = Some(now + RESIZE_QUIET);
     }
 
@@ -3292,12 +3374,12 @@ impl Settle {
     }
 
     /// How long until the settled redraw is due (None: nothing pending).
-    pub fn wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+    pub fn wait(&self, now: web_time::Instant) -> Option<std::time::Duration> {
         self.deadline.map(|d| d.saturating_duration_since(now))
     }
 
     /// True exactly once, when the quiet period has passed: time for a full redraw.
-    pub fn settled(&mut self, now: std::time::Instant) -> bool {
+    pub fn settled(&mut self, now: web_time::Instant) -> bool {
         if self.deadline.is_some_and(|d| now >= d) {
             self.deadline = None;
             true

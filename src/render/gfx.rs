@@ -1,19 +1,27 @@
-//! Full-resolution slices through a terminal graphics protocol (kitty, sixel, iTerm2) via ratatui-image.
+//! Full-resolution slices: each pane's slice is resampled to the exact pixel size of the cells it occupies, with
+//! physical (mm) proportions and the crosshair drawn at native resolution. It is then encoded once and cached until
+//! the pane's content changes.
 //!
-//! Each pane's slice is resampled to the exact pixel size of the cells it occupies, with physical (mm) proportions
-//! and the crosshair drawn at native resolution. It is then encoded once and cached until the pane's content
-//! changes; panes that changed are encoded in parallel.
+//! Where the images go: in a terminal, through a graphics protocol (kitty, sixel, iTerm2) via ratatui-image (`term`,
+//! with the `tui` feature), changed panes encoded in parallel; in a browser, onto canvases the host lays over the
+//! text grid (`Gfx::canvas`, `Gfx::take_placed`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
-use image::{DynamicImage, Rgb, RgbImage};
+use image::{Rgb, RgbImage};
 use ratatui::Frame;
-use ratatui::layout::{Rect, Size};
-use ratatui_image::picker::cap_parser::QueryStdioOptions;
-use ratatui_image::picker::{Capability, Picker, ProtocolType};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+#[cfg(feature = "tui")]
+use ratatui::layout::Size;
+use ratatui::style::Color;
+#[cfg(feature = "tui")]
+use ratatui_image::Image;
+#[cfg(feature = "tui")]
+use ratatui_image::picker::Picker;
+#[cfg(feature = "tui")]
 use ratatui_image::protocol::Protocol;
-use ratatui_image::protocol::iterm2::Iterm2;
-use ratatui_image::{Image, Resize};
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
@@ -24,6 +32,11 @@ use super::slice::{self, Slice};
 use super::view::Region;
 use crate::vol::Volume;
 
+#[cfg(feature = "tui")]
+mod term;
+#[cfg(feature = "tui")]
+pub use term::*;
+
 /// Which protocol to use (`--graphics`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
@@ -32,233 +45,6 @@ pub enum Choice {
     Sixel,
     Iterm2,
     Off,
-}
-
-/// What detection found, for `--detect` and the help screen.
-#[derive(Debug, Clone)]
-pub struct Detection {
-    pub protocol: Option<ProtocolType>,
-    pub font: (u16, u16),
-    pub tmux: bool,
-    /// The terminal accepts zlib-compressed kitty images (`o=z`), so kitty slices go out compressed.
-    pub kitty_compression: bool,
-    /// The terminal's own name and version (its XTVERSION answer), e.g. `kitty(0.39.1)` or `xterm.js(5.6.0)`.
-    pub terminal: Option<String>,
-    pub note: Option<String>,
-}
-
-pub fn protocol_name(p: ProtocolType) -> &'static str {
-    match p {
-        ProtocolType::Kitty => "kitty",
-        ProtocolType::Sixel => "sixel",
-        ProtocolType::Iterm2 => "iTerm2",
-        ProtocolType::Halfblocks => "half-blocks",
-    }
-}
-
-/// What to ask the terminal. Kitty compression matters a lot: a slice is sent as RGBA, and with three panes that is
-/// several MB per step uncompressed (much worse through tmux, which relays every byte). Grayscale slices with a
-/// constant alpha deflate many-fold. Terminals that don't confirm support keep getting uncompressed images.
-fn query_options() -> QueryStdioOptions {
-    QueryStdioOptions { kitty_compression: true, ..Default::default() }
-}
-
-/// Query the terminal (must run before the input thread starts reading stdin) and decide on a protocol.
-pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
-    let none = |note: Option<String>| {
-        (None, Detection { protocol: None, font: (0, 0), tmux: false, kitty_compression: false, terminal: None, note })
-    };
-    if choice == Choice::Off {
-        return none(None);
-    }
-    let mut picker = match settled(|| Picker::from_query_stdio_with_options(query_options())) {
-        Ok(p) => p,
-        Err(e) => return none(Some(format!("terminal query failed: {e}"))),
-    };
-    let fs = picker.font_size();
-    let caps = picker.capabilities().clone();
-    if let Some(why) = unanswered(&caps) {
-        return none(Some(why.into()));
-    }
-    let terminal = terminal_name(picker.tmux_detected());
-    // VS Code's terminal is xterm.js. TERM_PROGRAM only says so when VS Code is the direct parent: inside tmux it
-    // is "tmux", and over ssh it is unset. XTVERSION gets through both.
-    let vscode = std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "vscode")
-        || terminal.as_deref().is_some_and(|t| t.starts_with("xterm.js"));
-    let mut note = None;
-    let proto = match choice {
-        Choice::Kitty => Some(ProtocolType::Kitty),
-        Choice::Sixel => Some(ProtocolType::Sixel),
-        Choice::Iterm2 => Some(ProtocolType::Iterm2),
-        Choice::Off => None,
-        Choice::Auto if vscode => {
-            // VS Code advertises iTerm2 via TERM_PROGRAM even when its image support is switched off; only its
-            // sixel answer to the capability query proves images will actually show.
-            if caps.contains(&Capability::Sixel) {
-                Some(ProtocolType::Iterm2)
-            } else {
-                note = Some(
-                    "VS Code: set terminal.integrated.enableImages (and gpuAcceleration on) for full-resolution images"
-                        .into(),
-                );
-                None
-            }
-        }
-        Choice::Auto => match picker.protocol_type() {
-            ProtocolType::Halfblocks => None,
-            // ratatui-image draws kitty images through Unicode placeholders, and a kitty "OK" doesn't promise those
-            ProtocolType::Kitty if terminal.as_deref().is_some_and(|t| !kitty_placeholders(t)) => {
-                if caps.contains(&Capability::Sixel) {
-                    Some(ProtocolType::Sixel)
-                } else {
-                    note = Some(format!(
-                        "{}: kitty images without Unicode placeholders; try --graphics sixel or iterm2",
-                        terminal.as_deref().unwrap_or_default()
-                    ));
-                    None
-                }
-            }
-            p => Some(p),
-        },
-    };
-    let det = Detection {
-        protocol: proto,
-        font: (fs.width, fs.height),
-        tmux: picker.tmux_detected(),
-        kitty_compression: caps.contains(&Capability::KittyCompression),
-        terminal,
-        note,
-    };
-    match proto {
-        Some(p) => {
-            picker.set_protocol_type(p);
-            (Some(Gfx::new(picker)), det)
-        }
-        None => (None, det),
-    }
-}
-
-/// Why the terminal's answer to the query is no good for images, if it isn't: it must report its cell size in pixels.
-///
-/// Without that, ratatui-image (12 and later) still returns a half-blocks picker, with a cell size from the ioctl or
-/// a made-up 10×20, and then capabilities only hold what the terminal did answer (nothing, if it didn't). Images
-/// sized from a guess would not fit their cells, so no protocol is used, not even a forced one.
-fn unanswered(caps: &[Capability]) -> Option<&'static str> {
-    if caps.iter().any(|c| matches!(c, Capability::CellSize(Some(_)))) {
-        None
-    } else if caps.is_empty() {
-        Some("terminal did not answer the graphics query")
-    } else {
-        Some("terminal did not report its cell size in pixels")
-    }
-}
-
-/// Run ratatui-image's terminal query and leave the terminal's settings as they were.
-///
-/// The query turns off echo and line editing while it waits for the answer, but if the terminal doesn't answer in
-/// time it returns without turning them back on. In the viewer the terminal is already raw, so that is harmless.
-/// Outside it (`--detect`, `--snapshot -`) the next raw-mode switch (ours, for XTVERSION) would record the changed
-/// settings as the terminal's own and "restore" them at exit, leaving the shell without echo or line input. So:
-/// put them back ourselves.
-#[cfg(unix)]
-fn settled<T>(query: impl FnOnce() -> T) -> T {
-    use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
-
-    let stdin = std::io::stdin();
-    let raw = crossterm::terminal::is_raw_mode_enabled().unwrap_or(true);
-    let before = if raw { None } else { tcgetattr(&stdin).ok() };
-    let r = query();
-    if let Some(before) = before
-        && let Err(e) = tcsetattr(&stdin, OptionalActions::Now, &before)
-    {
-        tracing::warn!("could not restore the terminal settings: {e}");
-    }
-    r
-}
-
-#[cfg(not(unix))]
-fn settled<T>(query: impl FnOnce() -> T) -> T {
-    query()
-}
-
-/// Terminals whose kitty graphics include Unicode placeholders (`U=1`), which ratatui-image's kitty mode relies on.
-/// Others (xterm.js, WezTerm, Konsole, ...) answer the kitty query "OK" but then show the placeholder characters as
-/// boxes.
-fn kitty_placeholders(terminal: &str) -> bool {
-    let t = terminal.to_ascii_lowercase();
-    t.starts_with("kitty") || t.starts_with("ghostty")
-}
-
-/// The terminal's XTVERSION answer, if it gives one. Inside tmux, tmux has already asked the outer terminal and keeps
-/// the answer as `client_termtype`; asking ourselves would only reach tmux.
-fn terminal_name(tmux: bool) -> Option<String> {
-    let name = if tmux {
-        let out = std::process::Command::new("tmux").args(["display-message", "-p", "#{client_termtype}"]).output();
-        out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-    } else {
-        query_xtversion()
-    }?;
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
-}
-
-/// Ask for XTVERSION (`CSI > 0 q`), followed by a status report (`CSI 5 n`) that every terminal answers, so a
-/// terminal that ignores the first doesn't leave us waiting.
-#[cfg(unix)]
-fn query_xtversion() -> Option<String> {
-    use std::io::Write;
-    use std::os::fd::AsFd;
-    use std::time::{Duration, Instant};
-
-    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled};
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-
-    let was_raw = is_raw_mode_enabled().ok()?;
-    if !was_raw {
-        enable_raw_mode().ok()?;
-    }
-    let answer = (|| {
-        let mut out = std::io::stdout();
-        out.write_all(b"\x1b[>0q\x1b[5n").ok()?;
-        out.flush().ok()?;
-        let stdin = std::io::stdin();
-        let fd = stdin.as_fd();
-        let deadline = Instant::now() + Duration::from_millis(1000);
-        let mut buf = Vec::new();
-        while !buf.ends_with(b"\x1b[0n") {
-            let left = deadline.checked_duration_since(Instant::now())?;
-            let ts = Timespec::try_from(left).ok()?;
-            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-            if poll(&mut fds, Some(&ts)).ok()? == 0 {
-                return None;
-            }
-            // straight from the fd: std's buffered stdin would hold on to bytes that poll can no longer see
-            let mut chunk = [0u8; 64];
-            match rustix::io::read(fd, &mut chunk) {
-                Ok(0) | Err(_) => return None,
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            }
-        }
-        parse_xtversion(&buf)
-    })();
-    if !was_raw {
-        let _ = disable_raw_mode();
-    }
-    answer
-}
-
-#[cfg(not(unix))]
-fn query_xtversion() -> Option<String> {
-    None
-}
-
-/// The name in an XTVERSION answer, `ESC P > | name ESC \`.
-fn parse_xtversion(buf: &[u8]) -> Option<String> {
-    let start = buf.windows(3).position(|w| w == b"\x1bP>")? + 3;
-    let rest = &buf[start..];
-    let rest = rest.strip_prefix(b"|").unwrap_or(rest);
-    let end = rest.windows(2).position(|w| w == b"\x1b\\")?;
-    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
 /// Everything that determines a slot's pixels; the cache key.
@@ -282,9 +68,97 @@ struct Key {
     layers: u64,
 }
 
+/// Where the images go.
+enum Out {
+    /// A terminal, through ratatui-image's protocol.
+    #[cfg(feature = "tui")]
+    Term(Picker),
+    /// Canvases the host lays over the text grid (the browser): cell size in device pixels.
+    Canvas(Cell<(u16, u16)>),
+}
+
+/// A slot's image, ready for its output.
+enum Encoded {
+    #[cfg(feature = "tui")]
+    Proto(Protocol),
+    Image(Arc<RgbImage>),
+}
+
 struct Cached {
     key: Key,
-    proto: Option<Protocol>,
+    out: Option<Encoded>,
+    /// Bumped each time the slot's image is made again, so a canvas host knows when to copy it.
+    version: u64,
+}
+
+/// An image the last frames drew on a canvas output (`Gfx::take_placed`): its slot, the cells it covers, the image
+/// (exactly those cells' pixels), and its version (the same version, the same pixels).
+pub struct Placed {
+    pub slot: usize,
+    pub rect: Rect,
+    pub image: Arc<RgbImage>,
+    pub version: u64,
+}
+
+/// What a cell under a canvas image holds until something is drawn over it: a blank in a colour nothing else uses
+/// (near black, so it is invisible where the canvas doesn't cover it while the page catches up).
+fn under_canvas() -> ratatui::buffer::Cell {
+    let mut c = ratatui::buffer::Cell::default();
+    c.set_symbol(" ").set_fg(CANVAS_MARK).set_bg(CANVAS_MARK);
+    c
+}
+
+const CANVAS_MARK: Color = Color::Rgb(1, 2, 3);
+
+impl Placed {
+    /// The parts of the image that something drawn later in the frame (a dialog, a prompt) covers, in cells
+    /// relative to the image's top left; rows covered alike are merged into one rectangle. Empty: nothing covers it.
+    pub fn covered(&self, buf: &Buffer) -> Vec<Rect> {
+        let mark = under_canvas();
+        let mut out: Vec<Rect> = Vec::new();
+        // the covered runs of the rows above that are still open: (x, width, rectangle in `out`)
+        let mut open: Vec<(u16, u16, usize)> = Vec::new();
+        for dy in 0..self.rect.height {
+            let mut runs: Vec<(u16, u16)> = Vec::new();
+            let mut dx = 0;
+            while dx < self.rect.width {
+                let at = (self.rect.x + dx, self.rect.y + dy);
+                let covered = buf.cell(at).is_some_and(|c| *c != mark);
+                if covered {
+                    match runs.last_mut() {
+                        Some((x, w)) if *x + *w == dx => *w += 1,
+                        _ => runs.push((dx, 1)),
+                    }
+                }
+                dx += 1;
+            }
+            let mut next = Vec::with_capacity(runs.len());
+            for (x, w) in runs {
+                // the same run as in the row above: that rectangle grows a row
+                let i = match open.iter().find(|o| o.0 == x && o.1 == w) {
+                    Some(&(_, _, i)) => {
+                        out[i].height += 1;
+                        i
+                    }
+                    None => {
+                        out.push(Rect::new(x, dy, w, 1));
+                        out.len() - 1
+                    }
+                };
+                next.push((x, w, i));
+            }
+            open = next;
+        }
+        out
+    }
+}
+
+pub struct Gfx {
+    out: Out,
+    cache: RefCell<Vec<Option<Cached>>>,
+    /// Canvas output: what `draw` put on screen since the host last took it.
+    placed: RefCell<Vec<Placed>>,
+    versions: Cell<u64>,
 }
 
 /// Cache slots: each plane's main view and its overview thumbnail, then jump mode's magnifier. The lightbox's tiles
@@ -299,11 +173,6 @@ pub const LIGHTBOX_SLOT: usize = SLOTS;
 
 pub fn slot(plane: Plane, thumbnail: bool) -> usize {
     plane.index() * 2 + thumbnail as usize
-}
-
-pub struct Gfx {
-    picker: Picker,
-    cache: RefCell<Vec<Option<Cached>>>,
 }
 
 /// Where a slice goes inside a pane: the cell rectangle of the image, and the image content within it (pixels).
@@ -427,20 +296,6 @@ pub fn to_image(r: &Raster) -> RgbImage {
     img
 }
 
-/// Encode `img` to fill `size` cells: iTerm2 images sized in cells, others through ratatui-image. `in_place`: drawn
-/// over an image of the same size and place, so the erase prefix is dropped (see `without_erase`).
-fn protocol(picker: &Picker, img: RgbImage, size: Size, in_place: bool) -> Option<Protocol> {
-    let proto = if picker.protocol_type() == ProtocolType::Iterm2 {
-        iterm2_in_cells(&img, size, picker.tmux_detected(), !in_place)
-    } else {
-        picker
-            .new_protocol(DynamicImage::ImageRgb8(img), size, Resize::Fit(None))
-            .map(|p| if in_place { without_erase(p) } else { p })
-            .map_err(|e| e.to_string())
-    };
-    proto.inspect_err(|e| tracing::warn!("image encoding failed: {e}")).ok()
-}
-
 /// One image to draw: where (cells), its canvas (pixels, exactly `rect` × font size), which slice region it shows,
 /// and the display state.
 pub struct Job<'a> {
@@ -469,22 +324,80 @@ pub struct Job<'a> {
 }
 
 impl Gfx {
+    fn with(out: Out) -> Self {
+        Gfx {
+            out,
+            cache: RefCell::new((0..SLOTS).map(|_| None).collect()),
+            placed: RefCell::new(Vec::new()),
+            versions: Cell::new(0),
+        }
+    }
+
+    /// Images through a terminal graphics protocol.
+    #[cfg(feature = "tui")]
     pub fn new(picker: Picker) -> Self {
-        Gfx { picker, cache: RefCell::new((0..SLOTS).map(|_| None).collect()) }
+        Self::with(Out::Term(picker))
+    }
+
+    /// Images on canvases a host lays over the text grid; `font`: a cell's size in (device) pixels.
+    pub fn canvas(font: (u16, u16)) -> Self {
+        Self::with(Out::Canvas(Cell::new(font)))
+    }
+
+    #[cfg(feature = "tui")]
+    fn picker(&self) -> Option<&Picker> {
+        match &self.out {
+            Out::Term(p) => Some(p),
+            Out::Canvas(_) => None,
+        }
     }
 
     pub fn name(&self) -> &'static str {
-        protocol_name(self.picker.protocol_type())
+        match &self.out {
+            #[cfg(feature = "tui")]
+            Out::Term(p) => protocol_name(p.protocol_type()),
+            Out::Canvas(_) => "canvas",
+        }
     }
 
     pub fn font(&self) -> (u16, u16) {
-        let f = self.picker.font_size();
-        (f.width, f.height)
+        match &self.out {
+            #[cfg(feature = "tui")]
+            Out::Term(p) => {
+                let f = p.font_size();
+                (f.width, f.height)
+            }
+            Out::Canvas(f) => f.get(),
+        }
+    }
+
+    /// Whether images hide text drawn over them later in the frame. A terminal draws its images on top of the text, so
+    /// a view an open menu overlaps can't use them; a canvas host cuts the covered cells out (`Placed::covered`).
+    pub fn hides_text(&self) -> bool {
+        match &self.out {
+            #[cfg(feature = "tui")]
+            Out::Term(_) => true,
+            Out::Canvas(_) => false,
+        }
+    }
+
+    /// A canvas output's new cell size (the page was zoomed or resized); every image is made again.
+    pub fn set_font(&self, font: (u16, u16)) {
+        if let Out::Canvas(f) = &self.out
+            && f.replace(font) != font
+        {
+            self.invalidate();
+        }
     }
 
     /// Forget all encoded images (after a full terminal clear they must be sent again anyway).
     pub fn invalidate(&self) {
         self.cache.borrow_mut().iter_mut().for_each(|c| *c = None);
+    }
+
+    /// Canvas output: the images drawn since the last call, in drawing order (later ones on top).
+    pub fn take_placed(&self) -> Vec<Placed> {
+        std::mem::take(&mut *self.placed.borrow_mut())
     }
 
     fn key(j: &Job) -> Key {
@@ -507,10 +420,8 @@ impl Gfx {
         }
     }
 
-    /// `in_place`: the slot already shows an image of the same size at the same place, so the new one can be drawn
-    /// straight over it (see `without_erase`).
-    fn encode(picker: &Picker, j: &Job, in_place: bool) -> Option<Protocol> {
-        let fs = picker.font_size();
+    /// Paint a job's slice at its canvas size, with its layers and marks.
+    fn render(j: &Job, font_w: u16) -> RgbImage {
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
         let overlay = (!j.layers.is_empty() || !j.base_style.is_plain()).then_some(Overlay {
@@ -526,28 +437,19 @@ impl Gfx {
         let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
         let cross_colors = Some(j.cmap.cross_colors(j.plane, j.plane_colors));
         let marks = Marks { cursor: cur, cross_colors, overview: j.overview, jump: j.jump };
-        let img = paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), fs.width);
-        protocol(picker, img, Size::new(j.rect.width, j.rect.height), in_place)
+        paint_with(&s, j.canvas, j.region, look, marks, overlay.as_ref(), font_w)
     }
 
-    /// A finished image (a snapshot) as large as fits in `area`, keeping its proportions: the cells it takes, at the
-    /// top left of `area`, and the encoded image for them.
-    pub fn inline(&self, img: &RgbImage, area: Rect) -> Option<(Rect, Protocol)> {
-        let font = self.font();
-        let p = place(area, font, img.width() as usize, img.height() as usize, 1.0, 1.0)?;
-        let fitted = if (p.dw, p.dh) == img.dimensions() {
-            img.clone()
-        } else {
-            image::imageops::resize(img, p.dw, p.dh, image::imageops::FilterType::Triangle)
-        };
-        // the canvas is exactly the cells' pixels, so no protocol rescales it; the image sits at its top left
-        let mut canvas = RgbImage::new(p.cw, p.ch);
-        image::imageops::replace(&mut canvas, &fitted, 0, 0);
-        let rect = Rect::new(area.x, area.y, p.rect.width, p.rect.height);
-        protocol(&self.picker, canvas, Size::new(rect.width, rect.height), false).map(|pr| (rect, pr))
+    /// A job's image as a terminal protocol. `in_place`: the slot already shows an image of the same size at the
+    /// same place, so the new one can be drawn straight over it (see `without_erase`).
+    #[cfg(feature = "tui")]
+    fn encode_term(picker: &Picker, j: &Job, in_place: bool) -> Option<Encoded> {
+        let img = Self::render(j, picker.font_size().width);
+        protocol(picker, img, Size::new(j.rect.width, j.rect.height), in_place).map(Encoded::Proto)
     }
 
-    /// Encode the images whose content changed (in parallel, a few at a time), then draw every job's image.
+    /// Encode the images whose content changed (in a terminal in parallel, a few at a time), then draw every job's
+    /// image.
     pub fn draw(&self, f: &mut Frame, jobs: &[Job]) {
         // room for every slot asked for (the lightbox's tiles)
         if let Some(top) = jobs.iter().map(|j| j.slot + 1).max() {
@@ -562,82 +464,87 @@ impl Gfx {
             jobs.iter()
                 .filter_map(|j| match &cache[j.slot] {
                     Some(c) if c.key == Self::key(j) => None,
-                    Some(c) => Some((j, c.proto.is_some() && c.key.rect == j.rect)),
+                    Some(c) => Some((j, c.out.is_some() && c.key.rect == j.rect)),
                     None => Some((j, false)),
                 })
                 .collect()
         };
         if !stale.is_empty() {
-            let picker = &self.picker;
-            // a lightbox can change dozens of tiles at once: no more threads than cores
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-            let per = stale.len().div_ceil(threads);
-            let encoded: Vec<(usize, Key, Option<Protocol>)> = std::thread::scope(|sc| {
-                let hs: Vec<_> = stale
-                    .chunks(per)
-                    .map(|part| {
-                        sc.spawn(move || {
-                            part.iter()
-                                .map(|&(j, in_place)| (j.slot, Self::key(j), Self::encode(picker, j, in_place)))
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect();
-                hs.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
-            });
+            let encoded = self.encode_all(&stale);
             let mut cache = self.cache.borrow_mut();
-            for (i, key, proto) in encoded {
-                cache[i] = Some(Cached { key, proto });
+            for (i, key, out) in encoded {
+                let version = self.versions.get() + 1;
+                self.versions.set(version);
+                cache[i] = Some(Cached { key, out, version });
             }
         }
         let cache = self.cache.borrow();
         for j in jobs {
-            if let Some(Cached { proto: Some(proto), .. }) = &cache[j.slot]
-                && proto.size() == Size::new(j.rect.width, j.rect.height)
-            {
-                f.render_widget(Image::new(proto), j.rect);
+            let Some(Cached { out: Some(out), version, .. }) = &cache[j.slot] else { continue };
+            match out {
+                #[cfg(feature = "tui")]
+                Encoded::Proto(proto) => {
+                    if proto.size() == Size::new(j.rect.width, j.rect.height) {
+                        f.render_widget(Image::new(proto), j.rect);
+                    }
+                }
+                Encoded::Image(image) => {
+                    // the cells under the canvas: marked, so that whatever is drawn over them later in the frame (a
+                    // dialog) can be told apart and cut out of the canvas (`Placed::covered`), as a terminal shows
+                    // text drawn over an image's cells instead of the image
+                    let buf = f.buffer_mut();
+                    for y in j.rect.top()..j.rect.bottom() {
+                        for x in j.rect.left()..j.rect.right() {
+                            if let Some(c) = buf.cell_mut((x, y)) {
+                                *c = under_canvas();
+                            }
+                        }
+                    }
+                    self.placed.borrow_mut().push(Placed {
+                        slot: j.slot,
+                        rect: j.rect,
+                        image: image.clone(),
+                        version: *version,
+                    });
+                }
             }
         }
     }
-}
 
-/// The sequence ratatui-image puts before iTerm2 and sixel images to erase their area: blank `w` cells, move down,
-/// for each of `h` rows, then move back up.
-fn erase_seq(esc: &str, size: Size) -> String {
-    if size.height == 1 {
-        format!("{esc}[{}X", size.width)
-    } else {
-        let mut s = format!("{esc}[{}X{esc}[1B", size.width).repeat(size.height as usize);
-        s.push_str(&format!("{esc}[{}A", size.height));
-        s
+    #[cfg(feature = "tui")]
+    fn encode_all(&self, stale: &[(&Job, bool)]) -> Vec<(usize, Key, Option<Encoded>)> {
+        let Out::Term(picker) = &self.out else { return self.encode_each(stale) };
+        // a lightbox can change dozens of tiles at once: no more threads than cores
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let per = stale.len().div_ceil(threads);
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = stale
+                .chunks(per)
+                .map(|part| {
+                    sc.spawn(move || {
+                        part.iter()
+                            .map(|&(j, in_place)| (j.slot, Self::key(j), Self::encode_term(picker, j, in_place)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
+        })
     }
-}
 
-/// An iTerm2 inline image sized in **cells** (`width=cols;height=rows;preserveAspectRatio=0`), not pixels.
-///
-/// ratatui-image gives iTerm2 images a pixel size, computed from the cell size measured at startup. If the font size
-/// changes later (VS Code zoom, a resize that changes the font), such an image no longer matches its cells. Too
-/// small leaves cells blank; too big runs past the bottom and the terminal scrolls everything ratatui has drawn. In
-/// cells, the terminal always fits the image exactly into the rectangle voxbox laid out. At worst it is rescaled
-/// until the next start.
-fn iterm2_in_cells(img: &RgbImage, size: Size, is_tmux: bool, erase: bool) -> Result<Protocol, String> {
-    let png = terminal_png(img)?;
-    let (start, esc, end) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b", "\x1b\\") } else { ("", "\x1b", "") };
-    let mut data = String::with_capacity(png.len() * 4 / 3 + 128);
-    data.push_str(start);
-    if erase {
-        data.push_str(&erase_seq(esc, size));
+    #[cfg(not(feature = "tui"))]
+    fn encode_all(&self, stale: &[(&Job, bool)]) -> Vec<(usize, Key, Option<Encoded>)> {
+        self.encode_each(stale)
     }
-    data.push_str(&format!(
-        "{esc}]1337;File=inline=1;size={};width={};height={};preserveAspectRatio=0;doNotMoveCursor=1:",
-        png.len(),
-        size.width,
-        size.height
-    ));
-    data.push_str(&base64_simd::STANDARD.encode_to_string(&png));
-    data.push('\x07');
-    data.push_str(end);
-    Ok(Protocol::ITerm2(Iterm2 { data, size, is_tmux }))
+
+    /// One after another, as canvas images (the browser has no threads, and copying pixels is quick).
+    fn encode_each(&self, stale: &[(&Job, bool)]) -> Vec<(usize, Key, Option<Encoded>)> {
+        let font_w = self.font().0;
+        stale
+            .iter()
+            .map(|&(j, _)| (j.slot, Self::key(j), Some(Encoded::Image(Arc::new(Self::render(j, font_w))))))
+            .collect()
+    }
 }
 
 /// `img` as a PNG to send to the terminal: as small as reasonably quick to make, since every byte goes through the
@@ -661,54 +568,9 @@ pub fn terminal_png(img: &RgbImage) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
-/// Drop the "erase the area" prefix ratatui-image puts before iTerm2 and sixel images.
-///
-/// Erasing first is right when an image lands on cells that held text. But when a slice replaces a slice of the same
-/// size, terminals that decode images asynchronously (VS Code's xterm.js) show the erased, empty cells for a frame or
-/// two before the new image arrives: a black flash on every step. Our images are opaque and cover their whole area,
-/// so drawing straight over the previous one is enough. If the prefix isn't exactly what we expect (a different
-/// ratatui-image version), the image is left untouched.
-pub fn without_erase(proto: Protocol) -> Protocol {
-    fn strip(data: &mut String, size: Size, is_tmux: bool) {
-        let (start, esc) = if is_tmux { ("\x1bPtmux;", "\x1b\x1b") } else { ("", "\x1b") };
-        let erase = format!("{start}{}", erase_seq(esc, size));
-        if let Some(rest) = data.strip_prefix(&erase) {
-            *data = format!("{start}{rest}");
-        }
-    }
-    match proto {
-        Protocol::ITerm2(mut p) => {
-            strip(&mut p.data, p.size, p.is_tmux);
-            Protocol::ITerm2(p)
-        }
-        Protocol::Sixel(mut p) => {
-            strip(&mut p.data, p.size, p.is_tmux);
-            Protocol::Sixel(p)
-        }
-        other => other,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn detection_asks_for_kitty_compression() {
-        // without it, every kitty slice goes out as raw RGBA: several MB per step, slow through tmux
-        assert!(query_options().kitty_compression);
-    }
-
-    #[test]
-    fn no_images_without_a_reported_cell_size() {
-        // ratatui-image falls back to half blocks with a guessed cell size; images sized from it would not fit
-        assert_eq!(unanswered(&[]), Some("terminal did not answer the graphics query"));
-        assert_eq!(
-            unanswered(&[Capability::Sixel, Capability::CellSize(None)]),
-            Some("terminal did not report its cell size in pixels")
-        );
-        assert_eq!(unanswered(&[Capability::Kitty, Capability::CellSize(Some((9, 18)))]), None);
-    }
 
     #[test]
     fn terminal_pngs_are_greyscale_when_the_image_is_grey() {
@@ -733,18 +595,22 @@ mod tests {
     }
 
     #[test]
-    fn xtversion_answers() {
-        assert_eq!(parse_xtversion(b"\x1bP>|xterm.js(5.6.0)\x1b\\\x1b[0n").as_deref(), Some("xterm.js(5.6.0)"));
-        assert_eq!(parse_xtversion(b"junk\x1bP>|kitty(0.39.1)\x1b\\\x1b[0n").as_deref(), Some("kitty(0.39.1)"));
-        assert_eq!(parse_xtversion(b"\x1b[0n"), None);
-    }
-
-    #[test]
-    fn only_placeholder_terminals_get_kitty() {
-        // VS Code (xterm.js) answers the kitty query "OK" but draws placeholders as boxes
-        assert!(kitty_placeholders("kitty(0.39.1)"));
-        assert!(kitty_placeholders("ghostty 1.2.0"));
-        assert!(!kitty_placeholders("xterm.js(5.6.0)"));
-        assert!(!kitty_placeholders("WezTerm 20240203-110809-5046fc22"));
+    fn canvas_images_know_what_is_drawn_over_them() {
+        let area = Rect::new(0, 0, 12, 8);
+        let mut buf = Buffer::empty(area);
+        let rect = Rect::new(2, 1, 8, 6);
+        for y in rect.top()..rect.bottom() {
+            for x in rect.left()..rect.right() {
+                buf[(x, y)] = under_canvas();
+            }
+        }
+        let placed = Placed { slot: 0, rect, image: Arc::new(RgbImage::new(1, 1)), version: 1 };
+        assert!(placed.covered(&buf).is_empty(), "nothing over it yet");
+        // a dialog over its lower right corner, reaching past the image (rows 3-5, columns 6-10)
+        ratatui::widgets::Widget::render(ratatui::widgets::Clear, Rect::new(6, 3, 5, 3), &mut buf);
+        assert_eq!(placed.covered(&buf), vec![Rect::new(4, 2, 4, 3)], "one rectangle, relative to the image");
+        // and one letter written over its top left
+        buf[(2, 1)].set_symbol("x");
+        assert_eq!(placed.covered(&buf), vec![Rect::new(0, 0, 1, 1), Rect::new(4, 2, 4, 3)]);
     }
 }

@@ -115,17 +115,17 @@ pub fn find(image: &Path, nt: usize) -> Option<Gradients> {
     let stem = sidecar::stem(image)?;
     let dir = image.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let (bval, bvec) = (dir.join(format!("{stem}.bval")), dir.join(format!("{stem}.bvec")));
-    if !bval.is_file() && !bvec.is_file() {
+    if !crate::vfs::is_file(&bval) && !crate::vfs::is_file(&bvec) {
         return None;
     }
     let mut errors = Vec::new();
     let mut sources = Vec::new();
     // read one file: its values if it parses and has one entry per volume
     let mut read = |p: &Path, what: &str, parse: &dyn Fn(&str) -> Result<usize, String>| -> bool {
-        if !p.is_file() {
+        if !crate::vfs::is_file(p) {
             return false;
         }
-        match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
+        match crate::vfs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
             Ok(n) if n == nt => {
                 sources.push(p.to_path_buf());
                 true

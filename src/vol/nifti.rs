@@ -1,7 +1,6 @@
 //! NIfTI-1 / NIfTI-2 (and plain Analyze 7.5) reading: `.nii`, `.hdr` + `.img` pairs, any of them gzipped.
 //! Gzip is detected from the file's magic bytes, not its name.
 
-use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -386,7 +385,7 @@ impl<R: Read> Read for Counting<R> {
 }
 
 fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
-    let f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let f = crate::vfs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut br = BufReader::with_capacity(1 << 20, Counting { inner: f, n: counter.clone() });
     let gz = br.fill_buf().map_err(|e| format!("{}: {e}", path.display()))?.starts_with(&[0x1f, 0x8b]);
     Ok(if gz { Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(br))) } else { Box::new(br) })
@@ -422,7 +421,7 @@ fn first_existing(base: &str, ext: &str, prefer_gz: bool) -> Option<PathBuf> {
         .into_iter()
         .chain([format!("{base}{upper}"), format!("{base}{upper}.gz")])
         .map(PathBuf::from)
-        .find(|p| p.is_file())
+        .find(|p| crate::vfs::is_file(p))
 }
 
 /// Header file and (for pairs) image file for a path the user gave.
@@ -443,7 +442,7 @@ pub fn resolve(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
 /// Total on-disk size of the file(s) behind `path`, for progress.
 pub fn disk_size(path: &Path) -> u64 {
     match resolve(path) {
-        Ok((h, i)) => [Some(h), i].into_iter().flatten().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum(),
+        Ok((h, i)) => [Some(h), i].into_iter().flatten().filter_map(|p| crate::vfs::len(&p)).sum(),
         Err(_) => 0,
     }
 }

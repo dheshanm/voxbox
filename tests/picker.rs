@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use voxbox::app::{App, Purpose, Row, Tab, absolute};
+use voxbox::app::{App, Device, Purpose, Row, Tab, absolute};
 use voxbox::files::Entry;
 use voxbox::load::{Loading, Msg};
 use voxbox::render::cmap::ColorMode;
@@ -66,6 +66,8 @@ fn rows(a: &App) -> Vec<String> {
         .iter()
         .map(|r| match r {
             Row::Parent => "../".to_string(),
+            Row::Device(Device::Files) => "[files]".to_string(),
+            Row::Device(Device::Folder) => "[folder]".to_string(),
             Row::Entry(i) if entries[*i].is_dir => format!("{}/", entries[*i].name),
             Row::Entry(i) => entries[*i].name.clone(),
         })
@@ -163,7 +165,7 @@ fn escape_from_a_cold_open_leaves_a_hint() {
     press(&mut a, "Esc");
     assert!(a.picker.is_none() && !a.quit);
     let text = frame(&a, 100, 20);
-    assert!(text.contains("no file open") && text.contains("open a file"), "{text}");
+    assert!(text.contains("NIfTI, Analyze and MGH viewer") && text.contains("open a file"), "{text}");
     press(&mut a, "o");
     assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
     press(&mut a, "Esc q");
@@ -527,4 +529,69 @@ fn a_colour_table_is_one_file_so_space_is_typed() {
     let p = a.picker.as_ref().unwrap();
     assert_eq!((p.query.as_str(), p.marked.len()), (" ", 0));
     assert!(!frame(&a, 100, 16).contains("mark"));
+}
+
+// ---- files from the user's computer (the browser) ----
+
+#[test]
+fn the_browser_offers_the_computers_files_first() {
+    let (_d, root) = study();
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.device_files = true;
+    a.browse_dir = Some(root.clone());
+    a.open_picker(Purpose::Open);
+    list(&mut a);
+    let r = rows(&a);
+    assert_eq!(&r[..3], ["[files]", "[folder]", "../"], "{r:?}");
+    // the listing selects the first entry, as without these rows
+    assert_eq!(sel_name(&a), r[3], "{r:?}");
+    assert!(frame(&a, 100, 30).contains("files from this computer"));
+    // choosing one asks the host for its chooser; the picker stays for what comes back
+    select(&mut a, "[folder]");
+    press(&mut a, "Enter");
+    assert_eq!(a.want_device, Some(Device::Folder));
+    assert!(a.picker.is_some());
+    // a colour table is one file: no folder row
+    a.picker.as_mut().unwrap().purpose = Purpose::Lut(0);
+    assert_eq!(rows(&a)[..2], ["[files]", "../"]);
+    // the terminal has no such rows
+    a.device_files = false;
+    assert_eq!(rows(&a)[0], "../");
+}
+
+#[test]
+fn files_from_the_computer_go_where_the_picker_would_put_them() {
+    let root = Path::new("/picker-device-test");
+    for f in ["a.nii", "sub/b.nii.gz", "notes.txt"] {
+        voxbox::vfs::insert(root.join(f), b"".to_vec());
+    }
+    // nothing open, no picker: dropped files open, all of them in the session, the first one shown
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.on_device_files(&[root.to_string_lossy()]);
+    assert_eq!(a.files, vec![root.join("a.nii"), root.join("sub/b.nii.gz")]);
+    assert_eq!(a.want, Some(0));
+    assert_eq!(a.browse_dir.as_deref(), Some(root));
+    // opening more from the picker appends them (an image already there is not added twice)
+    a.open_picker(Purpose::Open);
+    a.want = None;
+    a.on_device_files(&["/picker-device-test/sub/b.nii.gz", "/picker-device-test/c.nii"]);
+    assert!(a.picker.is_none(), "chosen: the picker closes");
+    assert_eq!(a.files.len(), 2, "c.nii isn't there, b.nii.gz is: {:?}", a.files);
+    assert!(a.flash.as_ref().is_some_and(|f| f.error && f.text.contains("c.nii")), "the missing one is reported");
+    // adding layers, they become layers
+    a.open_picker(Purpose::AddLayer);
+    a.on_device_files(&[root.join("a.nii").to_string_lossy(), root.join("sub").to_string_lossy()]);
+    let added: Vec<PathBuf> = a.begin_layer_loads().into_iter().map(|(p, _)| p).collect();
+    assert_eq!(added, vec![root.join("a.nii"), root.join("sub/b.nii.gz")]);
+    // a colour table among no tables: the picker says why and stays open
+    a.open_picker(Purpose::Lut(0));
+    a.on_device_files(&[root.join("a.nii").to_string_lossy()]);
+    let p = a.picker.as_ref().expect("still open");
+    assert!(p.note.as_ref().is_some_and(|(t, err)| *err && t.contains("colour table")), "{:?}", p.note);
+    // nothing usable, no picker: the footer says so
+    a.picker = None;
+    a.flash = None;
+    a.on_device_files(&[root.join("notes.txt").to_string_lossy()]);
+    assert!(a.flash.as_ref().is_some_and(|f| f.error), "an error message");
+    voxbox::vfs::remove_under(root);
 }

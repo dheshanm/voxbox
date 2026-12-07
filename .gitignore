@@ -2,3 +2,5 @@
 *.snap.new
 /scratch
 /.claude
+/web/target
+/web/dist

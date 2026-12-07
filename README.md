@@ -86,6 +86,11 @@ scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/.local/bin/
 Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxbox --man` (see the
 [guide](docs/GUIDE.md#shell-completions-and-man-page)).
 
+### In a browser
+
+The same viewer also builds as a static web page: drop files or a folder on it, and they are read in the browser tab
+and never uploaded. See [web/README.md](web/README.md) to build and host it.
+
 ## Usage
 
 ```sh

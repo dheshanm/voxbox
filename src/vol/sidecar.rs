@@ -49,7 +49,7 @@ fn search_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut up = Vec::new();
     for d in dir.ancestors().take(MAX_UP + 1) {
         up.push(d.to_path_buf());
-        if d.join("dataset_description.json").is_file() {
+        if crate::vfs::is_file(&d.join("dataset_description.json")) {
             up.reverse();
             return up;
         }
@@ -66,21 +66,23 @@ pub fn find(image: &Path) -> Option<Sidecar> {
     let mut out = Sidecar::default();
     let mut keys_origin: Vec<(String, usize)> = Vec::new();
     for d in search_dirs(&dir) {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = crate::vfs::read_dir(&d) else { continue };
         let mut cands: Vec<(usize, PathBuf)> = rd
-            .flatten()
-            .map(|e| e.path())
+            .into_iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.path)
             .filter_map(|p| {
                 let name = p.file_name()?.to_string_lossy().to_string();
                 let s = name.strip_suffix(".json")?;
                 let (je, js) = entities(s);
-                (js == suffix && je.iter().all(|e| ents.contains(e)) && p.is_file()).then_some((je.len(), p))
+                (js == suffix && je.iter().all(|e| ents.contains(e)) && crate::vfs::is_file(&p))
+                    .then_some((je.len(), p))
             })
             .collect();
         // within a directory, fewer entities = more general = applied first
         cands.sort();
         for (_, p) in cands {
-            match std::fs::read_to_string(&p)
+            match crate::vfs::read_to_string(&p)
                 .map_err(|e| e.to_string())
                 .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
             {

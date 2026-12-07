@@ -19,7 +19,7 @@ panels, working through many files, and scripting.
 ## Opening files
 
 ```sh
-voxbox                                  # no file: start in the file browser
+voxbox                                  # no file: the welcome screen (o opens the file browser)
 voxbox sub-01_T1w.nii.gz                 # one image
 voxbox sub-*/anat/*T1w.nii.gz            # several: the shell expands the glob
 voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
@@ -30,7 +30,7 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hd
   index, so you compare the same spot in every file. The header shows which file this is (`[3/12]`).
 - `o` opens the file picker. With several files it lists them: type to filter (every word must appear in the path,
   case ignored), `↑↓` to choose, `Enter` to open. `Tab` switches to the **file browser** (where `o` starts with a
-  single file, and where `voxbox` without arguments starts):
+  single file, or none):
   - it shows one folder at a time — its subfolders and images — read in the background, so a slow network disk
     doesn't freeze the viewer. It opens in the folder you last chose a file from, else the current file's;
   - type to filter the folder (start with `.` to see hidden entries); `→` or `Enter` goes into a folder, `←` (or

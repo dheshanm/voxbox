@@ -11,7 +11,7 @@ use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, Key
 use crossterm::execute;
 use tracing_subscriber::EnvFilter;
 
-use voxbox::app::{App, Purpose, Settle};
+use voxbox::app::{App, Settle};
 use voxbox::cli::{Args, Colors};
 use voxbox::render::gfx;
 
@@ -88,12 +88,8 @@ fn run(args: Args) -> Result<()> {
     // NO_COLOR (no-color.org): chrome in the terminal's own colours; the images keep theirs
     voxbox::ui::theme::set_plain(std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()));
     let mut app = App::new(String::new(), args.color.mode(), args.cell_aspect.clamp(0.5, 4.0));
-    let cold = files.is_empty();
+    // nothing given: the welcome screen (`o` opens the file browser), with the menus at hand
     app.set_files(files);
-    // nothing given: start in the file browser
-    if cold {
-        app.open_picker(Purpose::Open);
-    }
     // one channel for every load: the loader threads send on clones of `tx`, so `rx` never disconnects
     let (tx, rx) = unbounded();
     let start_load = |app: &mut App| {

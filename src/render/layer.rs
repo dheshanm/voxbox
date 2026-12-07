@@ -436,7 +436,7 @@ pub struct Lut {
 impl Lut {
     /// Read a FreeSurfer colour table (`idx name R G B A`, 0–255) or an FSLeyes `.lut` (`idx r g b name`, 0–1).
     pub fn read(path: &Path) -> Result<Lut, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = crate::vfs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut lut = Lut::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         lut.source = Some(path.to_path_buf());
         Ok(lut)

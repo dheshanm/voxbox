@@ -2,7 +2,7 @@
 //! the same `Action`, carried out by `App::act`. The menus are a table of them (`MENUS`), each shown with its key so
 //! that a click teaches the shortcut.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crate::input::{KeyCode, KeyEvent};
 
 /// Something the viewer can do from anywhere (not tied to a panel's focus).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -404,3 +404,57 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     assert!(!a.show_about);
     assert_eq!(a.cursor, cursor);
 }
+
+// ---- menus over the picker ----
+
+#[test]
+fn the_menus_open_over_the_picker() {
+    let mut a = app();
+    a.open_picker(voxbox::app::Purpose::Open);
+    // F10 opens the menus, and Esc goes back to the picker as it was
+    key(&mut a, KeyCode::F(10));
+    assert!(a.menu.is_some() && a.picker.is_some());
+    let text = frame(&a, 120, 40);
+    assert!(text.contains("Open…"), "the dropdown is drawn over the picker:\n{text}");
+    key(&mut a, KeyCode::Esc);
+    assert!(a.menu.is_none() && a.picker.is_some());
+    // keys still go to the picker
+    key(&mut a, KeyCode::Char('x'));
+    assert_eq!(a.picker.as_ref().unwrap().query, "x");
+    // a click on a title opens its menu; a row does what it does (Help → About, over the picker)
+    frame(&a, 120, 40);
+    let (x, y) = title(&a, "Help");
+    click(&mut a, x, y);
+    assert!(a.menu.is_some(), "clicking the menubar works over the picker");
+    frame(&a, 120, 40);
+    let (x, y) = row(&a, "About voxbox");
+    click(&mut a, x, y);
+    assert!(a.show_about && a.picker.is_some());
+    // closing About leaves the picker
+    key(&mut a, KeyCode::Esc);
+    assert!(!a.show_about && a.picker.is_some());
+}
+
+#[test]
+fn the_welcome_screen_has_the_menus_and_its_keys_are_buttons() {
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.show_menu = true;
+    let text = frame(&a, 120, 40);
+    // (the box's choices are spaced `key  words`; the footer's hints `key words`)
+    assert!(text.contains("o  open a file") && text.contains("F10  menus") && text.contains("q  quit"), "{text}");
+    assert!(!text.contains("drop them"), "the terminal can't take dropped files");
+    // F10 in the box is a button
+    let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("F10  menus")).unwrap();
+    let x = line[..line.find("F10  menus").unwrap()].chars().count() as u16;
+    click(&mut a, x, y as u16);
+    assert!(a.menu.is_some(), "the F10 button opens the menus");
+    key(&mut a, KeyCode::Esc);
+    // the browser's: dropping, nothing uploaded, no quit
+    a.device_files = true;
+    let text = frame(&a, 120, 40);
+    assert!(text.contains("open files or a folder") && text.contains("drop them anywhere"), "{text}");
+    assert!(text.contains("nothing is uploaded") && !text.contains("q  quit"), "{text}");
+    // the picker over it hides it (its box is smaller, and the welcome box's edges would show round it)
+    a.open_picker(voxbox::app::Purpose::Open);
+    assert!(!frame(&a, 120, 40).contains("drop them anywhere"));
+}

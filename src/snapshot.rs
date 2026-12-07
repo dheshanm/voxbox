@@ -11,17 +11,24 @@
 //! A lightbox (`--snapshot …:lightbox`, or `S` in the lightbox view) is a grid of evenly spaced slices of one plane,
 //! each drawn as `--snapshot` draws one, with its slice number in its corner.
 
+#[cfg(feature = "tui")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use image::RgbImage;
+#[cfg(feature = "tui")]
 use ratatui::layout::Rect;
+#[cfg(feature = "tui")]
 use ratatui::style::Color;
 
 use crate::app::App;
 use crate::render::Plane;
+#[cfg(feature = "tui")]
 use crate::render::cmap::{self, ColorMode};
-use crate::render::gfx::{self, Gfx, Look, Marks};
+#[cfg(feature = "tui")]
+use crate::render::gfx::Gfx;
+use crate::render::gfx::{self, Look, Marks};
+#[cfg(feature = "tui")]
 use crate::render::halfblock;
 use crate::render::layer::Overlay;
 use crate::render::lightbox;
@@ -430,11 +437,11 @@ pub fn lightbox_name(stem: &str, plane: Plane, t: Option<usize>) -> String {
 /// `dir/name`, or `name-2`, `name-3`, … before the extension if that exists already.
 pub fn free_path(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
-    if !first.exists() {
+    if !crate::vfs::exists(&first) {
         return first;
     }
     let (base, ext) = name.rsplit_once('.').map_or((name, String::new()), |(b, e)| (b, format!(".{e}")));
-    (2..).map(|i| dir.join(format!("{base}-{i}{ext}"))).find(|p| !p.exists()).expect("some name is free")
+    (2..).map(|i| dir.join(format!("{base}-{i}{ext}"))).find(|p| !crate::vfs::exists(p)).expect("some name is free")
 }
 
 pub fn png(img: &RgbImage) -> Result<Vec<u8>, String> {
@@ -445,14 +452,11 @@ pub fn png(img: &RgbImage) -> Result<Vec<u8>, String> {
 
 /// Write `img` as a PNG, making the directories it goes in.
 pub fn save(img: &RgbImage, path: &Path) -> Result<(), String> {
-    let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(err)?;
-    }
-    std::fs::write(path, png(img)?).map_err(err)
+    crate::vfs::write(path, png(img)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Draws snapshots (`--snapshot -`) in the terminal, below the shell prompt, where they stay in the scrollback.
+#[cfg(feature = "tui")]
 pub struct Printer {
     /// The terminal's image protocol, if it has one; otherwise half blocks.
     pub gfx: Option<Gfx>,
@@ -461,6 +465,7 @@ pub struct Printer {
     pub cell_aspect: f64,
 }
 
+#[cfg(feature = "tui")]
 impl Printer {
     /// The cells an image may take (as `print` leaves them) and their height / width, if the terminal says.
     pub fn area(&self) -> Option<((u16, u16), f64)> {
@@ -514,6 +519,7 @@ impl Printer {
 
 /// `img` resized to fit `area` as half blocks (two pixels per cell, each `cell_aspect / 2` times as tall as wide):
 /// the cells it takes, at the top left of `area`, and their pixels.
+#[cfg(feature = "tui")]
 fn half_blocks(img: &RgbImage, area: Rect, cell_aspect: f64, mode: ColorMode) -> (Rect, Vec<Option<Color>>) {
     let pa = cell_aspect / 2.0;
     let (iw, ih) = (img.width().max(1) as f64, img.height().max(1) as f64);

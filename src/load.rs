@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 use crossbeam_channel::Sender;
 
@@ -36,7 +36,7 @@ impl Loading {
     }
 }
 
-/// Read `path` on a background thread; the result arrives on `tx`, tagged with `id`.
+/// Read `path` on a background thread (in the browser: before returning); the result arrives on `tx`, tagged with `id`.
 pub fn start(path: PathBuf, id: u64, tx: Sender<Msg>) -> Loading {
     spawn(path, tx, move |r| match r {
         Ok(v) => Msg::Loaded(id, v),
@@ -54,13 +54,21 @@ pub fn start_layer(path: PathBuf, id: u64, tx: Sender<Msg>) -> Loading {
 
 /// List `dir` on a background thread (a network mount can take a while); the result arrives on `tx` as `Listed`.
 pub fn start_listing(dir: PathBuf, id: u64, tx: Sender<Msg>) {
-    std::thread::Builder::new()
-        .name("list".into())
-        .spawn(move || {
-            let r = crate::files::list_dir(&dir);
-            let _ = tx.send(Msg::Listed(id, dir, r));
-        })
-        .expect("spawn listing thread");
+    background("list", move || {
+        let r = crate::files::list_dir(&dir);
+        let _ = tx.send(Msg::Listed(id, dir, r));
+    });
+}
+
+/// Run `f` on a thread of its own; in the browser (no threads) right away, before returning.
+fn background(name: &str, f: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::Builder::new().name(name.into()).spawn(f).unwrap_or_else(|e| panic!("spawn {name} thread: {e}"));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        f();
+    }
 }
 
 fn spawn(
@@ -71,22 +79,20 @@ fn spawn(
     let read = Arc::new(AtomicU64::new(0));
     let total = nifti::disk_size(&path);
     let counter = read.clone();
-    std::thread::Builder::new()
-        .name("load".into())
-        .spawn(move || {
-            let t0 = Instant::now();
-            let r = match Volume::open(&path, &counter) {
-                Ok(v) => {
-                    tracing::info!("loaded {} in {:.2?}", path.display(), t0.elapsed());
-                    Ok(Box::new(v))
-                }
-                Err(e) => {
-                    tracing::error!("{e}");
-                    Err(e)
-                }
-            };
-            let _ = tx.send(wrap(r));
-        })
-        .expect("spawn loader thread");
-    Loading { read, total, started: Instant::now() }
+    let started = Instant::now();
+    background("load", move || {
+        let t0 = Instant::now();
+        let r = match Volume::open(&path, &counter) {
+            Ok(v) => {
+                tracing::info!("loaded {} in {:.2?}", path.display(), t0.elapsed());
+                Ok(Box::new(v))
+            }
+            Err(e) => {
+                tracing::error!("{e}");
+                Err(e)
+            }
+        };
+        let _ = tx.send(wrap(r));
+    });
+    Loading { read, total, started }
 }

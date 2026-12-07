@@ -17,7 +17,7 @@ use crate::render::layer::{Kind, LayerSpec};
 pub struct Args {
     /// Images to open (.nii, .nii.gz, .hdr, .img), directories (searched recursively) or quoted globs
     /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one. With none,
-    /// voxbox starts in a file browser.
+    /// voxbox starts on its welcome screen (`o` opens a file browser).
     #[arg(value_name = "FILE", value_hint = clap::ValueHint::AnyPath)]
     pub files: Vec<PathBuf>,
 

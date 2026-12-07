@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::vfs;
+
 /// Stop collecting after this many files (a typo like `/` should not walk the whole disk).
 pub const MAX_FILES: usize = 20_000;
 
@@ -36,24 +38,30 @@ pub fn tilde(s: &str) -> PathBuf {
     }
 }
 
+fn is_symlink(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink())
+}
+
 fn hidden(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
 /// Images under `dir`, recursively, sorted per directory, at most `MAX_FILES` in `out`.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| !hidden(p)).collect();
-    entries.sort();
-    for p in entries {
+    let Ok(rd) = vfs::read_dir(dir) else { return };
+    let mut entries: Vec<vfs::DirEntry> = rd.into_iter().filter(|e| !hidden(&e.path)).collect();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    for e in entries {
         if out.len() >= MAX_FILES {
             return;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
-        if meta.is_dir() {
-            walk(&p, out);
-        } else if is_image(&p) && p.is_file() {
-            out.push(p);
+        // symlinked directories are not followed (a link back up would loop)
+        if e.is_dir {
+            if !is_symlink(&e.path) {
+                walk(&e.path, out);
+            }
+        } else if is_image(&e.path) && vfs::is_file(&e.path) {
+            out.push(e.path);
         }
     }
 }
@@ -66,21 +74,24 @@ pub fn expand(arg: &str) -> Result<Vec<PathBuf>, String> {
     }
     let p = tilde(arg);
     let mut out = Vec::new();
-    if p.is_dir() {
+    if vfs::is_dir(&p) {
         walk(&p, &mut out);
         if out.is_empty() {
             return Err(format!("{arg}: no NIfTI files in this directory"));
         }
-    } else if p.is_file() {
+    } else if vfs::is_file(&p) {
         out.push(p);
     } else if is_glob(arg) {
         let pattern = p.to_string_lossy();
-        let paths = glob::glob(&pattern).map_err(|e| format!("{arg}: bad pattern ({})", e.msg))?;
-        for m in paths.flatten() {
+        let paths: Vec<PathBuf> = match vfs::glob(&pattern) {
+            Some(r) => r.map_err(|e| format!("{arg}: bad pattern ({e})"))?,
+            None => glob::glob(&pattern).map_err(|e| format!("{arg}: bad pattern ({})", e.msg))?.flatten().collect(),
+        };
+        for m in paths {
             if out.len() >= MAX_FILES {
                 break;
             }
-            if m.is_dir() {
+            if vfs::is_dir(&m) {
                 walk(&m, &mut out);
             } else if is_image(&m) {
                 out.push(m);
@@ -128,17 +139,12 @@ impl Entry {
 /// name ignoring case. Only symlinks are followed (to tell a linked directory from a file), so a large directory on a
 /// slow disk costs one directory read and no per-file metadata.
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let rd = vfs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out: Vec<Entry> = rd
-        .flatten()
+        .into_iter()
         .map(|e| {
-            let path = e.path();
-            let is_dir = match e.file_type() {
-                Ok(t) if t.is_symlink() => path.is_dir(),
-                Ok(t) => t.is_dir(),
-                Err(_) => path.is_dir(),
-            };
-            Entry { name: e.file_name().to_string_lossy().into_owned(), path, is_dir }
+            let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Entry { name, path: e.path, is_dir: e.is_dir }
         })
         .collect();
     out.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase(), e.name.clone()));

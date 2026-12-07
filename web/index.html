@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>voxbox</title>
+  <link data-trunk rel="rust" data-wasm-opt="z">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* the text grid fills the window; slices are canvases over it */
+    #grid { position: fixed; inset: 0; }
+    #grid canvas { width: 100% !important; height: 100% !important; display: block; }
+    #overlays { position: fixed; inset: 0; pointer-events: none; }
+    #overlays canvas { position: absolute; display: none; image-rendering: auto; }
+    /* while files are dragged over the page: a box in the viewer's own colours (accent 141, dim 244) */
+    #dropping { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.55); pointer-events: none;
+      font: 15px Menlo, Consolas, "DejaVu Sans Mono", monospace; color: #808080; }
+    #dropping div { background: #000; border: 1px solid #af87ff; padding: 8px 24px; }
+    #dropping b { color: #af87ff; font-weight: normal; }
+    body.dragging #dropping { display: flex; }
+  </style>
+</head>
+<body>
+  <div id="grid"></div>
+  <div id="overlays"></div>
+  <div id="dropping"><div><b>drop</b> to open · nothing is uploaded</div></div>
+  <input id="files" type="file" multiple hidden>
+  <input id="folder" type="file" webkitdirectory hidden>
+  <script>
+    // Files dropped, or chosen in the browser's file chooser, are read here and handed to voxbox (`voxbox_add` per
+    // file, then `voxbox_open` with the paths: files, or folders it searches). Paths keep the folder layout, so
+    // sidecars are found. voxbox opens the chooser itself (`voxbox_choose`) from its picker's "from this computer"
+    // rows; what is chosen goes where the picker would put it (open, add as layers, colour table).
+    const ready = () => typeof window.voxbox_open === "function";
+
+    async function hand(files, roots) {
+      if (!ready()) return;
+      for (const [path, file] of files) {
+        window.voxbox_add(path, new Uint8Array(await file.arrayBuffer()));
+      }
+      window.voxbox_open(roots);
+    }
+
+    // a dropped folder, recursively: [fullPath, File] pairs
+    async function walk(entry, out) {
+      if (entry.isFile) {
+        out.push([entry.fullPath, await new Promise((ok, err) => entry.file(ok, err))]);
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        for (;;) {
+          const batch = await new Promise((ok, err) => reader.readEntries(ok, err));
+          if (!batch.length) break;
+          for (const e of batch) await walk(e, out);
+        }
+      }
+    }
+
+    let depth = 0;
+    window.addEventListener("dragenter", e => { e.preventDefault(); depth++; document.body.classList.add("dragging"); });
+    window.addEventListener("dragleave", e => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+    window.addEventListener("dragover", e => e.preventDefault());
+    window.addEventListener("drop", async e => {
+      e.preventDefault();
+      depth = 0;
+      document.body.classList.remove("dragging");
+      // entries must be taken before the first await: the drop's data goes away after the event
+      const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+      const files = [];
+      for (const entry of entries) await walk(entry, files);
+      await hand(files, entries.map(e => e.fullPath));
+    });
+
+    const files = document.getElementById("files"), folder = document.getElementById("folder");
+    window.voxbox_choose = kind => (kind === "folder" ? folder : files).click();
+    files.onchange = async () => {
+      const list = [...files.files].map(f => ["/" + f.name, f]);
+      await hand(list, list.map(([p]) => p));
+      files.value = "";
+    };
+    folder.onchange = async () => {
+      const list = [...folder.files].map(f => ["/" + f.webkitRelativePath, f]);
+      const roots = [...new Set(list.map(([p]) => "/" + p.split("/")[1]))];
+      await hand(list, roots);
+      folder.value = "";
+    };
+  </script>
+</body>
+</html>

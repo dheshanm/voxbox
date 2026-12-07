@@ -99,7 +99,8 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
         Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::header_bg()).fg(theme::header_fg())),
         r,
     );
-    let modal = app.picker.is_some() || app.goto.is_some() || app.jump.is_some() || app.show_help || app.show_about;
+    // the titles are buttons, also over the picker (not over prompts and boxes that any click closes)
+    let modal = app.goto.is_some() || app.jump.is_some() || app.show_help || app.show_about;
     if !modal {
         app.hits.borrow_mut().menu_titles = rects.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
     }

@@ -19,7 +19,7 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph, Wrap};
-use ratatui::{Frame, Terminal};
+use ratatui::{CompletedFrame, Frame, Terminal};
 
 use crate::app::App;
 use crate::render::cmap::Colormap;
@@ -37,7 +37,8 @@ use crate::render::layer::Style as LStyle;
 /// The previous-frame buffer is filled with skip cells rather than left blank: diffed against blanks, the blank
 /// cells of an overlay (the help box's spaces) would count as unchanged and never be written, and an image sent
 /// again in the same frame (its corner outside the overlay) would show through every one of them.
-pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B::Error> {
+/// The frame drawn comes back (its buffer: what each cell ended up holding).
+pub fn frame<'a, B: Backend>(term: &'a mut Terminal<B>, app: &mut App) -> Result<CompletedFrame<'a>, B::Error> {
     if std::mem::take(&mut app.clear) {
         term.backend_mut().clear_region(ClearType::All)?;
         // swap_buffers resets the buffer it leaves: the first makes the last frame current (blank), to be marked;
@@ -48,8 +49,7 @@ pub fn frame<B: Backend>(term: &mut Terminal<B>, app: &mut App) -> Result<(), B:
         }
         term.swap_buffers();
     }
-    term.draw(|f| draw(f, app))?;
-    Ok(())
+    term.draw(|f| draw(f, app))
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
@@ -172,26 +172,9 @@ pub fn draw(f: &mut Frame, app: &App) {
                 .label(format!("{:.0}% of {mb:.1} MB", l.fraction() * 100.0));
             f.render_widget(g, r);
         }
-        // nothing to show (started without files, or waiting for the first one)
-        (None, None, None) if app.want.is_none() => {
-            let r = centered(body, 40, 6);
-            // each choice is a button across the box
-            let mut hits = app.hits.borrow_mut();
-            let mut choice = |k: &str, what: &str, y: u16| {
-                let mut x = r.x + 1;
-                let key = keys::single(k);
-                let mut spans = keys::keys(k, theme::key(), &mut x, y, &mut hits.keys);
-                spans.push(keys::label(what.to_string(), theme::dim(), key, &mut x, y, &mut hits.keys));
-                Line::from(spans)
-            };
-            let lines = vec![
-                Line::styled("no file open", theme::bold()),
-                Line::from(""),
-                choice("o", "  open a file", r.y + 3),
-                choice("q", "  quit", r.y + 4),
-            ];
-            f.render_widget(Paragraph::new(lines).block(panel("voxbox")), r);
-        }
+        // nothing to show (started without files, or waiting for the first one); not under the picker, which is
+        // smaller and would leave the box's edges showing round it
+        (None, None, None) if app.want.is_none() && app.picker.is_none() => welcome(f, app, body),
         (None, None, None) => {}
     }
     footer(f, app, foot);
@@ -218,6 +201,72 @@ pub fn draw(f: &mut Frame, app: &App) {
         let area = f.area();
         f.buffer_mut().set_style(r.intersection(area), Style::new().add_modifier(Modifier::REVERSED));
     }
+}
+
+/// The welcome screen, while no file is open: what voxbox is, how to open something, and where the keys and menus
+/// are. The same in a terminal and in a browser, which adds dropping files on the page (`App::device_files`).
+fn welcome(f: &mut Frame, app: &App, body: Rect) {
+    let browser = app.device_files;
+    let types = ".nii .nii.gz .hdr/.img .mgh .mgz, with the .json, .bval and .bvec beside them";
+    // (key text, what it does) per choice row; several choices on a row are spaced apart
+    let mut rows: Vec<Vec<(&str, &str)>> = Vec::new();
+    rows.push(vec![("o", if browser { "  open files or a folder" } else { "  open a file" })]);
+    let open_note = browser.then_some("     or drop them anywhere on this page");
+    rows.push(vec![("?", "  keys    "), ("F10", "  menus")]);
+    if !browser {
+        rows.push(vec![("q", "  quit")]);
+    }
+    let title = format!("voxbox {}", crate::VERSION);
+    let tagline = " · NIfTI, Analyze and MGH viewer";
+    // wide enough for the title line (development builds have a longer version)
+    let width = (title.chars().count() + tagline.chars().count() + 2).max(54) as u16;
+    let wrap = (width - 2) as usize;
+    let type_lines = textwrap_words(types, wrap);
+    let tail = usize::from(browser);
+    let height = (2 + rows.len() + usize::from(open_note.is_some()) + 1 + type_lines.len() + tail + 2) as u16;
+    let r = centered(body, width, height);
+    let mut hits = app.hits.borrow_mut();
+    let mut lines =
+        vec![Line::from(vec![Span::styled(title, theme::bold()), Span::styled(tagline, theme::dim())]), Line::from("")];
+    for (i, row) in rows.iter().enumerate() {
+        // each choice is a button: its key, and its words
+        let y = r.y + 1 + lines.len() as u16;
+        let mut x = r.x + 1;
+        let mut spans = Vec::new();
+        for (k, what) in row {
+            let key = keys::single(k);
+            spans.extend(keys::keys(k, theme::key(), &mut x, y, &mut hits.keys));
+            spans.push(keys::label(what.to_string(), theme::dim(), key, &mut x, y, &mut hits.keys));
+        }
+        lines.push(Line::from(spans));
+        if i == 0
+            && let Some(n) = open_note
+        {
+            lines.push(Line::styled(n, theme::dim()));
+        }
+    }
+    lines.push(Line::from(""));
+    lines.extend(type_lines.into_iter().map(|l| Line::styled(l, Style::new().fg(theme::faint()))));
+    if browser {
+        lines.push(Line::styled("files stay in this tab: nothing is uploaded", Style::new().fg(theme::faint())));
+    }
+    f.render_widget(Clear, r);
+    f.render_widget(Paragraph::new(lines).block(panel("voxbox")), r);
+}
+
+/// `text` in lines of at most `width` characters, broken between words.
+fn textwrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.split(' ') {
+        match out.last_mut() {
+            Some(l) if l.chars().count() + 1 + w.chars().count() <= width => {
+                l.push(' ');
+                l.push_str(w);
+            }
+            _ => out.push(w.to_string()),
+        }
+    }
+    out
 }
 
 /// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it.

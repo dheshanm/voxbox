@@ -265,9 +265,10 @@ pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
 }
 
 /// The terminal images a view at `r` is drawn with, if any: terminal images are drawn over the text, so a view an
-/// open menu overlaps shows half blocks until it closes.
+/// open menu overlaps shows half blocks until it closes (canvas images let the menu show through: `Gfx::hides_text`).
 pub fn view_gfx<'a>(f: &Frame, app: &'a App, r: Rect) -> Option<&'a crate::render::gfx::Gfx> {
-    app.graphics().filter(|_| !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)))
+    app.graphics()
+        .filter(|g| !g.hides_text() || !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)))
 }
 
 /// What [`draw_image`] draws.

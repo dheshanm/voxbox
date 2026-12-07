@@ -1,7 +1,7 @@
 //! Key hints the mouse can click: each key of a hint (`↑↓`, `n p o`, `Ctrl-O`, `Esc`) is drawn as before and also
 //! recorded as a button that sends that key (`Hits::keys`), so a click does exactly what the keypress does.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::input::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Span;
@@ -13,7 +13,7 @@ pub type KeyHit = (Rect, KeyEvent);
 /// and words that are not keys, like `drag`). The pieces put back together are the text itself.
 ///
 /// `"↑↓"` → ↑ Up, ↓ Down; `"n p o"` → n, p, o; `"⇧←→"` → ⇧← and → (both with Shift); `"Ctrl-O"`, `"Space"`, `"Tab"`,
-/// `"Esc"`, `"Enter"`, `"PgUp"`, …
+/// `"Esc"`, `"Enter"`, `"PgUp"`, `"F10"`, …
 pub fn parse(text: &str) -> Vec<(String, Option<KeyEvent>)> {
     let mut out = Vec::new();
     for (i, word) in text.split(' ').enumerate() {
@@ -72,6 +72,9 @@ fn named(word: &str) -> Option<KeyEvent> {
         "PgDn" => KeyCode::PageDown,
         "Home" => KeyCode::Home,
         "End" => KeyCode::End,
+        f if f.len() > 1 && f.starts_with('F') && f[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => {
+            KeyCode::F(f[1..].parse().unwrap_or_default())
+        }
         _ => {
             let c = word.strip_prefix("Ctrl-")?;
             let mut cs = c.chars();

@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::{centered, keys, panel, theme};
-use crate::app::{App, Purpose, Row, Tab};
+use crate::app::{App, Device, Purpose, Row, Tab};
 
 /// Where each folder name of the title's path sits, and the folder it stands for: `shown` is `full` (the browsed
 /// `dir` as `home` writes it) as drawn from column `x0`, maybe cut at the left (`…/sub-01/anat`). The folder shown
@@ -172,6 +172,13 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         for (i, r) in app.browse_rows().iter().enumerate().skip(first).take(rows) {
             let (text, style, current, mark) = match *r {
                 Row::Parent => ("../".to_string(), Style::new().fg(theme::accent()), false, false),
+                Row::Device(d) => {
+                    let what = match d {
+                        Device::Files => "⇪ files from this computer…",
+                        Device::Folder => "⇪ a folder from this computer…",
+                    };
+                    (what.to_string(), Style::new().fg(theme::accent()), false, false)
+                }
                 Row::Entry(j) => {
                     let e = &entries[j];
                     if e.is_dir {
