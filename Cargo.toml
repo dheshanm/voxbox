@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-version = "0.4.10"
+version = "0.4.11"
 edition = "2024"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 license = "Unlicense"
@@ -23,7 +23,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 glob = "0.3"
 image = { version = "0.25", default-features = false }
 ratatui = "0.30"
-ratatui-image = { version = "11", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
 tracing-appender = "0.2"

@@ -77,6 +77,9 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     };
     let fs = picker.font_size();
     let caps = picker.capabilities().clone();
+    if let Some(why) = unanswered(&caps) {
+        return none(Some(why.into()));
+    }
     let terminal = terminal_name(picker.tmux_detected());
     // VS Code's terminal is xterm.js. TERM_PROGRAM only says so when VS Code is the direct parent: inside tmux it
     // is "tmux", and over ssh it is unset. XTVERSION gets through both.
@@ -118,9 +121,6 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
             p => Some(p),
         },
     };
-    if fs.width == 0 || fs.height == 0 {
-        return none(Some("terminal did not report its cell size in pixels".into()));
-    }
     let det = Detection {
         protocol: proto,
         font: (fs.width, fs.height),
@@ -138,30 +138,40 @@ pub fn detect(choice: Choice) -> (Option<Gfx>, Detection) {
     }
 }
 
+/// Why the terminal's answer to the query is no good for images, if it isn't: it must report its cell size in pixels.
+///
+/// Without that, ratatui-image (12 and later) still returns a half-blocks picker, with a cell size from the ioctl or
+/// a made-up 10×20, and then capabilities only hold what the terminal did answer (nothing, if it didn't). Images
+/// sized from a guess would not fit their cells, so no protocol is used, not even a forced one.
+fn unanswered(caps: &[Capability]) -> Option<&'static str> {
+    if caps.iter().any(|c| matches!(c, Capability::CellSize(Some(_)))) {
+        None
+    } else if caps.is_empty() {
+        Some("terminal did not answer the graphics query")
+    } else {
+        Some("terminal did not report its cell size in pixels")
+    }
+}
+
 /// Run ratatui-image's terminal query and leave the terminal's settings as they were.
 ///
-/// The query runs on a thread that turns off echo and line editing, and it reports its answer *before* it turns them
-/// back on (or never, if the terminal doesn't answer). In the viewer the terminal is already raw, so that is harmless.
-/// Outside it (`--detect`, `--snapshot -`) the next raw-mode switch (ours, for XTVERSION) would record the
-/// half-changed settings as the terminal's own and "restore" them at exit, leaving the shell without echo or line
-/// input. So: wait briefly for the thread to put them back, then put them back ourselves.
+/// The query turns off echo and line editing while it waits for the answer, but if the terminal doesn't answer in
+/// time it returns without turning them back on. In the viewer the terminal is already raw, so that is harmless.
+/// Outside it (`--detect`, `--snapshot -`) the next raw-mode switch (ours, for XTVERSION) would record the changed
+/// settings as the terminal's own and "restore" them at exit, leaving the shell without echo or line input. So:
+/// put them back ourselves.
 #[cfg(unix)]
 fn settled<T>(query: impl FnOnce() -> T) -> T {
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
-    use std::time::{Duration, Instant};
 
     let stdin = std::io::stdin();
     let raw = crossterm::terminal::is_raw_mode_enabled().unwrap_or(true);
     let before = if raw { None } else { tcgetattr(&stdin).ok() };
     let r = query();
-    if let Some(before) = before {
-        let deadline = Instant::now() + Duration::from_millis(250);
-        while Instant::now() < deadline && tcgetattr(&stdin).is_ok_and(|t| t.local_modes != before.local_modes) {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        if let Err(e) = tcsetattr(&stdin, OptionalActions::Now, &before) {
-            tracing::warn!("could not restore the terminal settings: {e}");
-        }
+    if let Some(before) = before
+        && let Err(e) = tcsetattr(&stdin, OptionalActions::Now, &before)
+    {
+        tracing::warn!("could not restore the terminal settings: {e}");
     }
     r
 }
@@ -687,6 +697,17 @@ mod tests {
     fn detection_asks_for_kitty_compression() {
         // without it, every kitty slice goes out as raw RGBA: several MB per step, slow through tmux
         assert!(query_options().kitty_compression);
+    }
+
+    #[test]
+    fn no_images_without_a_reported_cell_size() {
+        // ratatui-image falls back to half blocks with a guessed cell size; images sized from it would not fit
+        assert_eq!(unanswered(&[]), Some("terminal did not answer the graphics query"));
+        assert_eq!(
+            unanswered(&[Capability::Sixel, Capability::CellSize(None)]),
+            Some("terminal did not report its cell size in pixels")
+        );
+        assert_eq!(unanswered(&[Capability::Kitty, Capability::CellSize(Some((9, 18)))]), None);
     }
 
     #[test]
