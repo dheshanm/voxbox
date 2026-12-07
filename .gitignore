@@ -2,4 +2,4 @@
 *.snap.new
 /scratch
 /.claude
-/web/dist
+/crates/voxbox-web/dist

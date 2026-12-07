@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shot.sh OUT.png [peek env...]: render one frame with examples/peek.rs and photograph it with headless Chrome.
+# shot.sh OUT.png [peek env...]: render one frame with crates/voxbox/examples/peek.rs and photograph it with headless Chrome.
 #   FILE=phantom_t1.nii.gz KEYS="2" scripts/shot.sh /tmp/coronal.png
 set -euo pipefail
 out=$1

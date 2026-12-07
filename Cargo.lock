@@ -2514,7 +2514,6 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "flate2",
- "glob",
  "image",
  "insta",
  "ratatui",
@@ -2525,6 +2524,22 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "voxbox-core",
+]
+
+[[package]]
+name = "voxbox-core"
+version = "0.5.0"
+dependencies = [
+ "crossbeam-channel",
+ "flate2",
+ "glob",
+ "image",
+ "insta",
+ "ratatui",
+ "serde_json",
+ "tempfile",
+ "tracing",
  "web-time",
 ]
 
@@ -2538,7 +2553,7 @@ dependencies = [
  "image",
  "js-sys",
  "ratzilla",
- "voxbox",
+ "voxbox-core",
  "wasm-bindgen",
  "web-sys",
  "web-time",

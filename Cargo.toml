@@ -1,74 +1,30 @@
-[package]
-name = "voxbox"
-version.workspace = true
-edition = "2024"
-description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
-license = "Unlicense"
-readme = "README.md"
-repository = "https://github.com/dheshanm/voxbox"
-rust-version = "1.90"
-exclude = ["docs/*.png", "scripts/", ".github/", "web/"]
-keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
-categories = ["command-line-utilities", "science", "visualization"]
-
-[dependencies]
-base64-simd = { version = "0.8", optional = true }
-clap = { version = "4", features = ["derive"], optional = true }
-clap_complete = { version = "4", optional = true }
-clap_mangen = { version = "0.3", optional = true }
-color-eyre = { version = "0.6", optional = true }
-crossbeam-channel = "0.5"
-crossterm = { version = "0.29", optional = true }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-glob = "0.3"
-image = { version = "0.25", default-features = false, features = ["png"] }
-ratatui = { version = "0.30", default-features = false, features = ["all-widgets", "layout-cache", "macros", "underline-color"] }
-ratatui-image = { version = "12", default-features = false, optional = true }
-serde_json = { version = "1", features = ["preserve_order"] }
-tracing = "0.1"
-tracing-appender = { version = "0.2", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-# std::time::Instant panics in the browser; this is std's own on native
-web-time = "1"
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event", "termios"], optional = true }
-
-[features]
-default = ["tui"]
-# the terminal app: crossterm input/output and terminal graphics queries
-tui = [
-    "dep:base64-simd",
-    "dep:crossterm",
-    "dep:rustix",
-    "dep:clap",
-    "dep:clap_complete",
-    "dep:clap_mangen",
-    "dep:color-eyre",
-    "dep:ratatui-image",
-    "dep:tracing-appender",
-    "dep:tracing-subscriber",
-    "ratatui/crossterm",
-    "ratatui-image/crossterm",
-]
-
-[[bin]]
-name = "voxbox"
-path = "src/main.rs"
-required-features = ["tui"]
-
-[dev-dependencies]
-insta = "1"
-tempfile = "3"
-
-# The terminal app (this package, the default) and the web viewer (web/), released together: one version for both,
-# set here. A plain `cargo build` / `cargo test` is the terminal app; the web viewer builds with trunk (web/README.md).
+# voxbox: three crates, released together with one version (set here, under [workspace.package]).
+#   crates/voxbox-core  the viewer itself (reading, rendering, UI, app state), with no terminal or browser code
+#   crates/voxbox       the terminal app (`voxbox` binary): crossterm, terminal graphics, command line
+#   crates/voxbox-web   the web viewer: wasm32 only, built with trunk (crates/voxbox-web/README.md)
+# A plain `cargo build` / `cargo test` covers the first two.
 [workspace]
-members = [".", "web"]
-default-members = ["."]
+members = ["crates/*"]
+default-members = ["crates/voxbox-core", "crates/voxbox"]
+resolver = "3"
 
 [workspace.package]
 version = "0.5.0"
+edition = "2024"
+license = "Unlicense"
+repository = "https://github.com/dheshanm/voxbox"
+rust-version = "1.90"
+
+[workspace.dependencies]
+voxbox-core = { path = "crates/voxbox-core" }
+crossbeam-channel = "0.5"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+image = { version = "0.25", default-features = false }
+ratatui = { version = "0.30", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+# std::time::Instant panics in the browser; this is std's own on native
+web-time = "1"
 
 [profile.release]
 strip = true

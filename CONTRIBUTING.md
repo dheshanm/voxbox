@@ -20,7 +20,7 @@ cargo run -- --dump scratch/phantom_t1.nii.gz            # what voxbox read, as 
 
 `scratch/` is gitignored.
 
-`tests/vol.rs` writes the same synthetic anatomy in seven storage variants and checks that every one canonicalises
+`crates/voxbox-core/tests/vol.rs` writes the same synthetic anatomy in seven storage variants and checks that every one canonicalises
 to the identical RAS volume, with the left marker on the correct side of the screen:
 
 - RAS, LAS, LPS, permuted axes, and flipped axes
@@ -28,10 +28,10 @@ to the identical RAS volume, with the left marker on the correct side of the scr
 - little and big endian
 - single files and `.hdr`/`.img` pairs, gzipped and plain
 
-`tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin layout, titles,
-labels and status lines; image content is covered by `tests/vol.rs`). UI changes show up as insta snapshot diffs:
+`crates/voxbox/tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin
+layout, titles, labels and status lines; image content is covered by `vol.rs`). UI changes show up as insta snapshot diffs:
 review them with `cargo insta review` (or accept the `.snap.new` files once you have checked them).
-`tests/sidecar.rs` covers sidecar discovery and BIDS inheritance. `tests/layers.rs` covers layers: a copy of the base
+`sidecar.rs` covers sidecar discovery and BIDS inheritance. `layers.rs` covers layers: a copy of the base
 drawn as a layer must reproduce it pixel for pixel, off-grid layers are checked against world coordinates in every
 plane and both conventions, plus label tables, the layers panel keys, loading and MGH / MGZ reading.
 
@@ -80,9 +80,9 @@ installs and `cargo install --git` show just the version and never write `BUILD`
 
 `.github/workflows/release.yml` runs when a `v*` tag is pushed. It:
 
-1. checks that the tag matches the version in `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"` under
-   `[workspace.package]`: the terminal app and the web viewer in `web/` share it, so bump it there once)
-2. runs `cargo test --locked` on Linux and on macOS
+1. checks that the tag matches the version in the root `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"` under
+   `[workspace.package]`: all three crates share it, so bump it there once)
+2. runs `cargo test --locked` on Linux and on macOS, and checks that the web viewer still compiles for wasm32
 3. builds, with `VOXBOX_RELEASE=1`, static `x86_64` and `aarch64` musl binaries (Linux job) and `aarch64` and
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
 4. smoke-tests the Linux x86_64 and macOS aarch64 binaries: `--version`, then `--dump` on phantoms written by the
@@ -96,13 +96,13 @@ The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknow
 `voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-<tag>-extras.tar.gz` (completions for bash, zsh,
 fish, elvish and PowerShell, and `man/voxbox.1`) and `SHA256SUMS`. The macOS binaries are not signed or notarized.
 
-The man page's KEYS section is generated from the in-app help table (`HELP` in `src/ui/mod.rs`), so a new key only
+The man page's KEYS section is generated from the in-app help table (`HELP` in `crates/voxbox-core/src/ui/mod.rs`), so a new key only
 needs adding there.
 
 ### Steps
 
 ```sh
-# 1. bump the version in Cargo.toml (here to 0.1.0), then refresh Cargo.lock: CI builds with --locked
+# 1. bump the version in the root Cargo.toml (here to 0.1.0), then refresh Cargo.lock: CI builds with --locked
 cargo build
 cargo test && cargo clippy --all-targets
 
@@ -149,7 +149,7 @@ Common causes:
 - **`cargo test --locked` fails on the lock file**: `Cargo.lock` wasn't refreshed or committed after the version
   bump. Run `cargo build` and commit `Cargo.lock`.
 - **Smoke test fails**: it expects `--dump` to report `orientation LAS -> RAS` for `phantom_t1` and `volumes 40`
-  for `phantom_bold`. If you change the phantoms in `examples/synth.rs` or the `--dump` format, update those lines
+  for `phantom_bold`. If you change the phantoms in `crates/voxbox-core/examples/synth.rs` or the `--dump` format, update those lines
   in the workflow.
 
 Don't move a tag whose release was already published: people may have downloaded it. Release the fix as the next
@@ -157,17 +157,32 @@ patch version instead.
 
 ## Code layout
 
+Three crates in one workspace, sharing one version (`[workspace.package]` in the root `Cargo.toml`):
+
+- `crates/voxbox-core`: the viewer itself (reading, rendering, UI, app state). No terminal or browser code: it takes
+  its own key and mouse events (`input.rs`) and draws into a ratatui buffer; full-resolution images go to whatever
+  `gfx::TermOutput` the host supplies, or to canvases.
+- `crates/voxbox`: the terminal app, the `voxbox` binary: command line, crossterm, terminal graphics.
+- `crates/voxbox-web`: the web viewer (wasm32 only; see its README).
+
+A plain `cargo build` / `cargo test` / `cargo run` covers the first two; `cargo clippy --workspace --all-targets`
+checks all three.
+
 | Path | What |
 |---|---|
-| `src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
-| `src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
-| `src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the terminal |
-| `src/render/` | volumes → terminal pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and graphics protocols (`gfx.rs`) |
-| `src/action.rs` | the global actions shared by keys and the menubar (`Action`, `Action::from_key`) and the menus' contents (`MENUS`) |
-| `src/app.rs` | app state and key / mouse handling (no drawing, no I/O); `App::act` carries out an `Action` |
-| `src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), menubar and menus (`menu.rs`), theme |
-| `src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
-| `src/dump.rs` | `--dump` output, as text and as JSON (`--json`) |
-| `examples/` | `synth` (phantom volumes), `peek` (one frame without a terminal), `gfxbench` (redraw timing) |
+| `crates/voxbox-core/src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `crates/voxbox-core/src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
+| `crates/voxbox-core/src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the viewer |
+| `crates/voxbox-core/src/render/` | volumes → pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and full-resolution images with their cache (`gfx.rs`) |
+| `crates/voxbox-core/src/input.rs` | key and mouse events, as the app takes them (each host converts its own) |
+| `crates/voxbox-core/src/action.rs` | the global actions shared by keys and the menubar (`Action`, `Action::from_key`) and the menus' contents (`MENUS`) |
+| `crates/voxbox-core/src/app.rs` | app state and key / mouse handling (no drawing, no I/O); `App::act` carries out an `Action` |
+| `crates/voxbox-core/src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), menubar and menus (`menu.rs`), theme |
+| `crates/voxbox-core/src/dump.rs`, `snapshot.rs` | `--dump` output (text and `--json`); snapshots as PNG images |
+| `crates/voxbox/src/main.rs` | the terminal app's main loop |
+| `crates/voxbox/src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
+| `crates/voxbox/src/term.rs` | terminal graphics (kitty, sixel, iTerm2 through ratatui-image): detection and encoding |
+| `crates/voxbox/src/events.rs`, `print.rs`, `detect.rs` | crossterm events → the app's; `--snapshot -` in the terminal; `--detect` |
+| `crates/*/tests/`, `crates/*/examples/` | each crate's tests; examples `synth` (core: phantom volumes), `peek` (one frame without a terminal) and `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |
-| `build.rs`, `BUILD` | build numbers for local builds |
+| `crates/voxbox-core/build.rs`, `BUILD` | build numbers for local builds |

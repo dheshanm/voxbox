@@ -1,0 +1,23 @@
+[package]
+name = "voxbox-core"
+description = "voxbox's viewer: NIfTI / MGH reading, slice rendering, UI and app state, for any host (terminal or browser)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+crossbeam-channel.workspace = true
+flate2.workspace = true
+glob = "0.3"
+image = { workspace = true, features = ["png"] }
+ratatui = { workspace = true, features = ["all-widgets", "layout-cache", "macros", "underline-color"] }
+serde_json.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+insta = "1"
+tempfile = "3"

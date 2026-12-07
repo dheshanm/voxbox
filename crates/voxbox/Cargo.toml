@@ -1,0 +1,37 @@
+[package]
+name = "voxbox"
+description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
+readme = "../../README.md"
+keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
+categories = ["command-line-utilities", "science", "visualization"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+voxbox-core.workspace = true
+base64-simd = "0.8"
+clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+clap_mangen = "0.3"
+color-eyre = "0.6"
+crossbeam-channel.workspace = true
+crossterm = "0.29"
+image.workspace = true
+ratatui = { workspace = true, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+tracing.workspace = true
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "termios"] }
+
+[dev-dependencies]
+flate2.workspace = true
+insta = "1"
+serde_json.workspace = true
+tempfile = "3"

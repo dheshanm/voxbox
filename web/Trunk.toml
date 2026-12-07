@@ -1,3 +1,0 @@
-# `trunk serve` rebuilds on changes to the page and to the voxbox library it is built from
-[watch]
-watch = ["index.html", "src", "Cargo.toml", "../src", "../Cargo.toml"]
