@@ -23,8 +23,9 @@ trunk serve --release         # http://localhost:8080, rebuilt on change
 trunk build --release         # static site in web/dist/
 ```
 
-`web/dist/` is the whole site (an `index.html`, a `.js` loader and a `.wasm`). Any static host serves it: GitHub Pages,
-an S3 bucket, `python3 -m http.server`, a lab web server.
+`web/dist/` is the whole site: an `index.html`, the viewer (a `.js` loader and a `.wasm`) and its worker
+(`worker.js`, `worker_bg.wasm`). Any static host serves it: GitHub Pages, an S3 bucket, `python3 -m http.server`, a
+lab web server.
 
 ## How it fits together
 
@@ -32,8 +33,12 @@ an S3 bucket, `python3 -m http.server`, a lab web server.
 - Text is drawn by [Ratzilla](https://github.com/ratatui/ratzilla)'s WebGL2 backend from the same `voxbox::ui` code.
 - Full-resolution slices go to `<canvas>` elements laid over the panes (`src/overlay.rs`), from the canvas output of
   `voxbox::render::gfx` (the terminal build sends the same images through kitty / sixel / iTerm2).
-- Dropped and chosen files live in memory (`voxbox::vfs`); `index.html` reads them and calls `voxbox_add` /
-  `voxbox_open`, which hands them to `App::on_device_files`. The picker's "from this computer" rows set
+- Dropped and chosen files live in memory (`voxbox::vfs`). Small ones (sidecars, gradient and colour tables) are
+  copied in at once (`voxbox_add`). Images are only named (`voxbox_add_lazy`): the page keeps their file handles,
+  and when one is opened, the worker (`src/bin/worker.rs`) reads and decompresses it off the page's thread, with the
+  terminal app's own multi-member gzip reader (`voxbox::gz`; the browser's `DecompressionStream` rejects gzip files
+  of several members). Its progress moves the loading gauge. The bytes are then copied in over a few frames, parsed,
+  and let go of again. `voxbox_open` hands the paths to `App::on_device_files`. The picker's "from this computer" rows set
   `App::want_device`, and the page opens the browser's chooser (`voxbox_choose`) while the key or click that asked
   is still being handled, as browsers require.
 - `src/keys.rs` turns page events into the terminal app's key and mouse events; `src/main.rs` is the terminal app's
@@ -42,7 +47,10 @@ an S3 bucket, `python3 -m http.server`, a lab web server.
 
 ## Limits
 
-- A load runs on the page's thread, so the page pauses while a large `.nii.gz` is decompressed (a loading frame
-  shows first). Moving loads to a Web Worker would fix that.
-- WebAssembly memory is 4 GB: the compressed files dropped plus the volume open must fit.
+- Parsing a loaded image still runs on the page's thread: a short pause once the gauge is full (about 0.2 s for a
+  400 MB DWI). Decompressing, the slow part, is in the worker.
+- WebAssembly memory is 4 GB: the volume open (and, briefly while it is parsed, a second copy) must fit. Compressed
+  files stay out of it, held by the page as file handles.
+- Without Web Workers (or if the worker can't start), the page reads files itself and voxbox decompresses them on
+  the page's thread, as it used to: it works, but pauses during large loads.
 - `q` can't close a tab; it says so instead.

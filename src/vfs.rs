@@ -8,6 +8,11 @@
 //! Files voxbox writes (snapshots) go to disk, or in the browser (`set_memory_only`) into memory, queued for the
 //! host to hand to the user as downloads (`take_written`).
 //!
+//! A file can also be held only by name and size until it is needed (`insert_lazy`): the browser keeps large images
+//! as the page's own file handles, and reads (and decompresses) one when it is opened, in a worker, then hands its
+//! bytes over (`insert`) and takes them back once parsed (`unload`). Until then it is listed, paired and sized like
+//! any other file, but can't be opened.
+//!
 //! In-memory files are keyed by absolute path (`/sub-01/anat/sub-01_T1w.nii.gz`); their directories are implied by
 //! those paths, so a dropped folder keeps its layout and sidecars next to an image are found as on disk.
 
@@ -17,22 +22,52 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
-static MEM: LazyLock<RwLock<BTreeMap<PathBuf, Arc<[u8]>>>> = LazyLock::new(Default::default);
+/// An in-memory file: its bytes, or only its size until the host reads it.
+#[derive(Clone)]
+enum Held {
+    /// (A `Vec` as given: turning it into an `Arc<[u8]>` would copy it, hundreds of MB for a large image.)
+    Bytes(Arc<Vec<u8>>),
+    Lazy(u64),
+}
+
+static MEM: LazyLock<RwLock<BTreeMap<PathBuf, Held>>> = LazyLock::new(Default::default);
 static MEMORY_ONLY: AtomicBool = AtomicBool::new(false);
 static WRITTEN: Mutex<Vec<(PathBuf, Arc<[u8]>)>> = Mutex::new(Vec::new());
 
-fn mem() -> std::sync::RwLockReadGuard<'static, BTreeMap<PathBuf, Arc<[u8]>>> {
+fn mem() -> std::sync::RwLockReadGuard<'static, BTreeMap<PathBuf, Held>> {
     MEM.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Hold `data` as the file at `path` (replacing any file there).
-pub fn insert(path: impl Into<PathBuf>, data: impl Into<Arc<[u8]>>) {
-    MEM.write().unwrap_or_else(|e| e.into_inner()).insert(path.into(), data.into());
+fn mem_mut() -> std::sync::RwLockWriteGuard<'static, BTreeMap<PathBuf, Held>> {
+    MEM.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hold `data` as the file at `path` (replacing any file there, or giving a lazy one its bytes).
+pub fn insert(path: impl Into<PathBuf>, data: Vec<u8>) {
+    mem_mut().insert(path.into(), Held::Bytes(Arc::new(data)));
+}
+
+/// Hold the file at `path` by name and size only, until the host reads it (`insert`).
+pub fn insert_lazy(path: impl Into<PathBuf>, len: u64) {
+    mem_mut().insert(path.into(), Held::Lazy(len));
+}
+
+/// Whether the file at `path` is held without its bytes (it must be read before it can be opened).
+pub fn is_lazy(path: &Path) -> bool {
+    matches!(mem().get(path), Some(Held::Lazy(_)))
+}
+
+/// Let go of the bytes of the file at `path` (once parsed), keeping it by name and `len` (its size as first held:
+/// the compressed size, for progress), to be read again when needed.
+pub fn unload(path: &Path, len: u64) {
+    if let Some(h) = mem_mut().get_mut(path) {
+        *h = Held::Lazy(len);
+    }
 }
 
 /// Forget the in-memory files under `dir` (all of them for `/`).
 pub fn remove_under(dir: &Path) {
-    MEM.write().unwrap_or_else(|e| e.into_inner()).retain(|p, _| !p.starts_with(dir));
+    mem_mut().retain(|p, _| !p.starts_with(dir));
 }
 
 /// Write files into memory instead of to disk (the browser, which has no disk).
@@ -45,7 +80,7 @@ pub fn set_memory_only(on: bool) {
 pub fn write(path: &Path, data: Vec<u8>) -> io::Result<()> {
     if MEMORY_ONLY.load(Ordering::Relaxed) {
         let data: Arc<[u8]> = data.into();
-        insert(path, data.clone());
+        insert(path, data.to_vec());
         WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).push((path.to_path_buf(), data));
         return Ok(());
     }
@@ -85,16 +120,20 @@ pub fn is_dir(p: &Path) -> bool {
 
 /// A file's size in bytes.
 pub fn len(p: &Path) -> Option<u64> {
-    if let Some(d) = mem().get(p) {
-        return Some(d.len() as u64);
+    match mem().get(p) {
+        Some(Held::Bytes(d)) => return Some(d.len() as u64),
+        Some(Held::Lazy(n)) => return Some(*n),
+        None => {}
     }
     p.metadata().ok().map(|m| m.len())
 }
 
 /// A file's bytes, in memory or from disk.
 pub fn open(p: &Path) -> io::Result<Box<dyn Read + Send>> {
-    if let Some(d) = mem().get(p) {
-        return Ok(Box::new(io::Cursor::new(Bytes(d.clone()))));
+    match mem().get(p) {
+        Some(Held::Bytes(d)) => return Ok(Box::new(io::Cursor::new(Bytes(d.clone())))),
+        Some(Held::Lazy(_)) => return Err(io::Error::other("not read yet")),
+        None => {}
     }
     Ok(Box::new(std::fs::File::open(p)?))
 }
@@ -177,7 +216,7 @@ pub fn glob(pattern: &str) -> Option<Result<Vec<PathBuf>, String>> {
 }
 
 /// Shared bytes, readable through a `Cursor`.
-struct Bytes(Arc<[u8]>);
+struct Bytes(Arc<Vec<u8>>);
 
 impl AsRef<[u8]> for Bytes {
     fn as_ref(&self) -> &[u8] {
@@ -212,6 +251,18 @@ mod tests {
         );
         let g = glob("/vfs-test/**/*.nii").unwrap().unwrap();
         assert_eq!(g, vec![root.join("b.nii"), root.join("sub-01/anat/a.nii")]);
+        // a file held by size only: listed and sized, but not readable until its bytes come
+        let big = root.join("sub-01/dwi/big.nii.gz");
+        insert_lazy(&big, 1000);
+        assert!(is_file(&big) && is_lazy(&big) && is_dir(&root.join("sub-01/dwi")));
+        assert_eq!(len(&big), Some(1000));
+        assert!(open(&big).is_err());
+        insert(&big, b"decompressed".to_vec());
+        assert!(!is_lazy(&big));
+        assert_eq!(read_to_string(&big).unwrap(), "decompressed");
+        unload(&big, 1000);
+        assert!(is_lazy(&big) && open(&big).is_err());
+        assert_eq!(len(&big), Some(1000), "its first size again (progress counts the compressed bytes)");
         remove_under(root);
         assert!(!is_file(&root.join("b.nii")));
     }

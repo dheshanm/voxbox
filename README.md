@@ -71,7 +71,7 @@ The macOS binaries are not notarized: downloaded with `curl` they just run, but 
 **Or build it** with Rust 1.90 or newer:
 
 ```sh
-cargo install --git https://github.com/dheshanm/voxbox
+cargo install --git https://github.com/dheshanm/voxbox voxbox
 ```
 
 For a cluster, you can also build the static Linux binary on any machine (macOS included, no Docker or extra linker)

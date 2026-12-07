@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>voxbox</title>
-  <link data-trunk rel="rust" data-wasm-opt="z">
+  <link data-trunk rel="rust" data-bin="voxbox-web" data-type="main" data-wasm-opt="z">
+  <link data-trunk rel="rust" data-bin="worker" data-type="worker" data-wasm-opt="z">
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
     /* the text grid fills the window; slices are canvases over it */
@@ -28,19 +29,95 @@
   <input id="files" type="file" multiple hidden>
   <input id="folder" type="file" webkitdirectory hidden>
   <script>
-    // Files dropped, or chosen in the browser's file chooser, are read here and handed to voxbox (`voxbox_add` per
-    // file, then `voxbox_open` with the paths: files, or folders it searches). Paths keep the folder layout, so
-    // sidecars are found. voxbox opens the chooser itself (`voxbox_choose`) from its picker's "from this computer"
-    // rows; what is chosen goes where the picker would put it (open, add as layers, colour table).
+    // Files dropped, or chosen in the browser's file chooser, are handed to voxbox, then `voxbox_open` gets the
+    // paths (files, or folders it searches). Paths keep the folder layout, so sidecars are found. voxbox opens the
+    // chooser itself (`voxbox_choose`) from its picker's "from this computer" rows; what is chosen goes where the
+    // picker would put it (open, add as layers, colour table).
+    //
+    // Small files are copied in at once (`voxbox_add`). Images are only named (`voxbox_add_lazy`) and kept here as
+    // file handles: when voxbox opens one it asks for it (`voxbox_fetch`), and the worker reads and decompresses it
+    // off the page's thread, so the page stays responsive and the progress bar moves.
     const ready = () => typeof window.voxbox_open === "function";
+    const held = new Map(); // path -> File, for images
 
     async function hand(files, roots) {
       if (!ready()) return;
       for (const [path, file] of files) {
-        window.voxbox_add(path, new Uint8Array(await file.arrayBuffer()));
+        if (window.voxbox_lazy(path)) {
+          held.set(path, file);
+          window.voxbox_add_lazy(path, file.size);
+        } else {
+          window.voxbox_add(path, new Uint8Array(await file.arrayBuffer()));
+        }
       }
       window.voxbox_open(roots);
     }
+
+    // The worker (`src/bin/worker.rs`, built by trunk as worker.js + worker_bg.wasm), started from a Blob URL that
+    // loads them; requests wait until it says it is ready. A worker's memory never shrinks, so after a large file it
+    // is let go and started afresh for the next one.
+    const RECYCLE_AFTER = 256 << 20;
+    let worker = null, workerReady = false, queue = [], busy = 0;
+    function startWorker() {
+      // by version (`voxbox_version`): fixed file names, but each release's own, never an older cached one
+      const url = name => {
+        const u = new URL(name, document.baseURI);
+        u.searchParams.set("v", window.voxbox_version || "");
+        return u.href;
+      };
+      const src = `importScripts(${JSON.stringify(url("worker.js"))}); wasm_bindgen(${JSON.stringify(url("worker_bg.wasm"))});`;
+      try {
+        worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      } catch (e) {
+        console.warn("voxbox: no worker, reading files on the page", e);
+        worker = null;
+        return;
+      }
+      workerReady = false;
+      worker.onmessage = ({ data: m }) => {
+        if (m.ready) {
+          workerReady = true;
+          for (const r of queue.splice(0)) worker.postMessage(r);
+        } else if (m.read !== undefined) {
+          window.voxbox_progress(m.id, m.read);
+        } else {
+          busy--;
+          if (m.error !== undefined) window.voxbox_fetch_failed(m.id, m.error);
+          else {
+            window.voxbox_fetched(m.id, new Uint8Array(m.data));
+            if (m.data.byteLength > RECYCLE_AFTER && busy === 0) {
+              worker.terminate();
+              worker = null;
+            }
+          }
+        }
+      };
+      worker.onerror = e => {
+        console.warn("voxbox: the worker failed; reading files on the page", e.message);
+        worker = null;
+        for (const r of queue.splice(0)) readHere(r.id, r.file);
+      };
+    }
+
+    // Without a worker: the file's bytes as they are (voxbox decompresses them itself, on the page's thread).
+    async function readHere(id, file) {
+      try {
+        window.voxbox_fetched(id, new Uint8Array(await file.arrayBuffer()));
+      } catch (e) {
+        window.voxbox_fetch_failed(id, String(e));
+      }
+    }
+
+    window.voxbox_fetch = (id, path) => {
+      const file = held.get(path);
+      if (!file) return window.voxbox_fetch_failed(id, "no longer held by the page");
+      if (!worker) startWorker();
+      if (!worker) return readHere(id, file);
+      busy++;
+      const r = { id, file };
+      if (workerReady) worker.postMessage(r);
+      else queue.push(r);
+    };
 
     // a dropped folder, recursively: [fullPath, File] pairs
     async function walk(entry, out) {

@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-version = "0.5.0"
+version.workspace = true
 edition = "2024"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 license = "Unlicense"
@@ -61,6 +61,20 @@ required-features = ["tui"]
 insta = "1"
 tempfile = "3"
 
+# The terminal app (this package, the default) and the web viewer (web/), released together: one version for both,
+# set here. A plain `cargo build` / `cargo test` is the terminal app; the web viewer builds with trunk (web/README.md).
+[workspace]
+members = [".", "web"]
+default-members = ["."]
+
+[workspace.package]
+version = "0.5.0"
+
 [profile.release]
 strip = true
 lto = "thin"
+
+# not the web viewer's wasm: stripping takes out the section that tells wasm-opt which wasm features it uses (bulk
+# memory), and trunk's wasm-opt step then rejects it
+[profile.release.package.voxbox-web]
+strip = false

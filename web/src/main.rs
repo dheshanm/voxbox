@@ -1,10 +1,15 @@
 //! voxbox in the browser.
 //!
 //! The terminal app's UI (`voxbox::ui`) drawn by Ratzilla's WebGL2 backend, with full-resolution slices on canvases
-//! laid over the text grid (`voxbox::render::gfx`'s canvas output). Files come from the page: `index.html` reads
+//! laid over the text grid (`voxbox::render::gfx`'s canvas output). Files come from the page: `index.html` takes
 //! what is dropped, or chosen in the browser's file chooser (the picker's "from this computer" rows, through
-//! `voxbox_choose`), and hands each file to `voxbox_add`, then the paths to `voxbox_open`. They live in memory
-//! (`voxbox::vfs`) and never leave the browser.
+//! `voxbox_choose`), and hands it over, then the paths to `voxbox_open`. They live in memory (`voxbox::vfs`) and
+//! never leave the browser.
+//!
+//! Small files (sidecars, gradient tables, colour tables) are copied in at once (`voxbox_add`). Images are only
+//! named (`voxbox_add_lazy`): the page keeps their file handles, and when one is opened its worker
+//! (`src/bin/worker.rs`) reads and decompresses it off this thread (`voxbox_fetch`), reporting progress
+//! (`voxbox_progress`) until the bytes arrive (`voxbox_fetched`). They are parsed here, then let go of again.
 //!
 //! This is the terminal app's main loop (`src/main.rs`) turned inside out: instead of waiting on channels, the page's
 //! events (keys, mouse, resizes, files) and timers each run `frame`, which does what the loop body does and then
@@ -44,11 +49,47 @@ const SNAP_DIR: &str = "/snapshots";
 /// Loading progress is redrawn this often.
 const PROGRESS: Duration = Duration::from_millis(100);
 
-/// A load whose "loading" frame has been drawn, to run on the next frame (the browser has no threads: a load blocks
-/// the page while it runs, so the page shows that it is loading first).
-enum Pending {
-    Base(PathBuf, u64),
-    Layer(PathBuf, u64),
+/// The bytes the worker sends are copied into this program's memory this much per frame, so a large image doesn't
+/// stop the page for the whole copy.
+const COPY_STEP: u32 = 32 << 20;
+
+/// A load waiting for its files: shown as loading at once, and run (parsed on this thread, which blocks the page
+/// briefly) once every file it needs is here. Files held lazily are read by the page's worker first (`Fetch`).
+struct Pending {
+    /// A layer (`load::start_layer`) or the base image (`load::start`).
+    layer: bool,
+    path: PathBuf,
+    id: u64,
+    /// The progress the loading gauge shows (`Loading::read`): compressed bytes read of all its files.
+    read: Arc<AtomicU64>,
+    /// Every file the load reads (an image, or a `.hdr` and its `.img`): kept until no pending load needs them.
+    needs: Vec<PathBuf>,
+    /// The files it asked the worker for.
+    fetches: Vec<Fetch>,
+}
+
+/// A file the worker is reading for a pending load.
+struct Fetch {
+    id: u64,
+    path: PathBuf,
+    /// Its size as given (compressed), to hold it by again once parsed (`vfs::unload`).
+    len: u64,
+    read: u64,
+    /// Its bytes, here from the worker and being copied in (`Host::copy_in`).
+    incoming: Option<Incoming>,
+    done: bool,
+}
+
+/// A file's bytes from the worker, and the copy of them in this program's memory so far.
+struct Incoming {
+    from: js_sys::Uint8Array,
+    to: Vec<u8>,
+}
+
+impl Pending {
+    fn ready(&self) -> bool {
+        self.fetches.iter().all(|f| f.done)
+    }
 }
 
 struct Host {
@@ -59,6 +100,8 @@ struct Host {
     settle: Settle,
     overlays: Overlays,
     pending: Vec<Pending>,
+    /// The last id given to a fetch.
+    next_fetch: u64,
     /// A frame is already asked for (animation frame or timer).
     raf: bool,
     timer: Option<i32>,
@@ -121,6 +164,7 @@ fn start() -> Result<(), JsValue> {
             settle: Settle::default(),
             overlays,
             pending: Vec::new(),
+            next_fetch: 0,
             raf: false,
             timer: None,
             wake,
@@ -132,12 +176,19 @@ fn start() -> Result<(), JsValue> {
     Ok(())
 }
 
-/// The functions `index.html` calls with dropped or picked files.
+/// The functions `index.html` calls with dropped or picked files, and with what its worker read.
 fn expose() -> Result<(), JsValue> {
     let w = window();
-    // one file: its path (`/folder/sub/file.nii.gz`, or `/file.nii.gz`) and bytes
+    let set = |name: &str, f: &JsValue| js_sys::Reflect::set(&w, &name.into(), f).map(drop);
+    // whether a file is an image (or an image's data half), to be held by name until it is opened
+    let lazy = Closure::<dyn FnMut(String) -> bool>::new(|path: String| held_lazily(Path::new(&path)));
+    // a small file: its path (`/folder/sub/file.json`, or `/file.json`) and bytes
     let add = Closure::<dyn FnMut(String, js_sys::Uint8Array)>::new(|path: String, bytes: js_sys::Uint8Array| {
         voxbox::vfs::insert(PathBuf::from(path), bytes.to_vec());
+    });
+    // an image: its path and size; the page keeps the file until it is asked for it (`voxbox_fetch`)
+    let add_lazy = Closure::<dyn FnMut(String, f64)>::new(|path: String, len: f64| {
+        voxbox::vfs::insert_lazy(PathBuf::from(path), len as u64);
     });
     // everything dropped at once has been added: open the images in these paths (files, or folders searched)
     let open = Closure::<dyn FnMut(js_sys::Array)>::new(|roots: js_sys::Array| {
@@ -145,11 +196,54 @@ fn expose() -> Result<(), JsValue> {
         with_host(|h| h.app.on_device_files(&roots));
         request_frame();
     });
-    js_sys::Reflect::set(&w, &"voxbox_add".into(), add.as_ref())?;
-    js_sys::Reflect::set(&w, &"voxbox_open".into(), open.as_ref())?;
+    // the worker's progress on fetch `id`: compressed bytes read
+    let progress = Closure::<dyn FnMut(f64, f64)>::new(|id: f64, read: f64| {
+        with_host(|h| h.fetch_progress(id as u64, read as u64));
+    });
+    // fetch `id` is here: the file's bytes, decompressed
+    let fetched = Closure::<dyn FnMut(f64, js_sys::Uint8Array)>::new(|id: f64, bytes: js_sys::Uint8Array| {
+        with_host(|h| h.fetched(id as u64, bytes));
+        request_frame();
+    });
+    let failed = Closure::<dyn FnMut(f64, String)>::new(|id: f64, why: String| {
+        with_host(|h| h.fetch_failed(id as u64, &why));
+        request_frame();
+    });
+    // the version (voxbox's, shared with this page): the worker's files have fixed names, so the page asks for them
+    // by version to get this release's, not a cached older one
+    set("voxbox_version", &voxbox::VERSION.into())?;
+    set("voxbox_lazy", lazy.as_ref())?;
+    set("voxbox_add", add.as_ref())?;
+    set("voxbox_add_lazy", add_lazy.as_ref())?;
+    set("voxbox_open", open.as_ref())?;
+    set("voxbox_progress", progress.as_ref())?;
+    set("voxbox_fetched", fetched.as_ref())?;
+    set("voxbox_fetch_failed", failed.as_ref())?;
+    lazy.forget();
     add.forget();
+    add_lazy.forget();
     open.forget();
+    progress.forget();
+    fetched.forget();
+    failed.forget();
     Ok(())
+}
+
+/// Images (and the `.img` halves of Analyze pairs) are held by name until opened; other files are small.
+fn held_lazily(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    voxbox::files::is_image(p) || name.ends_with(".img") || name.ends_with(".img.gz")
+}
+
+/// Ask the page's worker for the file at `path` (it answers through `voxbox_progress` / `voxbox_fetched`).
+fn fetch(id: u64, path: &Path) -> Result<(), String> {
+    let f = js_sys::Reflect::get(&window(), &"voxbox_fetch".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .ok_or("the page can't read files")?;
+    f.call2(&JsValue::NULL, &(id as f64).into(), &path.to_string_lossy().as_ref().into())
+        .map(drop)
+        .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
 }
 
 /// Ask for a frame soon (the next animation frame), unless one is already coming.
@@ -188,13 +282,8 @@ impl Host {
     /// Do what the terminal app's loop does after an event, draw, and say when to come back (None: on the next
     /// event).
     fn step(&mut self) -> Option<Duration> {
-        // loads whose "loading" frame is on screen
-        for p in std::mem::take(&mut self.pending) {
-            match p {
-                Pending::Base(path, id) => drop(load::start(path, id, self.tx.clone())),
-                Pending::Layer(path, id) => drop(load::start_layer(path, id, self.tx.clone())),
-            }
-        }
+        self.copy_in();
+        self.run_ready();
         self.drain();
         let now = Instant::now();
         self.app.tick(now);
@@ -227,7 +316,10 @@ impl Host {
         }
         self.downloads();
 
-        if !self.pending.is_empty() {
+        // a load with nothing to wait for runs on the next frame, once its "loading" frame is on screen; bytes being
+        // copied in go on in the next frame
+        let copying = self.pending.iter().any(|p| p.fetches.iter().any(|f| f.incoming.is_some()));
+        if copying || self.pending.iter().any(Pending::ready) {
             return Some(Duration::from_millis(1));
         }
         let now = Instant::now();
@@ -250,16 +342,127 @@ impl Host {
         }
     }
 
-    /// Loads the app asks for: shown as loading now, read on the next frame.
+    /// Loads the app asks for: shown as loading now; their files held lazily are asked of the worker.
     fn start_loads(&mut self) {
         if let Some((path, id)) = self.app.begin_load() {
-            self.app.loading = Some(waiting(&path));
-            self.pending.push(Pending::Base(path, id));
+            let l = waiting(&path);
+            let read = l.read.clone();
+            self.app.loading = Some(l);
+            self.wait_for(false, path, id, read);
         }
         for (path, id) in self.app.begin_layer_loads() {
-            self.app.layer_started(id, waiting(&path));
-            self.pending.push(Pending::Layer(path, id));
+            let l = waiting(&path);
+            let read = l.read.clone();
+            self.app.layer_started(id, l);
+            self.wait_for(true, path, id, read);
         }
+    }
+
+    /// Queue a load, asking the worker for each of its files that isn't here yet.
+    fn wait_for(&mut self, layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>) {
+        // a path that doesn't resolve fails as soon as it runs, with the parser's own message
+        let needs: Vec<PathBuf> =
+            nifti::resolve(&path).map(|(h, img)| [Some(h), img].into_iter().flatten().collect()).unwrap_or_default();
+        let mut p = Pending { layer, path, id, read, needs, fetches: Vec::new() };
+        for f in p.needs.iter().filter(|f| voxbox::vfs::is_lazy(f)) {
+            self.next_fetch += 1;
+            let len = voxbox::vfs::len(f).unwrap_or(0);
+            p.fetches.push(Fetch { id: self.next_fetch, path: f.clone(), len, read: 0, incoming: None, done: false });
+        }
+        for i in 0..p.fetches.len() {
+            if let Err(why) = fetch(p.fetches[i].id, &p.fetches[i].path) {
+                return self.fail(p, &why);
+            }
+        }
+        self.pending.push(p);
+    }
+
+    /// Run (parse) the loads whose files are all here, then let go of the bytes no other load still needs.
+    fn run_ready(&mut self) {
+        let (ready, waiting): (Vec<Pending>, Vec<Pending>) =
+            std::mem::take(&mut self.pending).into_iter().partition(Pending::ready);
+        self.pending = waiting;
+        for p in ready {
+            if p.layer {
+                drop(load::start_layer(p.path, p.id, self.tx.clone()));
+            } else {
+                drop(load::start(p.path, p.id, self.tx.clone()));
+            }
+            for f in &p.fetches {
+                if !self.pending.iter().any(|q| q.needs.contains(&f.path)) {
+                    voxbox::vfs::unload(&f.path, f.len);
+                }
+            }
+        }
+    }
+
+    /// The fetch with this id, and its load.
+    fn fetch_mut(&mut self, id: u64) -> Option<(&mut Pending, usize)> {
+        self.pending.iter_mut().find_map(|p| p.fetches.iter().position(|f| f.id == id).map(|i| (p, i)))
+    }
+
+    fn fetch_progress(&mut self, id: u64, read: u64) {
+        if let Some((p, i)) = self.fetch_mut(id) {
+            p.fetches[i].read = read.min(p.fetches[i].len);
+            let sum = p.fetches.iter().map(|f| f.read).sum();
+            p.read.store(sum, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// The worker's bytes for a fetch: copied in over the next frames (`copy_in`).
+    fn fetched(&mut self, id: u64, bytes: js_sys::Uint8Array) {
+        let Some(k) = self.pending.iter().position(|p| p.fetches.iter().any(|f| f.id == id)) else { return };
+        let mut to = Vec::new();
+        if to.try_reserve_exact(bytes.length() as usize).is_err() {
+            let p = self.pending.remove(k);
+            return self.fail(p, &format!("not enough memory for {} MB", bytes.length() >> 20));
+        }
+        if let Some(f) = self.pending[k].fetches.iter_mut().find(|f| f.id == id) {
+            f.incoming = Some(Incoming { from: bytes, to });
+        }
+    }
+
+    /// Copy up to [`COPY_STEP`] bytes from the worker into memory; a file copied in full is held (`vfs::insert`)
+    /// and its fetch done.
+    fn copy_in(&mut self) {
+        let mut budget = COPY_STEP;
+        for p in &mut self.pending {
+            for f in &mut p.fetches {
+                let Some(inc) = &mut f.incoming else { continue };
+                let (at, total) = (inc.to.len() as u32, inc.from.length());
+                let n = (total - at).min(budget);
+                inc.to.resize((at + n) as usize, 0);
+                inc.from.subarray(at, at + n).copy_to(&mut inc.to[at as usize..]);
+                budget -= n;
+                if at + n == total {
+                    let inc = f.incoming.take().expect("being copied");
+                    voxbox::vfs::insert(f.path.clone(), inc.to);
+                    f.done = true;
+                    f.read = f.len;
+                }
+                if budget == 0 {
+                    break;
+                }
+            }
+            let sum = p.fetches.iter().map(|f| f.read).sum();
+            p.read.store(sum, std::sync::atomic::Ordering::Relaxed);
+            if budget == 0 {
+                break;
+            }
+        }
+    }
+
+    fn fetch_failed(&mut self, id: u64, why: &str) {
+        let Some(k) = self.pending.iter().position(|p| p.fetches.iter().any(|f| f.id == id)) else { return };
+        let p = self.pending.remove(k);
+        let file = p.fetches.iter().find(|f| f.id == id).map(|f| f.path.display().to_string()).unwrap_or_default();
+        self.fail(p, &format!("{file}: {why}"));
+    }
+
+    /// A load that can't run: the app hears it failed, as from a load that ran.
+    fn fail(&mut self, p: Pending, why: &str) {
+        let m = if p.layer { Msg::LayerFailed(p.id, why.to_string()) } else { Msg::Failed(p.id, why.to_string()) };
+        let _ = self.tx.send(m);
     }
 
     /// The page's size settled: fit the grid to it, and redraw everything.

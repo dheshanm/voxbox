@@ -1,13 +1,16 @@
 [package]
 name = "voxbox-web"
-version = "0.5.0"
+version.workspace = true
 edition = "2024"
 description = "voxbox in the browser: NIfTI / MGH files dropped on the page, viewed with the terminal app's UI"
 license = "Unlicense"
 publish = false
 
-# a workspace of its own: it only builds for wasm32, and needs voxbox without the terminal (`tui`) feature
-[workspace]
+# two programs: the page (src/main.rs) and its worker (src/bin/worker.rs), which decompresses images off the page's
+# thread; index.html loads both
+
+# part of voxbox's workspace (its version and release profile are voxbox's); it only builds for wasm32, and needs
+# voxbox without the terminal (`tui`) feature
 
 [dependencies]
 voxbox = { path = "..", default-features = false }
@@ -26,6 +29,9 @@ version = "0.3"
 features = [
     "Blob",
     "BlobPropertyBag",
+    "DedicatedWorkerGlobalScope",
+    "FileReaderSync",
+    "MessageEvent",
     "CanvasRenderingContext2d",
     "CssStyleDeclaration",
     "Document",
@@ -44,7 +50,3 @@ features = [
     "WheelEvent",
     "Window",
 ]
-
-[profile.release]
-opt-level = 3
-lto = "thin"

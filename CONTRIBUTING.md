@@ -80,7 +80,8 @@ installs and `cargo install --git` show just the version and never write `BUILD`
 
 `.github/workflows/release.yml` runs when a `v*` tag is pushed. It:
 
-1. checks that the tag matches the `version` in `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"`)
+1. checks that the tag matches the version in `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"` under
+   `[workspace.package]`: the terminal app and the web viewer in `web/` share it, so bump it there once)
 2. runs `cargo test --locked` on Linux and on macOS
 3. builds, with `VOXBOX_RELEASE=1`, static `x86_64` and `aarch64` musl binaries (Linux job) and `aarch64` and
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)

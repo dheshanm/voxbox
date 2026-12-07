@@ -11,6 +11,7 @@ pub mod cli;
 pub mod detect;
 pub mod dump;
 pub mod files;
+pub mod gz;
 pub mod input;
 pub mod load;
 pub mod render;
