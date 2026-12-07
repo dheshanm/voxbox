@@ -3,7 +3,8 @@
 //! A terminal draws block elements itself, filling the whole cell, so the UI's bars (the gradients strip, the
 //! colorbar, the window histogram, the layer swatches) are solid. The WebGL2 backend takes every glyph from the
 //! browser's font instead, and a font's `█` doesn't fill the grid's cell exactly: each column of a bar shows a seam.
-//! A cell's background always fills it, so a `█` is handed over as a blank cell in the block's colour.
+//! A cell's background always fills it, so a `█` is handed over as a blank cell in the block's colour, and so is a
+//! half block whose two halves are one colour (the inside of a half-block picture, such as the About box's mark).
 
 use std::ops::{Deref, DerefMut};
 
@@ -32,13 +33,17 @@ impl DerefMut for Grid {
     }
 }
 
-/// The cell as drawn: a full block becomes a blank in the colour the block would have been drawn in.
+/// The cell as drawn: a full block becomes a blank in the colour the block would have been drawn in, and so does a
+/// half block in one colour (its halves can't be told apart, and the font's glyph may leave a seam between them).
 fn solid(cell: &Cell) -> Cell {
     let mut c = cell.clone();
-    if cell.symbol() != "█" {
+    let half = matches!(cell.symbol(), "▀" | "▄") && cell.fg == cell.bg && cell.fg != Color::Reset;
+    if cell.symbol() != "█" && !half {
         return c;
     }
-    let ink = if cell.modifier.contains(Modifier::REVERSED) {
+    let ink = if half {
+        cell.fg
+    } else if cell.modifier.contains(Modifier::REVERSED) {
         if cell.bg == Color::Reset { DEFAULT_BG } else { cell.bg }
     } else if cell.fg == Color::Reset {
         DEFAULT_FG

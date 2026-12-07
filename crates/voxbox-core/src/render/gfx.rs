@@ -7,6 +7,7 @@
 //! the text grid (`Gfx::canvas`, `Gfx::take_placed`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use image::{Rgb, RgbImage};
@@ -103,6 +104,17 @@ fn under_canvas() -> ratatui::buffer::Cell {
 
 const CANVAS_MARK: Color = Color::Rgb(1, 2, 3);
 
+/// Mark the cells a canvas image covers (`under_canvas`).
+fn mark_canvas(buf: &mut Buffer, rect: Rect) {
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            if let Some(c) = buf.cell_mut((x, y)) {
+                *c = under_canvas();
+            }
+        }
+    }
+}
+
 impl Placed {
     /// The parts of the image that something drawn later in the frame (a dialog, a prompt) covers, in cells
     /// relative to the image's top left; rows covered alike are merged into one rectangle. Empty: nothing covers it.
@@ -146,9 +158,19 @@ impl Placed {
     }
 }
 
+/// A picture that isn't a slice (`Gfx::picture`), as last made: for this many cells at this cell size.
+struct Picture {
+    cells: (u16, u16),
+    font: (u16, u16),
+    image: Arc<RgbImage>,
+    version: u64,
+}
+
 pub struct Gfx {
     out: Out,
     cache: RefCell<Vec<Option<Cached>>>,
+    /// Canvas output: pictures by slot (`Gfx::picture`).
+    pictures: RefCell<HashMap<usize, Picture>>,
     /// Canvas output: what `draw` put on screen since the host last took it.
     placed: RefCell<Vec<Placed>>,
     versions: Cell<u64>,
@@ -163,6 +185,9 @@ pub const JUMP_SLOT: usize = 6;
 
 /// The slot of the lightbox's first tile; tile `i` is `LIGHTBOX_SLOT + i`.
 pub const LIGHTBOX_SLOT: usize = SLOTS;
+
+/// The slot of voxbox's mark (`ui::logo`), a picture: past any lightbox tile.
+pub const LOGO_SLOT: usize = usize::MAX;
 
 pub fn slot(plane: Plane, thumbnail: bool) -> usize {
     plane.index() * 2 + thumbnail as usize
@@ -321,6 +346,7 @@ impl Gfx {
         Gfx {
             out,
             cache: RefCell::new((0..SLOTS).map(|_| None).collect()),
+            pictures: RefCell::new(HashMap::new()),
             placed: RefCell::new(Vec::new()),
             versions: Cell::new(0),
         }
@@ -376,6 +402,29 @@ impl Gfx {
     /// Canvas output: the images drawn since the last call, in drawing order (later ones on top).
     pub fn take_placed(&self) -> Vec<Placed> {
         std::mem::take(&mut *self.placed.borrow_mut())
+    }
+
+    /// Canvas output: a picture that isn't a slice over the cells of `rect`. `paint` makes it for exactly those cells'
+    /// pixels (width, height), and is called again only when their number or size changes. False with a terminal's
+    /// output: there the caller draws it in text.
+    pub fn picture(&self, buf: &mut Buffer, slot: usize, rect: Rect, paint: impl FnOnce(u32, u32) -> RgbImage) -> bool {
+        let Out::Canvas(font) = &self.out else { return false };
+        let font = font.get();
+        if rect.is_empty() {
+            return true;
+        }
+        let cells = (rect.width, rect.height);
+        let mut pictures = self.pictures.borrow_mut();
+        if !pictures.get(&slot).is_some_and(|p| p.cells == cells && p.font == font) {
+            let version = self.versions.get() + 1;
+            self.versions.set(version);
+            let image = Arc::new(paint(u32::from(cells.0) * u32::from(font.0), u32::from(cells.1) * u32::from(font.1)));
+            pictures.insert(slot, Picture { cells, font, image, version });
+        }
+        let p = &pictures[&slot];
+        mark_canvas(buf, rect);
+        self.placed.borrow_mut().push(Placed { slot, rect, image: p.image.clone(), version: p.version });
+        true
     }
 
     fn key(j: &Job) -> Key {
@@ -464,14 +513,7 @@ impl Gfx {
                     // the cells under the canvas: marked, so that whatever is drawn over them later in the frame (a
                     // dialog) can be told apart and cut out of the canvas (`Placed::covered`), as a terminal shows
                     // text drawn over an image's cells instead of the image
-                    let buf = f.buffer_mut();
-                    for y in j.rect.top()..j.rect.bottom() {
-                        for x in j.rect.left()..j.rect.right() {
-                            if let Some(c) = buf.cell_mut((x, y)) {
-                                *c = under_canvas();
-                            }
-                        }
-                    }
+                    mark_canvas(f.buffer_mut(), j.rect);
                     self.placed.borrow_mut().push(Placed {
                         slot: j.slot,
                         rect: j.rect,

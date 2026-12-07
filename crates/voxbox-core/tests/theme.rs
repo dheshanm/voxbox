@@ -71,7 +71,16 @@ fn colours_mean_one_thing_and_no_color_drops_them() {
     for y in [0, 1, 2, 29] {
         assert!(indexed(&buf, y).is_empty(), "row {y}: {:?}", indexed(&buf, y));
     }
+    // the mark (welcome screen, About box) is left out: in one colour it would only be a hexagon
+    let mut welcome = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    for about in [false, true] {
+        welcome.show_about = about;
+        let buf = draw(&welcome, 100, 30);
+        assert!(!buf.content.iter().any(|c| matches!(c.symbol(), "▀" | "▄")), "about: {about}");
+    }
     theme::set_plain(false);
+    let buf = draw(&welcome, 100, 30);
+    assert!(buf.content.iter().any(|c| c.symbol() == "▀"), "with colours the About box has its mark");
 }
 
 /// sRGB colour as seen with full deuteranopia or protanopia (Machado et al. 2009, severity 1, in linear RGB).

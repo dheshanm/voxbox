@@ -2,7 +2,8 @@
 //!
 //! After each frame the canvas output (`Gfx::take_placed`) says which images are on screen and where. A slot's
 //! canvas is sized to the image (device pixels, so it is sharp on HiDPI) and stretched over its cells in CSS pixels;
-//! its pixels are copied only when the image changed (`Placed::version`). Slots not drawn in a frame are hidden.
+//! its pixels are copied only when the image changed (`Placed::version`). Slots not drawn in a frame are hidden. Images
+//! stack in the order they were drawn: a picture in a dialog (the About box's mark) is over the slices under it.
 //!
 //! In a terminal, text drawn over an image's cells (a dialog) shows instead of the image there. Canvases sit above the
 //! text grid, so the cells something was drawn over (`Placed::covered`) are cut out of the canvas (`clip-path`).
@@ -13,7 +14,7 @@ use image::RgbImage;
 use ratzilla::ratatui::buffer::Buffer;
 use ratzilla::ratatui::layout::Rect;
 use voxbox_core::app::App;
-use voxbox_core::render::gfx::Placed;
+use voxbox_core::render::gfx::{LOGO_SLOT, Placed};
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, HtmlElement, ImageData};
 
@@ -43,9 +44,9 @@ impl Overlays {
         let placed = if app.graphics().is_some() { placed } else { Vec::new() };
         let (cw, ch) = cell;
         let mut seen = Vec::with_capacity(placed.len());
-        for p in &placed {
+        for (z, p) in placed.iter().enumerate() {
             seen.push(p.slot);
-            if let Err(e) = self.show(p, &p.covered(buf), cw, ch) {
+            if let Err(e) = self.show(p, z, &p.covered(buf), cw, ch) {
                 web_sys::console::error_1(&e);
             }
         }
@@ -57,10 +58,15 @@ impl Overlays {
         }
     }
 
-    fn show(&mut self, p: &Placed, covered: &[Rect], cw: f32, ch: f32) -> Result<(), JsValue> {
+    /// Show one image; `z`: its place in drawing order (later ones on top, whichever canvas was made first).
+    fn show(&mut self, p: &Placed, z: usize, covered: &[Rect], cw: f32, ch: f32) -> Result<(), JsValue> {
         if !self.slots.contains_key(&p.slot) {
             let canvas: HtmlCanvasElement = self.doc.create_element("canvas")?.dyn_into()?;
             self.root.append_child(&canvas)?;
+            // the mark is pixel art: its blocks stay sharp however the page scales it
+            if p.slot == LOGO_SLOT {
+                canvas.style().set_property("image-rendering", "pixelated")?;
+            }
             let ctx: CanvasRenderingContext2d =
                 canvas.get_context("2d")?.ok_or_else(|| JsValue::from_str("no 2d context"))?.dyn_into()?;
             self.slots.insert(p.slot, Slot { canvas, ctx, version: 0, shown: false });
@@ -72,6 +78,7 @@ impl Overlays {
         st.set_property("width", &format!("{}px", f32::from(p.rect.width) * cw))?;
         st.set_property("height", &format!("{}px", f32::from(p.rect.height) * ch))?;
         st.set_property("clip-path", &clip(covered, cw, ch))?;
+        st.set_property("z-index", &z.to_string())?;
         if !s.shown {
             st.set_property("display", "block")?;
             s.shown = true;

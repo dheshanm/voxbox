@@ -1,3 +1,3 @@
 # `trunk serve` rebuilds on changes to the page and to voxbox-core, the viewer it is built from
 [watch]
-watch = ["index.html", "src", "Cargo.toml", "../voxbox-core/src", "../voxbox-core/Cargo.toml", "../../Cargo.toml"]
+watch = ["index.html", "src", "Cargo.toml", "../voxbox-core/src", "../voxbox-core/Cargo.toml", "../../Cargo.toml", "../../docs/logo.svg"]

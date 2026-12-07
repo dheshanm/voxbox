@@ -392,6 +392,10 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     ] {
         assert!(text.contains(want), "{want:?} missing\n{text}");
     }
+    // the mark beside the text, where there is room, and the text alone where there isn't
+    assert!(text.contains("▄▄▀▀▄▄        voxbox"), "the mark is left of the name\n{text}");
+    let narrow = frame(&a, 70, 20);
+    assert!(narrow.contains("│ voxbox") && !narrow.contains("▄▄        voxbox"), "{narrow}");
     // while it is open the menubar is not a button, and a key only closes it
     assert!(a.hits.borrow().menu_titles.is_empty());
     key(&mut a, KeyCode::Char('c'));
@@ -444,6 +448,7 @@ fn the_welcome_screen_has_the_menus_and_its_keys_are_buttons() {
     // (the box's choices are spaced `key  words`; the footer's hints `key words`)
     assert!(text.contains("o  open a file") && text.contains("F10  menus") && text.contains("q  quit"), "{text}");
     assert!(!text.contains("drop them"), "the terminal can't take dropped files");
+    assert!(text.contains("▄▄▀▀▄▄        voxbox"), "the mark is left of the name\n{text}");
     // F10 in the box is a button
     let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("F10  menus")).unwrap();
     let x = line[..line.find("F10  menus").unwrap()].chars().count() as u16;

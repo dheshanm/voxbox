@@ -249,6 +249,26 @@ fn snapshot_help() {
 }
 
 #[test]
+fn snapshot_about() {
+    let mut a = app(1);
+    a.show_about = true;
+    // the version (with its build number) changes with every build: keep the box's edge where it is without it
+    let name = format!("voxbox {}", voxbox_core::VERSION);
+    let text = frame(&a, 100, 30)
+        .lines()
+        .map(|l| match l.find(&name) {
+            Some(i) => {
+                let run = name.len() + l[i + name.len()..].chars().take_while(|&c| c == ' ').count();
+                format!("{}{:<run$}{}", &l[..i], "voxbox <version>", &l[i + run..])
+            }
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(text);
+}
+
+#[test]
 fn snapshot_error() {
     let mut a = App::new("missing.nii.gz".into(), ColorMode::TrueColor, 2.0);
     a.error = Some("missing.nii.gz: No such file or directory (os error 2)".into());

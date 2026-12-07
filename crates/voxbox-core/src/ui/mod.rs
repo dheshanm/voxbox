@@ -4,6 +4,7 @@ pub mod gradients;
 pub mod keys;
 pub mod layers;
 pub mod lightbox;
+pub mod logo;
 pub mod menu;
 pub mod meta;
 pub mod panes;
@@ -224,14 +225,18 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
     let type_lines = textwrap_words(types, wrap);
     let tail = usize::from(browser);
     let height = (2 + rows.len() + usize::from(open_note.is_some()) + 1 + type_lines.len() + tail + 2) as u16;
-    let r = centered(body, width, height);
+    // the mark to the left of it all (as in the About box), where there is room
+    let pad = 1 + logo::W + LOGO_GAP;
+    let with_logo = !theme::plain() && body.width >= width + pad && body.height >= height.max(logo::H + 2);
+    let pad = if with_logo { pad } else { 0 };
+    let r = centered(body, width + pad, if with_logo { height.max(logo::H + 2) } else { height });
     let mut hits = app.hits.borrow_mut();
     let mut lines =
         vec![Line::from(vec![Span::styled(title, theme::bold()), Span::styled(tagline, theme::dim())]), Line::from("")];
     for (i, row) in rows.iter().enumerate() {
         // each choice is a button: its key, and its words
         let y = r.y + 1 + lines.len() as u16;
-        let mut x = r.x + 1;
+        let mut x = r.x + 1 + pad;
         let mut spans = Vec::new();
         for (k, what) in row {
             let key = keys::single(k);
@@ -251,7 +256,13 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
         lines.push(Line::styled("files stay in this tab: nothing is uploaded", Style::new().fg(theme::faint())));
     }
     f.render_widget(Clear, r);
-    f.render_widget(Paragraph::new(lines).block(panel("voxbox")), r);
+    let block = panel("voxbox");
+    let inner = block.inner(r);
+    f.render_widget(block, r);
+    f.render_widget(Paragraph::new(lines), Rect { x: inner.x + pad, width: inner.width.saturating_sub(pad), ..inner });
+    if with_logo {
+        logo::draw(Rect { x: inner.x + 1, ..inner }, f.buffer_mut(), app.mode, app.graphics());
+    }
 }
 
 /// `text` in lines of at most `width` characters, broken between words.
@@ -827,14 +838,26 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
     // a click anywhere closes it: nothing under it is a button
     app.hits.borrow_mut().keys.clear();
     let w = lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
-    let r = centered(area, w + 4, lines.len() as u16 + 2);
+    let h = lines.len() as u16;
+    // the mark to the left of the text, where there is room for both (and colour to draw it in)
+    let mark = LOGO_GAP + logo::W;
+    let with_logo = !theme::plain() && area.width >= w + 4 + mark && area.height >= logo::H.max(h) + 2;
+    let r = if with_logo { centered(area, w + 4 + mark, logo::H.max(h) + 2) } else { centered(area, w + 4, h + 2) };
     f.render_widget(Clear, r);
     let block = panel("about");
-    let inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    let mut inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
     f.render_widget(block, r);
+    if with_logo {
+        logo::draw(inner, f.buffer_mut(), app.mode, app.graphics());
+        inner.x += mark;
+        inner.width -= mark;
+    }
     // not wrapped, so the box is exactly as tall as its lines and the last one (how to close it) always shows
     f.render_widget(Paragraph::new(lines), inner);
 }
+
+/// Columns between the mark (`logo`) and the text beside it.
+const LOGO_GAP: u16 = 3;
 
 fn help(f: &mut Frame, app: &App, area: Rect) {
     let section = |title: &str, items: &[(&str, &str)]| -> Vec<Line<'static>> {

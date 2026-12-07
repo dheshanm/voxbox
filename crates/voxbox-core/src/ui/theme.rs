@@ -10,6 +10,11 @@
 //! - `label_fg`: anatomical letters and tags drawn on the images.
 //! - `SHELLS`: diffusion shells, and nothing else (kept clear of the colours above).
 //!
+//! voxbox's look, so new screens fit: rounded panels with plain bold titles; grays for chrome and data; half-block
+//! pixels, the way the images are drawn without image support; and one vermillion voxel (`cmap::PLANE_RGB[0]`) as
+//! the mark's accent (`ui::logo`, beside the text in the About box and on the welcome screen). The violet accent
+//! stays for what responds, never for decoration.
+//!
 //! With `NO_COLOR` set (`set_plain`), chrome is drawn in the terminal's own colours: bold, reverse video and the
 //! focused border's thickness carry what colour did. The images and the shells keep their colours (they are data).
 

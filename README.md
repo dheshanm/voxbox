@@ -1,4 +1,4 @@
-# voxbox
+# <img src="docs/logo.svg" alt="" width="36" height="36"> voxbox
 
 **A NIfTI viewer for the terminal.** Look at a brain image over ssh, on an HPC login node or inside a container,
 without X11 forwarding or a desktop session.
