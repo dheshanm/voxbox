@@ -4,6 +4,7 @@
 without X11 forwarding or a desktop session.
 
 [![release](https://img.shields.io/github/v/release/dheshanm/voxbox)](https://github.com/dheshanm/voxbox/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/voxbox)](https://crates.io/crates/voxbox)
 [![license](https://img.shields.io/badge/license-Unlicense-blue)](https://github.com/dheshanm/voxbox/blob/master/LICENSE)
 ![platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational)
 [![web](https://img.shields.io/badge/try_it-in_your_browser-8a63d2)](https://dheshanm.github.io/voxbox/)

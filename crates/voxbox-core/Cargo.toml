@@ -3,6 +3,7 @@ name = "voxbox-core"
 description = "voxbox's viewer (NIfTI / MGH reading, slice rendering, UI and app state): an internal crate of the voxbox app, with no stable API"
 keywords = ["nifti", "neuroimaging", "mri"]
 categories = ["science"]
+homepage = "https://dheshanm.github.io/voxbox/"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

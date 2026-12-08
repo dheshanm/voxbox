@@ -2,6 +2,9 @@
 name = "voxbox"
 description = "Terminal viewer for NIfTI neuroimaging volumes: three orthogonal panes, slice and volume stepping"
 readme = "../../README.md"
+# crates.io's links: the web viewer, and the user guide (docs.rs has nothing to show for a binary)
+homepage = "https://dheshanm.github.io/voxbox/"
+documentation = "https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md"
 keywords = ["nifti", "neuroimaging", "mri", "tui", "viewer"]
 categories = ["command-line-utilities", "science", "visualization"]
 version.workspace = true
