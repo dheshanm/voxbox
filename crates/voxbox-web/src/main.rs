@@ -514,22 +514,27 @@ impl Host {
         self.pending.push(p);
     }
 
-    /// Run (parse) the loads whose files are all here, then let go of the bytes no other load still needs.
+    /// Run (parse) the loads whose files are all here and apply their results, then let go of the bytes no load
+    /// still waiting needs.
+    ///
+    /// Nothing is let go of until all of them have run: two loads can share a file (an image opened and added as a
+    /// layer). And each result is applied before that: here a load runs before `load::start` returns, but only sends
+    /// its result, and a labels layer's colour table is read when that result is applied (`LayerSpec::build`).
     fn run_ready(&mut self) {
         let (ready, waiting): (Vec<Pending>, Vec<Pending>) =
             std::mem::take(&mut self.pending).into_iter().partition(Pending::ready);
         self.pending = waiting;
-        for p in ready {
+        for p in &ready {
             match p.job {
                 Job::Image => drop(load::start(p.path.clone(), p.id, self.tx.clone())),
                 Job::Layer => drop(load::start_layer(p.path.clone(), p.id, self.tx.clone())),
-                // (parsed now, before its bytes are let go of below)
                 Job::Read => self.app.on_read(&p.path, Ok(())),
             }
-            for f in &p.fetches {
-                if !self.pending.iter().any(|q| q.needs.contains(&f.path)) {
-                    voxbox_core::vfs::unload(&f.path, f.len);
-                }
+            self.drain();
+        }
+        for f in ready.iter().flat_map(|p| &p.fetches) {
+            if !self.pending.iter().any(|q| q.needs.contains(&f.path)) {
+                voxbox_core::vfs::unload(&f.path, f.len);
             }
         }
     }
