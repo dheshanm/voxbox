@@ -27,7 +27,7 @@ expression: "frame(&a, 100, 30)"
 ┃▀│      z  Enter  zoom view on / off               ↑↓ PgUp PgDn  scroll (layers: select)         ││
 ┃▀│  double-click  zoom view on / off                        Esc  close the panel                 ││
 ┃▀│    + -  wheel  zoom in / out                                                                  ││
-┃▀│  drag ⇧arrows  pan                                         S  save the slice as PNG           ││
+┃▀│  drag ⇧arrows  pan                                      S  Y  save as PNG · copy a link to it ││
 ┃ │      overview  click / drag: jump                     ?  F10  this help · menus               ││
 ┃ │ drawing with half blocks (no terminal image support detected)                                 ││
 ┗━│ click a key in the footer, a panel or the picker to press it · any key or click closes        │╯

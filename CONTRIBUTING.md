@@ -90,14 +90,17 @@ installs and `cargo install --git` show just the version and never write `BUILD`
 3. builds, with `VOXBOX_RELEASE=1`, static `x86_64` and `aarch64` musl binaries (Linux job) and `aarch64` and
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
 4. smoke-tests the Linux x86_64 and macOS aarch64 binaries: `--version`, then `--dump` on phantoms written by the
-   `synth` example
-5. runs the Linux x86_64 binary to write the shell completions and the man page into
+   `synth` example (and `--link` on Linux)
+5. builds the web viewer with trunk, then static `voxbox-server` binaries with it built in (Linux job), and
+   smoke-tests one: its API on the phantoms, a denied path, the page
+6. runs the Linux x86_64 binary to write the shell completions and the man page into
    `voxbox-<tag>-extras.tar.gz` (`voxbox-dev-extras.tar.gz` on a dry run)
-6. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
+7. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
    commits since the last tag
 
 The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl`,
-`voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-<tag>-extras.tar.gz` (completions for bash, zsh,
+`voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-server-x86_64-unknown-linux-musl`,
+`voxbox-server-aarch64-unknown-linux-musl`, `voxbox-<tag>-extras.tar.gz` (completions for bash, zsh,
 fish, elvish and PowerShell, and `man/voxbox.1`) and `SHA256SUMS`. The macOS binaries are not signed or notarized.
 
 The same tag also starts `.github/workflows/pages.yml`, which checks the version the same way, builds the web viewer
@@ -171,21 +174,25 @@ patch version instead.
 
 ## Code layout
 
-Three crates in one workspace, sharing one version (`[workspace.package]` in the root `Cargo.toml`):
+Four crates in one workspace, sharing one version (`[workspace.package]` in the root `Cargo.toml`):
 
 - `crates/voxbox-core`: the viewer itself (reading, rendering, UI, app state). No terminal or browser code: it takes
   its own key and mouse events (`input.rs`) and draws into a ratatui buffer; full-resolution images go to whatever
   `gfx::TermOutput` the host supplies, or to canvases.
 - `crates/voxbox`: the terminal app, the `voxbox` binary: command line, crossterm, terminal graphics.
 - `crates/voxbox-web`: the web viewer (wasm32 only; see its README).
+- `crates/voxbox-server`: the web viewer served next to data, for links that open files on a server (axum; see its
+  README). The viewer is built in with `--features embed-web`, after `trunk build` in `crates/voxbox-web`.
 
-A plain `cargo build` / `cargo test` / `cargo run` covers the first two; `cargo clippy --workspace --all-targets`
-checks all three.
+A plain `cargo build` / `cargo test` / `cargo run` covers the first two (the terminal app); add `-p voxbox-server`
+for the server (`cargo test -p voxbox-server`). `cargo clippy --workspace --all-targets` checks all four.
 
 | Path | What |
 |---|---|
 | `crates/voxbox-core/src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
 | `crates/voxbox-core/src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
+| `crates/voxbox-core/src/vfs.rs` | where files come from: the disk, files held in memory (the browser), remote folders listed on demand |
+| `crates/voxbox-core/src/link.rs` | shared links: a view ↔ the web viewer's query (`?open=…&at=…`) |
 | `crates/voxbox-core/src/load.rs` | background loading, so a large `.nii.gz` doesn't freeze the viewer |
 | `crates/voxbox-core/src/render/` | volumes → pixels: slice extraction (`slice.rs`), viewport (`view.rs`), fitting (`fit.rs`), resampling (`resample.rs`), RGB rasters with overlays (`raster.rs`), layers over the base: world-space sampling, lookup tables, compositing (`layer.rs`), colour maps (`cmap.rs`), half blocks (`halfblock.rs`) and full-resolution images with their cache (`gfx.rs`) |
 | `crates/voxbox-core/src/input.rs` | key and mouse events, as the app takes them (each host converts its own) |
@@ -197,6 +204,8 @@ checks all three.
 | `crates/voxbox/src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |
 | `crates/voxbox/src/term.rs` | terminal graphics (kitty, sixel, iTerm2 through ratatui-image): detection and encoding |
 | `crates/voxbox/src/events.rs`, `print.rs`, `detect.rs` | crossterm events → the app's; `--snapshot -` in the terminal; `--detect` |
+| `crates/voxbox-server/src/share.rs` | what the server shares and how links name it: roots, mounts, denied folders, listings |
+| `crates/voxbox-server/src/lib.rs`, `web.rs` | the API (`info`, `list`, `raw`) and the web viewer's files |
 | `crates/*/tests/`, `crates/*/examples/` | each crate's tests; examples `synth` (core: phantom volumes), `peek` (frames without a terminal) and `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |
 | `scripts/demo-data.sh`, `scripts/demo.sh` | the README's GIF and stills, from one AOMIC subject |

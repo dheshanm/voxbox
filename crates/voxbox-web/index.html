@@ -39,11 +39,33 @@
     // Small files are copied in at once (`voxbox_add`). Images are only named (`voxbox_add_lazy`) and kept here as
     // file handles: when voxbox opens one it asks for it (`voxbox_fetch`), and the worker reads and decompresses it
     // off the page's thread, so the page stays responsive and the progress bar moves.
+    //
+    // Served by voxbox-server (`api/v1/info` answers), the server's files are there too, by their paths on the
+    // server: voxbox asks for a folder's listing when it needs one (`voxbox_list`), and the worker downloads a file
+    // (`api/v1/raw`) when it is opened. Files at `https://` URLs (`/@https/host/path`) work with or without a server.
+    // Dropped files then live under `/@device`, apart from the server's. A link's query says what to open
+    // (`voxbox_start`).
     const ready = () => typeof window.voxbox_open === "function";
     const held = new Map(); // path -> File, for images
+    let server = null; // voxbox-server's `info`, if the page came from one
+    const api = p => new URL("api/v1/" + p, document.baseURI).href;
+    // after the current call into voxbox has returned (it can't be called back from inside itself)
+    const later = f => queueMicrotask(f);
+
+    // Where a path's bytes are: an `https://` URL, the server's, or nowhere (a dropped file is in `held`).
+    function urlOf(path) {
+      if (path.startsWith("/@https/")) return "https://" + path.slice(8);
+      if (path.startsWith("/@http/")) return "http://" + path.slice(7);
+      if (server && !path.startsWith("/@device/")) return api("raw?path=" + encodeURIComponent(path));
+      return null;
+    }
 
     async function hand(files, roots) {
       if (!ready()) return;
+      // with a server, dropped files keep out of its paths
+      const dev = server ? "/@device" : "";
+      files = files.map(([p, f]) => [dev + p, f]);
+      roots = roots.map(r => dev + r);
       for (const [path, file] of files) {
         if (window.voxbox_lazy(path)) {
           held.set(path, file);
@@ -97,7 +119,7 @@
       worker.onerror = e => {
         console.warn("voxbox: the worker failed; reading files on the page", e.message);
         worker = null;
-        for (const r of queue.splice(0)) readHere(r.id, r.file);
+        for (const r of queue.splice(0)) r.file ? readHere(r.id, r.file) : downloadHere(r.id, r.url);
       };
     }
 
@@ -110,16 +132,125 @@
       }
     }
 
+    // Without a worker: a download, as it is.
+    async function downloadHere(id, url) {
+      try {
+        const r = await fetch(url, { credentials: "same-origin" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        window.voxbox_fetched(id, new Uint8Array(await r.arrayBuffer()));
+      } catch (e) {
+        window.voxbox_fetch_failed(id, String(e.message || e));
+      }
+    }
+
     window.voxbox_fetch = (id, path) => {
       const file = held.get(path);
-      if (!file) return window.voxbox_fetch_failed(id, "no longer held by the page");
+      const url = file ? null : urlOf(path);
+      if (!file && !url) return later(() => window.voxbox_fetch_failed(id, "no longer held by the page"));
       if (!worker) startWorker();
-      if (!worker) return readHere(id, file);
+      if (!worker) return file ? readHere(id, file) : downloadHere(id, url);
       busy++;
-      const r = { id, file };
+      const r = file ? { id, file } : { id, url };
       if (workerReady) worker.postMessage(r);
       else queue.push(r);
     };
+
+    // Listings voxbox asks for, all answered `voxbox_listed(token, error)`: `path` (a folder, or a file's folder),
+    // `ancestors` folders above it, and with `recursive` all below it.
+    window.voxbox_list = async (token, path, ancestors, recursive) => {
+      await null; // answered later, never from inside the call
+      try {
+        if (path.startsWith("/@http")) await probe(path);
+        else if (server) await listServer(path, ancestors, recursive);
+        else throw new Error(path + ": no server to list it");
+        window.voxbox_listed(token, null);
+      } catch (e) {
+        window.voxbox_listed(token, String(e.message || e));
+      }
+    };
+
+    async function listServer(path, ancestors, recursive) {
+      const q = new URLSearchParams({ path, ancestors: String(ancestors) });
+      if (recursive) q.set("recursive", "1");
+      const r = await fetch(api("list?" + q), { credentials: "same-origin" });
+      if (r.status === 404) throw new Error(path + ": not found on the server");
+      if (!r.ok) throw new Error(path + ": " + (await r.text() || "HTTP " + r.status));
+      // a sign-in proxy whose session ran out answers with its login page
+      if (!(r.headers.get("content-type") || "").includes("json")) throw new Error("signed out? reload the page");
+      const v = await r.json();
+      for (const d of v.dirs) {
+        const at = d.path === "/" ? "" : d.path;
+        for (const e of d.entries) {
+          if (e.dir) window.voxbox_add_dir(at + "/" + e.name, false);
+          else window.voxbox_add_listed(at + "/" + e.name, e.size);
+        }
+        window.voxbox_add_dir(d.path, true);
+      }
+    }
+
+    // The size of what is at `url`, or null: HEAD, else the first byte (some servers refuse HEAD).
+    async function sizeAt(url) {
+      try {
+        const r = await fetch(url, { method: "HEAD" });
+        if (r.ok) return Number(r.headers.get("content-length")) || 0;
+      } catch (e) {}
+      try {
+        const r = await fetch(url, { headers: { Range: "bytes=0-0" } });
+        if (r.ok) {
+          const total = (r.headers.get("content-range") || "").split("/")[1];
+          r.body && r.body.cancel();
+          return Number(total) || Number(r.headers.get("content-length")) || 0;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    // An image's name without its extension (`sub-01_dwi.nii.gz` → `sub-01_dwi`), for its sidecars.
+    function stem(name) {
+      const m = name.match(/^(.*?)\.(nii|hdr|img|mgz|mgh)(\.gz)?$/i);
+      return m ? m[1] : null;
+    }
+
+    // A file at a URL: there's no listing, so it is looked for, with the sidecars and gradient tables beside it.
+    async function probe(path) {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const dir = path.slice(0, path.lastIndexOf("/"));
+      if (name.includes(".")) {
+        const size = await sizeAt(urlOf(path));
+        if (size === null) throw new Error(urlOf(path) + ": can't reach it (is it there, and does its server allow CORS?)");
+        window.voxbox_add_listed(path, size);
+        const s = stem(name);
+        if (s) {
+          await Promise.all([".json", ".bval", ".bvec"].map(async ext => {
+            const n = await sizeAt(urlOf(dir + "/" + s + ext));
+            if (n !== null) window.voxbox_add_listed(dir + "/" + s + ext, n);
+          }));
+        }
+      }
+      // the folders down to it: known as far as they can be
+      for (let d = name.includes(".") ? dir : path; d.split("/").length > 2; d = d.slice(0, d.lastIndexOf("/"))) {
+        window.voxbox_add_dir(d, true);
+      }
+    }
+
+    // `Y`: the link, to the clipboard (or to copy by hand where the page may not write it, over plain http).
+    window.voxbox_copy = text => {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).catch(() => window.prompt("Copy this link:", text));
+      } else {
+        window.prompt("Copy this link:", text);
+      }
+    };
+
+    // Once voxbox is running: is there a server behind the page, and what does its link open?
+    (async function boot() {
+      while (typeof window.voxbox_start !== "function") await new Promise(ok => setTimeout(ok, 20));
+      try {
+        const r = await fetch(api("info"), { credentials: "same-origin" });
+        if (r.ok && (r.headers.get("content-type") || "").includes("json")) server = await r.json();
+      } catch (e) {}
+      window.voxbox_start(location.search, location.origin + location.pathname, server ? server.start : "");
+    })();
 
     // a dropped folder, recursively: [fullPath, File] pairs
     async function walk(entry, out) {

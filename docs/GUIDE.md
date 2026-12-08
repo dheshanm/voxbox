@@ -602,6 +602,46 @@ voxbox T1w.nii.gz --overlay brain_mask.nii.gz:cmap=hot,opacity=0.4 --snapshot -:
 Files that can't be read or drawn (a `slice=` past the end, say) are reported on stderr, the others are still
 saved, and the exit status is 1.
 
+## Sharing a link
+
+`Y` (File → Copy link to this view) copies a link that opens what the viewer shows in the web viewer: the file, its
+layers (with their colour maps, thresholds, opacity, outlines), the cursor, the volume, the colour map and the
+window. The cursor is given as the file's own voxel indices (`at=vox:I,J,K`, as the status bar's `vox` shows them):
+whole numbers, never negative, and easy to go to by hand with `:`. A link typed by hand may also give a world
+position in mm (`at=X,Y,Z`), as `--at` does. Paste it in a chat or a QC report; whoever opens it gets the same view.
+
+```
+https://voxbox.lab.org/?open=/data/bids/sub-01/func/sub-01_task-rest_bold.nii.gz&at=vox:32,28,19&vol=12&cmap=hot
+```
+
+The parameters are the command line's options, written the same way: `open` (may repeat), `overlay`, `labels`,
+`at`, `vol`, `cmap`, `window`. A link names files the web viewer can reach:
+
+- on the server it is served from ([voxbox-server](../crates/voxbox-server/README.md)), by their paths there (or
+  `/NAME/…` for a folder shared with `--mount NAME=DIR`);
+- at `https://` URLs whose server allows CORS (any copy of the web viewer, also
+  <https://dheshanm.github.io/voxbox/?open=https://…>).
+
+Files dropped on a page can't be linked to.
+
+In the terminal, `Y` copies a link when it knows the server's address: `VOXBOX_SHARE_URL=https://voxbox.lab.org`
+(and, for a server with `--mount`, `VOXBOX_SHARE_MOUNTS=bids=/data/bids` to say how its names map). Without it, `Y`
+copies the command that opens the same view in the terminal, with absolute paths, for a colleague on the same
+machine or cluster:
+
+```sh
+voxbox /data/bids/sub-01/func/sub-01_task-rest_bold.nii.gz --labels=/data/fs/aparc+aseg.mgz:outline --at=vox:32,28,19 --vol=12 --cmap=hot
+```
+
+Either goes to the clipboard of the terminal you sit at through OSC 52, which works over ssh (inside tmux it needs
+`set -g set-clipboard on`).
+`--link` prints the links for files instead, with the start-up options, without opening the viewer:
+
+```sh
+export VOXBOX_SHARE_URL=https://voxbox.lab.org
+voxbox --link --labels aparc+aseg.mgz:outline sub-*/anat/*_T1w.nii.gz    # one link per file, for a QC table
+```
+
 ## Scripting with `--dump --json`
 
 `--dump` prints what voxbox read from each file as text (no TUI); `--dump --json` prints it as one JSON object per

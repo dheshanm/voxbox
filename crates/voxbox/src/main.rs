@@ -74,6 +74,24 @@ fn run(args: Args) -> Result<()> {
         }
         return dump(&files, bad.len(), args.json);
     }
+    let share = voxbox::cli::share_from_env().map_err(|e| eyre!(e))?;
+    if args.link {
+        let share = share.ok_or_else(|| eyre!("--link: set VOXBOX_SHARE_URL to the web viewer's address"))?;
+        if files.is_empty() && bad.is_empty() {
+            return Err(eyre!("--link needs files to link to"));
+        }
+        for e in &bad {
+            eprintln!("voxbox: {e}");
+        }
+        for f in &files {
+            println!("{}", args.link(f, &share).map_err(|e| eyre!(e))?);
+        }
+        return if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(eyre!("{} of {} not found", bad.len(), files.len() + bad.len()))
+        };
+    }
     if !args.snapshot.is_empty() {
         if files.is_empty() && bad.is_empty() {
             return Err(eyre!("--snapshot needs files to read"));
@@ -155,6 +173,7 @@ fn run(args: Args) -> Result<()> {
     app.jump_timeout = Duration::from_millis(args.jump_timeout);
     app.fps = args.fps;
     app.show_menu = !args.no_menu;
+    app.share = share;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();
@@ -210,6 +229,12 @@ fn run(args: Args) -> Result<()> {
             app.tick(Instant::now());
             if app.quit {
                 return Ok(());
+            }
+            // `Y`: the link, to the terminal's clipboard
+            if let Some(text) = app.want_clipboard.take() {
+                use std::io::Write;
+                let mut out = std::io::stdout();
+                let _ = out.write_all(term::osc52(&text).as_bytes()).and_then(|()| out.flush());
             }
             // a path / directory / glob typed in the file picker
             if let Some(q) = app.expand.take() {

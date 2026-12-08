@@ -3,3 +3,4 @@
 /scratch
 /.claude
 /crates/voxbox-web/dist
+.DS_Store

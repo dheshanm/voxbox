@@ -46,6 +46,11 @@ web page, where files you drop are read in the tab and never uploaded.
   takes a path or glob, and `Space` marks several files to open together.
 - `voxbox` with no arguments browses for a file.
 
+**Sharing**
+- **Links to a view**: `Y` copies a link that opens the file, its layers, the cursor, volume and colour map in the
+  web viewer, for a chat or a QC report (in the terminal without a server, the `voxbox …` command that does). [voxbox-server](crates/voxbox-server/README.md) serves the viewer next to
+  your data behind your sign-in proxy, so links open files on the server's disk; files at `https://` URLs work too.
+
 **Scripting**
 - `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
 - `--snapshot` saves PNGs of slices or lightboxes at the image's own resolution, for a whole dataset at once.
@@ -124,6 +129,13 @@ The same viewer also builds as a static web page: drop files or a folder on it, 
 and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxbox/>; see
 [crates/voxbox-web/README.md](crates/voxbox-web/README.md) to build and host it yourself.
 
+### On a server, for links
+
+`voxbox-server` (static Linux binaries in the release) serves the web viewer next to your data, so that links open
+files on the server's disk: `https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90`.
+It only reads and has no sign-in of its own: run it behind your sign-in proxy (Authentik, oauth2-proxy). See
+[crates/voxbox-server/README.md](crates/voxbox-server/README.md).
+
 ## Usage
 
 ```sh
@@ -139,6 +151,7 @@ voxbox --dump --json bids/ | jq .orientation     # header and orientation as JSO
 voxbox --snapshot 'qc/{stem}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz   # a PNG of each, no viewer
 voxbox --snapshot 'qc/{stem}_lb.png:plane=axial,lightbox' sub-*/anat/*T1w.nii.gz  # a lightbox PNG of each
 voxbox --detect                             # version, terminal support, and how to get full resolution
+VOXBOX_SHARE_URL=https://voxbox.lab.org voxbox --link --at 0,-20,10 T1w.nii.gz  # a link to it in the web viewer
 ```
 
 | Key | | Key | |
@@ -152,6 +165,7 @@ voxbox --detect                             # version, terminal support, and how
 | `L` | layers panel | `v` `V` | show / hide layer, all layers |
 | `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
 | `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
+| `Y` | copy a link to this view (or the command that opens it) | | |
 | `F10` | menus (File, View, Display, …) | `a` | add a layer |
 | `m` | lightbox: many slices at once | `Space` `<` `>` | play / pause volumes (4D), speed and direction |
 | `#` `P` | crosshair, plane colours (on: lines match panes) | `Esc` | close a panel or view (never quits) |

@@ -589,6 +589,10 @@ pub struct App {
     pub play: Option<Play>,
     /// Playback rate, volumes per second: negative plays backward (`<` / `>`, `--fps`).
     pub fps: f64,
+    /// Where links to this view go (`Y`, `crate::link`); None: links can't be made here.
+    pub share: Option<crate::link::Share>,
+    /// Text to put on the clipboard (a link), for the host to take while the key that asked is being handled.
+    pub want_clipboard: Option<String>,
 }
 
 /// A message shown in the footer for a few seconds.
@@ -671,6 +675,8 @@ impl App {
             menu: None,
             play: None,
             fps: PLAY_FPS,
+            share: None,
+            want_clipboard: None,
         }
     }
 
@@ -2703,6 +2709,25 @@ impl App {
         }
     }
 
+    /// `Y`: a link to this view for the host to put on the clipboard (`want_clipboard`); with nowhere to link to
+    /// (no `share`: the terminal without $VOXBOX_SHARE_URL), the `voxbox` command that opens it, with absolute paths.
+    fn copy_link(&mut self) {
+        let r = match &self.share {
+            Some(share) => {
+                crate::link::Link::of_app(self, |p| share.source(p)).map(|l| (l.encode(&share.base), "link"))
+            }
+            None => crate::link::Link::of_app(self, |p| absolute(p).to_str().map(String::from))
+                .map(|l| (l.command(), "command")),
+        };
+        match r {
+            Ok((text, what)) => {
+                self.want_clipboard = Some(text);
+                self.notify(format!("{what} to open this view copied"), false);
+            }
+            Err(e) => self.notify(e, true),
+        }
+    }
+
     /// Whether a menu offers `a` right now (greyed out otherwise): its key would do something useful.
     pub fn enabled(&self, a: Action) -> bool {
         use Action::*;
@@ -2759,6 +2784,7 @@ impl App {
             NextFile => self.step_file(1),
             PrevFile => self.step_file(-1),
             Snapshot => self.save_snapshot(),
+            CopyLink => self.copy_link(),
             Quit => self.quit = true,
             Zoom if self.lightbox.is_some() => self.lightbox_to_zoom(),
             Zoom => self.toggle_zoom(),

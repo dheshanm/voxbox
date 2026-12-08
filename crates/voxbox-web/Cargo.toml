@@ -19,10 +19,12 @@ crossbeam-channel.workspace = true
 console_error_panic_hook = "0.1"
 # ratatui-core needs a critical-section implementation on wasm (as in ratzilla's examples)
 critical-section = { version = "1", features = ["std"] }
+flate2.workspace = true
 image.workspace = true
 js-sys = "0.3"
 ratzilla = "0.3"
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 web-time.workspace = true
 
 [dependencies.web-sys]
@@ -32,6 +34,14 @@ features = [
     "BlobPropertyBag",
     "DedicatedWorkerGlobalScope",
     "FileReaderSync",
+    "Headers",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "Request",
+    "RequestCredentials",
+    "RequestInit",
+    "Response",
+    "WorkerGlobalScope",
     "MessageEvent",
     "CanvasRenderingContext2d",
     "CssStyleDeclaration",

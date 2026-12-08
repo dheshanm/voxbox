@@ -14,6 +14,7 @@ pub mod dump;
 pub mod files;
 pub mod gz;
 pub mod input;
+pub mod link;
 pub mod load;
 pub mod render;
 pub mod snapshot;

@@ -403,6 +403,13 @@ pub fn without_erase(proto: Protocol) -> Protocol {
     }
 }
 
+/// OSC 52: put `text` on the clipboard of the terminal the user sits at, through ssh. (Inside tmux, tmux takes it
+/// when its `set-clipboard` option is `on`.)
+pub fn osc52(text: &str) -> String {
+    let b64 = base64_simd::STANDARD.encode_to_string(text.as_bytes());
+    format!("\x1b]52;c;{b64}\x07")
+}
+
 #[cfg(test)]
 mod tests {
     use image::Rgb;

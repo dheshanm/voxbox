@@ -11,6 +11,13 @@
 //! (`src/bin/worker.rs`) reads and decompresses it off this thread (`voxbox_fetch`), reporting progress
 //! (`voxbox_progress`) until the bytes arrive (`voxbox_fetched`). They are parsed here, then let go of again.
 //!
+//! Files can also be remote: on the server the page came from (`voxbox-server`, its files by their paths there), or
+//! at an `https://` URL (`/@https/host/…`, `voxbox_core::vfs::URL_ROOTS`). The page lists them when they are needed
+//! (`voxbox_list`, answered by `voxbox_listed`): a folder before the browser shows it, a typed path before it is
+//! searched, and the folders around an image (for its sidecars) before it loads. Their bytes come through the same
+//! worker, downloaded. A link's query (`voxbox_core::link`) says what to open first (`voxbox_start`); `Y` copies one
+//! (`voxbox_copy`).
+//!
 //! This is the terminal app's main loop (`src/main.rs`) turned inside out: instead of waiting on channels, the page's
 //! events (keys, mouse, resizes, files) and timers each run `frame`, which does what the loop body does and then
 //! asks for the next wake-up.
@@ -18,6 +25,7 @@
 mod grid;
 mod keys;
 mod overlay;
+mod remote;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -33,6 +41,7 @@ use voxbox_core::app::{App, Device, Settle};
 use voxbox_core::load::{self, Loading, Msg};
 use voxbox_core::render::cmap::ColorMode;
 use voxbox_core::render::gfx::Gfx;
+use voxbox_core::vfs;
 use voxbox_core::vol::nifti;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -40,6 +49,7 @@ use web_time::Instant;
 
 use crate::grid::Grid;
 use crate::overlay::Overlays;
+use crate::remote::{ANCESTORS, Then, Wait, needs_listing, remote_search, unlisted};
 
 /// The font of the text grid (CSS font families, size in CSS pixels).
 const FONT: &[&str] = &["Menlo", "Consolas", "DejaVu Sans Mono", "monospace"];
@@ -104,6 +114,9 @@ struct Host {
     pending: Vec<Pending>,
     /// The last id given to a fetch.
     next_fetch: u64,
+    /// Listings the page is busy with.
+    waits: Vec<Wait>,
+    next_wait: u64,
     /// A frame is already asked for (animation frame or timer).
     raf: bool,
     timer: Option<i32>,
@@ -167,6 +180,8 @@ fn start() -> Result<(), JsValue> {
             overlays,
             pending: Vec::new(),
             next_fetch: 0,
+            waits: Vec::new(),
+            next_wait: 0,
             raf: false,
             timer: None,
             wake,
@@ -211,6 +226,32 @@ fn expose() -> Result<(), JsValue> {
         with_host(|h| h.fetch_failed(id as u64, &why));
         request_frame();
     });
+    // a file a remote listing names, by size (`vfs::insert_listed`), and a folder (listed: all its entries are known)
+    let add_listed = Closure::<dyn FnMut(String, f64)>::new(|path: String, len: f64| {
+        vfs::insert_listed(PathBuf::from(path), len as u64);
+    });
+    let add_dir = Closure::<dyn FnMut(String, bool)>::new(|path: String, listed: bool| {
+        vfs::insert_dir(PathBuf::from(path), listed);
+    });
+    // the listings asked for under `token` (`voxbox_list`) are in; `error`: one of them failed
+    let listed = Closure::<dyn FnMut(f64, Option<String>)>::new(|token: f64, error: Option<String>| {
+        with_host(|h| h.listed(token as u64, error));
+        request_frame();
+    });
+    // the page knows where it is: `query` (a link's), `base` (its address, for links), and `start`: where the
+    // server's file browser starts ("" without a server)
+    let start = Closure::<dyn FnMut(String, String, String)>::new(|query: String, base: String, start: String| {
+        with_host(|h| h.start(&query, base, start));
+        request_frame();
+    });
+    set("voxbox_add_listed", add_listed.as_ref())?;
+    set("voxbox_add_dir", add_dir.as_ref())?;
+    set("voxbox_listed", listed.as_ref())?;
+    set("voxbox_start", start.as_ref())?;
+    add_listed.forget();
+    add_dir.forget();
+    listed.forget();
+    start.forget();
     // the version (voxbox's, shared with this page): the worker's files have fixed names, so the page asks for them
     // by version to get this release's, not a cached older one
     set("voxbox_version", &voxbox_core::VERSION.into())?;
@@ -295,12 +336,21 @@ impl Host {
             self.app.notify("close the tab to leave voxbox", false);
         }
         if let Some(q) = self.app.expand.take() {
-            let r = voxbox_core::files::expand(&q);
-            self.app.on_expanded(r);
+            match remote_search(&q) {
+                Some(dir) => self.list(vec![(dir, ANCESTORS, true)], Then::Expand(q)),
+                None => {
+                    let r = voxbox_core::files::expand(&q);
+                    self.app.on_expanded(r);
+                }
+            }
         }
         self.start_loads();
         if let Some((dir, id)) = self.app.want_listing.take() {
-            load::start_listing(dir, id, self.tx.clone());
+            if unlisted(&dir) {
+                self.list(vec![(dir.clone(), 0, false)], Then::Listing(dir, id));
+            } else {
+                load::start_listing(dir, id, self.tx.clone());
+            }
         }
         self.drain();
         // a load can finish into another (one superseded while it ran)
@@ -350,22 +400,46 @@ impl Host {
             let l = waiting(&path);
             let read = l.read.clone();
             self.app.loading = Some(l);
-            self.wait_for(false, path, id, read);
+            self.wait_for(false, path, id, read, None);
         }
         for (path, id) in self.app.begin_layer_loads() {
             let l = waiting(&path);
             let read = l.read.clone();
+            let lut = self.app.layer_loads.iter().find(|l| l.id == id).and_then(|l| l.spec.lut.clone());
             self.app.layer_started(id, l);
-            self.wait_for(true, path, id, read);
+            self.wait_for(true, path, id, read, lut);
         }
     }
 
-    /// Queue a load, asking the worker for each of its files that isn't here yet.
-    fn wait_for(&mut self, layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>) {
+    /// Queue a load: once the remote folders it needs are listed, ask the worker for each of its files that isn't
+    /// here yet: the image's own, its sidecars and gradient tables, and a labels layer's colour table.
+    fn wait_for(&mut self, layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>, lut: Option<PathBuf>) {
+        let mut lists: Vec<(PathBuf, usize, bool)> = Vec::new();
+        if needs_listing(&path) {
+            lists.push((path.clone(), ANCESTORS, false));
+        }
+        if let Some(t) = lut.as_ref().filter(|t| needs_listing(t)) {
+            lists.push((t.clone(), 0, false));
+        }
+        if !lists.is_empty() {
+            return self.list(lists, Then::Load { layer, path, id, read, lut });
+        }
+        self.fetch_for(layer, path, id, read, lut);
+    }
+
+    /// Ask the worker for the files a load reads (the remote folders they are in are listed by now): the image's
+    /// own, its sidecars and gradient tables, and a labels layer's colour table.
+    fn fetch_for(&mut self, layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>, lut: Option<PathBuf>) {
         // a path that doesn't resolve fails as soon as it runs, with the parser's own message
-        let needs: Vec<PathBuf> =
+        let mut needs: Vec<PathBuf> =
             nifti::resolve(&path).map(|(h, img)| [Some(h), img].into_iter().flatten().collect()).unwrap_or_default();
-        let mut p = Pending { layer, path, id, read, needs, fetches: Vec::new() };
+        needs.extend(voxbox_core::vol::companions(&path));
+        needs.extend(lut.filter(|t| vfs::is_file(t)));
+        self.fetch_all(Pending { layer, path, id, read, needs, fetches: Vec::new() });
+    }
+
+    /// Ask the worker for each file a load needs that isn't here yet, and wait for them.
+    fn fetch_all(&mut self, mut p: Pending) {
         for f in p.needs.iter().filter(|f| voxbox_core::vfs::is_lazy(f)) {
             self.next_fetch += 1;
             let len = voxbox_core::vfs::len(f).unwrap_or(0);
@@ -513,22 +587,38 @@ fn download(name: &str, data: &[u8]) -> Result<(), JsValue> {
 
 /// A key or mouse event from the page.
 pub fn on_key(k: voxbox_core::input::KeyEvent) {
-    let chooser = with_host(|h| {
+    let asked = with_host(|h| {
         h.app.tick(Instant::now());
         h.app.handle_key(k);
-        h.app.want_device.take()
+        (h.app.want_device.take(), h.app.want_clipboard.take())
     });
-    choose(chooser.flatten());
-    request_frame();
+    asked_for(asked);
 }
 
 pub fn on_mouse(m: voxbox_core::input::MouseEvent) {
-    let chooser = with_host(|h| {
+    let asked = with_host(|h| {
         h.app.tick(Instant::now());
         h.app.handle_mouse(m);
-        h.app.want_device.take()
+        (h.app.want_device.take(), h.app.want_clipboard.take())
     });
-    choose(chooser.flatten());
+    asked_for(asked);
+}
+
+/// What a key or click asked the page for (the file chooser, the clipboard), while it is still being handled:
+/// browsers only allow these for something the user just did.
+fn asked_for(asked: Option<(Option<Device>, Option<String>)>) {
+    let (device, clip) = asked.unwrap_or_default();
+    choose(device);
+    if let Some(text) = clip {
+        let f = js_sys::Reflect::get(&window(), &"voxbox_copy".into())
+            .ok()
+            .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+        if let Some(f) = f
+            && let Err(e) = f.call1(&JsValue::NULL, &text.into())
+        {
+            web_sys::console::error_1(&e);
+        }
+    }
     request_frame();
 }
 

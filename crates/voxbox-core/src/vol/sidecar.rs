@@ -57,14 +57,13 @@ fn search_dirs(dir: &Path) -> Vec<PathBuf> {
     vec![dir.to_path_buf()]
 }
 
-/// Sidecars that apply to `image`, merged. None if there are none.
-pub fn find(image: &Path) -> Option<Sidecar> {
-    let stem = stem(image)?;
+/// The sidecar files that apply to `image`, most general first (the order they are merged in).
+pub fn files(image: &Path) -> Vec<PathBuf> {
+    let Some(stem) = stem(image) else { return Vec::new() };
     let dir = image.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
     let (ents, suffix) = entities(&stem);
-    let mut out = Sidecar::default();
-    let mut keys_origin: Vec<(String, usize)> = Vec::new();
+    let mut out = Vec::new();
     for d in search_dirs(&dir) {
         let Ok(rd) = crate::vfs::read_dir(&d) else { continue };
         let mut cands: Vec<(usize, PathBuf)> = rd
@@ -81,25 +80,33 @@ pub fn find(image: &Path) -> Option<Sidecar> {
             .collect();
         // within a directory, fewer entities = more general = applied first
         cands.sort();
-        for (_, p) in cands {
-            match crate::vfs::read_to_string(&p)
-                .map_err(|e| e.to_string())
-                .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
-            {
-                Ok(Value::Object(m)) => {
-                    let src = out.sources.len();
-                    out.sources.push(p);
-                    for (k, v) in m {
-                        match keys_origin.iter_mut().find(|(kk, _)| *kk == k) {
-                            Some(o) => o.1 = src,
-                            None => keys_origin.push((k.clone(), src)),
-                        }
-                        out.fields.insert(k, v);
+        out.extend(cands.into_iter().map(|(_, p)| p));
+    }
+    out
+}
+
+/// Sidecars that apply to `image`, merged. None if there are none.
+pub fn find(image: &Path) -> Option<Sidecar> {
+    let mut out = Sidecar::default();
+    let mut keys_origin: Vec<(String, usize)> = Vec::new();
+    for p in files(image) {
+        match crate::vfs::read_to_string(&p)
+            .map_err(|e| e.to_string())
+            .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
+        {
+            Ok(Value::Object(m)) => {
+                let src = out.sources.len();
+                out.sources.push(p);
+                for (k, v) in m {
+                    match keys_origin.iter_mut().find(|(kk, _)| *kk == k) {
+                        Some(o) => o.1 = src,
+                        None => keys_origin.push((k.clone(), src)),
                     }
+                    out.fields.insert(k, v);
                 }
-                Ok(_) => out.errors.push(format!("{}: not a JSON object", p.display())),
-                Err(e) => out.errors.push(format!("{}: {e}", p.display())),
             }
+            Ok(_) => out.errors.push(format!("{}: not a JSON object", p.display())),
+            Err(e) => out.errors.push(format!("{}: {e}", p.display())),
         }
     }
     if out.sources.is_empty() && out.errors.is_empty() {

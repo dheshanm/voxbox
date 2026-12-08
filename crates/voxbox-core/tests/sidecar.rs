@@ -82,3 +82,24 @@ fn broken_sidecars_are_reported_not_fatal() {
     assert!(s.fields.is_empty());
     assert_eq!(s.errors.len(), 1, "{:?}", s.errors);
 }
+
+/// What opening an image reads besides the image (the browser fetches these first): its sidecars, most general
+/// first, and its gradient tables.
+#[test]
+fn companions_are_the_sidecars_and_gradient_tables() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    write(&root.join("dataset_description.json"), json!({"Name": "test"}));
+    write(&root.join("dwi.json"), json!({"a": 1}));
+    let dir = root.join("sub-01/dwi");
+    let img = dir.join("sub-01_dwi.nii.gz");
+    touch(&img);
+    write(&dir.join("sub-01_dwi.json"), json!({"b": 2}));
+    touch(&dir.join("sub-01_dwi.bval"));
+    // no .bvec: only files that are there
+    assert_eq!(
+        voxbox_core::vol::companions(&img),
+        vec![root.join("dwi.json"), dir.join("sub-01_dwi.json"), dir.join("sub-01_dwi.bval")]
+    );
+    assert_eq!(sidecar::files(&root.join("sub-01/anat/sub-01_T1w.nii")), Vec::<std::path::PathBuf>::new());
+}

@@ -110,11 +110,16 @@ fn name(p: &Path) -> String {
     p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().to_string())
 }
 
-/// The gradient table of `image` (which has `nt` volumes). None if it has neither a `.bval` nor a `.bvec` file.
-pub fn find(image: &Path, nt: usize) -> Option<Gradients> {
+/// The `.bval` and `.bvec` files beside `image` (whether or not they are there).
+pub fn files(image: &Path) -> Option<(PathBuf, PathBuf)> {
     let stem = sidecar::stem(image)?;
     let dir = image.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let (bval, bvec) = (dir.join(format!("{stem}.bval")), dir.join(format!("{stem}.bvec")));
+    Some((dir.join(format!("{stem}.bval")), dir.join(format!("{stem}.bvec"))))
+}
+
+/// The gradient table of `image` (which has `nt` volumes). None if it has neither a `.bval` nor a `.bvec` file.
+pub fn find(image: &Path, nt: usize) -> Option<Gradients> {
+    let (bval, bvec) = files(image)?;
     if !crate::vfs::is_file(&bval) && !crate::vfs::is_file(&bvec) {
         return None;
     }

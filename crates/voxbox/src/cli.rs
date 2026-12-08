@@ -7,6 +7,7 @@ use clap_complete::Shell;
 
 use crate::term::Choice;
 use voxbox_core::app::{At, Startup};
+use voxbox_core::link::{Link, Share};
 use voxbox_core::render::cmap::{ColorMode, Colormap};
 use voxbox_core::render::layer::{Kind, LayerSpec};
 
@@ -146,6 +147,14 @@ pub struct Args {
     #[arg(long, requires = "dump")]
     pub json: bool,
 
+    /// Print a link that opens each file in the web viewer (`voxbox-server`) and exit, with the layers, position,
+    /// volume, colour map and window given here, for QC reports or a chat. The viewer's address comes from
+    /// $VOXBOX_SHARE_URL; for a server started with named mounts, $VOXBOX_SHARE_MOUNTS says how they map
+    /// (`bids=/data/bids,scratch=/scratch/lab`). `Y` in the viewer copies the link to what it shows (without
+    /// $VOXBOX_SHARE_URL, the voxbox command that opens it).
+    #[arg(long, conflicts_with_all = ["dump", "detect", "snapshot"])]
+    pub link: bool,
+
     /// Print the voxbox version and what the terminal supports (image protocol, cell size, colours), suggest what
     /// to change for full-resolution images, and exit. Include it when reporting a problem.
     #[arg(long)]
@@ -203,6 +212,10 @@ pub fn man(out: &mut dyn std::io::Write) -> std::io::Result<()> {
         ),
         ("voxbox --dump --json bids/ | jq .orientation", "Header and orientation of every image, as JSON Lines."),
         (
+            "VOXBOX_SHARE_URL=https://voxbox.lab.org voxbox --link --at 0,-20,10 sub-01_T1w.nii.gz",
+            "A link that opens the image at that position in the web viewer, to paste in a chat.",
+        ),
+        (
             "voxbox T1w.nii.gz --snapshot cor.png:plane=coronal,slice=120",
             "Save coronal slice 120 as a PNG, without opening the viewer.",
         ),
@@ -228,6 +241,48 @@ impl Args {
     pub fn startup(&self) -> Startup {
         Startup { at: self.at, vol: self.vol, window: self.window }
     }
+
+    /// `--link`: the link to `file` with these options, as `share` names files.
+    pub fn link(&self, file: &std::path::Path, share: &Share) -> Result<String, String> {
+        let src =
+            |p: &std::path::Path| share.source(p).ok_or_else(|| format!("{}: can't name it in a link", p.display()));
+        let mut layers = Vec::new();
+        for spec in self.overlay.iter().chain(&self.labels) {
+            let mut l = spec.clone();
+            l.path = PathBuf::from(src(&spec.path)?);
+            l.lut = spec.lut.as_deref().map(src).transpose()?.map(PathBuf::from);
+            layers.push(l);
+        }
+        let link = Link {
+            open: vec![src(file)?],
+            layers,
+            at: self.at,
+            vol: self.vol,
+            cmap: (self.cmap != Colormap::Gray).then_some(self.cmap),
+            window: self.window,
+        };
+        Ok(link.encode(&share.base))
+    }
+}
+
+/// Where links point, from the environment: $VOXBOX_SHARE_URL (the web viewer's address), and $VOXBOX_SHARE_MOUNTS
+/// for a server with named mounts (`bids=/data/bids,scratch=/scratch/lab`: `/data/bids/x` is `/bids/x` in links).
+pub fn share_from_env() -> Result<Option<Share>, String> {
+    let Some(base) = std::env::var("VOXBOX_SHARE_URL").ok().filter(|b| !b.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let mut mounts = Vec::new();
+    for m in std::env::var("VOXBOX_SHARE_MOUNTS").unwrap_or_default().split(',').map(str::trim) {
+        if m.is_empty() {
+            continue;
+        }
+        let (name, local) = m
+            .split_once('=')
+            .filter(|(n, l)| !n.is_empty() && l.starts_with('/'))
+            .ok_or_else(|| format!("VOXBOX_SHARE_MOUNTS: `{m}` is not NAME=/absolute/path"))?;
+        mounts.push((PathBuf::from(local), format!("/{}", name.trim_matches('/'))));
+    }
+    Ok(Some(Share { base: base.trim().to_string(), mounts: Some(mounts) }))
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -270,22 +325,6 @@ impl Colors {
     }
 }
 
-/// Comma-separated finite numbers, exactly `n` of them.
-fn numbers(s: &str, n: usize) -> Result<Vec<f64>, String> {
-    let v: Vec<f64> = s
-        .split(',')
-        .map(|x| x.trim().parse::<f64>().map_err(|_| format!("`{}` is not a number", x.trim())))
-        .collect::<Result<_, _>>()?;
-    if v.len() != n {
-        return Err(format!("expected {n} comma-separated numbers, got {}", v.len()));
-    }
-    if let Some(x) = v.iter().find(|x| !x.is_finite()) {
-        return Err(format!("`{x}` is not a finite number"));
-    }
-    Ok(v)
-}
-
-/// `X,Y,Z` in mm, or `vox:I,J,K` voxel indices.
 /// `--cmap`: one of the colour maps' names (by hand rather than `ValueEnum`, as voxbox-core builds without clap).
 fn colormaps() -> impl clap::builder::TypedValueParser<Value = Colormap> {
     use clap::builder::TypedValueParser;
@@ -293,25 +332,11 @@ fn colormaps() -> impl clap::builder::TypedValueParser<Value = Colormap> {
         .map(|s| Colormap::ALL.into_iter().find(|c| c.name() == s).unwrap_or(Colormap::Gray))
 }
 
+/// `X,Y,Z` in mm, or `vox:I,J,K` voxel indices.
 pub fn parse_at(s: &str) -> Result<At, String> {
-    if let Some(ijk) = s.strip_prefix("vox:") {
-        let v: Vec<usize> = ijk
-            .split(',')
-            .map(|x| {
-                let x = x.trim();
-                x.parse::<usize>().map_err(|_| format!("`{x}` is not a voxel index (a whole number, 0 or more)"))
-            })
-            .collect::<Result<_, _>>()?;
-        if v.len() != 3 {
-            return Err(format!("expected 3 comma-separated voxel indices after `vox:`, got {}", v.len()));
-        }
-        return Ok(At::Vox([v[0], v[1], v[2]]));
-    }
-    let v = numbers(s, 3)?;
-    Ok(At::Mm([v[0], v[1], v[2]]))
+    voxbox_core::link::parse_at(s)
 }
 
-/// `LO,HI` with LO < HI.
 pub fn parse_overlay(s: &str) -> Result<LayerSpec, String> {
     LayerSpec::parse(s, Kind::Scalar)
 }
@@ -324,12 +349,9 @@ pub fn parse_snapshot(s: &str) -> Result<voxbox_core::snapshot::Spec, String> {
     voxbox_core::snapshot::Spec::parse(s)
 }
 
+/// `LO,HI` with LO < HI.
 pub fn parse_window(s: &str) -> Result<(f32, f32), String> {
-    let v = numbers(s, 2)?;
-    if v[0] >= v[1] {
-        return Err(format!("LO ({}) must be less than HI ({})", v[0], v[1]));
-    }
-    Ok((v[0] as f32, v[1] as f32))
+    voxbox_core::link::parse_window(s)
 }
 
 /// `--fps`: a number of volumes per second within `PLAY_FPS_RANGE`, negative for backward.

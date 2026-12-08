@@ -1,0 +1,31 @@
+[package]
+name = "voxbox-server"
+description = "voxbox's web viewer served next to your data: shareable links that open files on this server's disk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# build the web viewer into the binary, from crates/voxbox-web/dist (`trunk build --release` there first); without
+# it the server serves the viewer from --web-dir
+embed-web = ["dep:rust-embed"]
+
+[dependencies]
+voxbox-core.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing"] }
+clap = { version = "4", features = ["derive"] }
+rust-embed = { version = "8", optional = true, features = ["mime-guess"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"

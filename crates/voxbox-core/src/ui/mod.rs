@@ -794,7 +794,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "",
         &[
-            ("S", "save the slice as PNG"),
+            ("S  Y", "save as PNG · copy a link to it"),
             ("?  F10", "this help · menus"),
             ("Ctrl-L", "redraw the screen"),
             ("q  Ctrl-C", "quit"),

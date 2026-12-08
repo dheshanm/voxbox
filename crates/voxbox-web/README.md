@@ -10,6 +10,16 @@ Files are read inside the browser tab (WebAssembly) and are never uploaded: the 
 side. Sidecars beside an image (`.json`, `.bval`, `.bvec`, the `.img` of a `.hdr`) are found when they are dropped
 with it, for example by dropping the folder that holds them.
 
+## Links
+
+A link to the page can say what to open, with the command line's options as its query:
+`?open=https://host/sub-01_bold.nii.gz&at=vox:32,28,19&vol=3&cmap=hot&overlay=…:lo=3.1&labels=…:outline&window=0,900`.
+`Y` (File → Copy link to this view) copies one for what the viewer shows. Files dropped on the page can't be linked
+to; files at `https://` URLs can, if their server allows CORS (the `.json`, `.bval`, `.bvec` beside them are found;
+there is no folder listing, so no BIDS inheritance). Served by
+[voxbox-server](../voxbox-server/README.md), the page also opens, browses and links to the server's own files, by
+their paths there.
+
 ## Build and run
 
 Needs the wasm target and [trunk](https://trunkrs.dev):
@@ -49,6 +59,14 @@ Each release tag deploys it to <https://dheshanm.github.io/voxbox/> (`.github/wo
 - `src/keys.rs` turns page events into the terminal app's key and mouse events; `src/main.rs` is the terminal app's
   main loop, driven by those events and timers.
 - Snapshots (`S`) are downloaded instead of written to a folder.
+- Remote files (`voxbox_core::vfs::set_remote`): the server's, when `api/v1/info` answers, and `/@https/host/…` for
+  URLs. They are listed only when needed (`voxbox_list` in `index.html`, answered by `voxbox_listed`): a folder before
+  the browser shows it, a typed path or glob (recursively) before it is searched, and the folders around an image
+  before it loads, so its sidecars and gradient tables (`voxbox_core::vol::companions`) are fetched with it. The
+  worker downloads them (`{id, url}`), decompressing as the bytes arrive. With a server, dropped files live under
+  `/@device`, apart from the server's paths.
+- A link's query is read once the page knows whether a server is behind it (`voxbox_start`, `voxbox_core::link`);
+  `Y` puts a link on the clipboard (`voxbox_copy`; where the page may not, over plain http, it shows it to copy).
 
 ## Limits
 

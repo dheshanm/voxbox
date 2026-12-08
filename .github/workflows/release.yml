@@ -30,6 +30,8 @@ jobs:
           [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != Cargo.toml v$v"; exit 1; }
 
       - run: cargo test --locked
+      # not a default member: a plain `cargo run` stays the terminal app
+      - run: cargo test --locked -p voxbox-server
 
       # pages.yml builds and deploys it from the same tag; checked here too, as it shares voxbox-core
       - name: Web viewer compiles (wasm32)
@@ -39,8 +41,24 @@ jobs:
         run: |
           mkdir dist
           for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            cargo build --release --locked --target "$t"
+            cargo build --release --locked --target "$t" -p voxbox
             cp "target/$t/release/voxbox" "dist/voxbox-$t"
+          done
+
+      # voxbox-server carries the web viewer: built first, with relative asset paths so the server also works behind
+      # a proxy that puts it under a subpath
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2
+      - name: Build the web viewer for voxbox-server
+        working-directory: crates/voxbox-web
+        run: trunk build --release --locked --public-url ./
+
+      - name: Build voxbox-server (static, the web viewer built in)
+        run: |
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cargo build --release --locked --target "$t" -p voxbox-server --features embed-web
+            cp "target/$t/release/voxbox-server" "dist/voxbox-server-$t"
           done
 
       - name: Smoke test
@@ -50,6 +68,22 @@ jobs:
           cargo run --release --locked --example synth -- "$RUNNER_TEMP/phantom"
           $bin --dump "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" | tee /dev/stderr | grep -q "orientation LAS -> RAS"
           $bin --dump "$RUNNER_TEMP/phantom/phantom_bold.nii.gz" | tee /dev/stderr | grep -qE "^volumes +40$"
+          VOXBOX_SHARE_URL=https://voxbox.example/ $bin --link "$RUNNER_TEMP/phantom/phantom_t1.nii.gz" \
+            | grep -qx "https://voxbox.example/?open=$RUNNER_TEMP/phantom/phantom_t1.nii.gz"
+
+      - name: Smoke test voxbox-server
+        run: |
+          srv=dist/voxbox-server-x86_64-unknown-linux-musl
+          $srv --version
+          $srv --mount demo="$RUNNER_TEMP/phantom" --bind 127.0.0.1:8090 &
+          trap 'kill $!' EXIT
+          for i in $(seq 50); do curl -sf http://127.0.0.1:8090/api/v1/info > /dev/null && break; sleep 0.1; done
+          curl -sf http://127.0.0.1:8090/api/v1/info | tee /dev/stderr | jq -e '.mounts == ["demo"]'
+          curl -sf "http://127.0.0.1:8090/api/v1/list?path=/demo" | jq -e '.dirs[0].entries | length > 0'
+          cmp <(curl -sf "http://127.0.0.1:8090/api/v1/raw?path=/demo/phantom_t1.nii.gz") "$RUNNER_TEMP/phantom/phantom_t1.nii.gz"
+          [ "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8090/api/v1/raw?path=/etc/passwd')" = 404 ]
+          # the web viewer is built in
+          curl -sf http://127.0.0.1:8090/ | grep -q "<title>voxbox</title>"
 
       - name: Completions and man page
         run: |
@@ -88,7 +122,7 @@ jobs:
         run: |
           mkdir dist
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked --target "$t"
+            cargo build --release --locked --target "$t" -p voxbox
             cp "target/$t/release/voxbox" "dist/voxbox-$t"
           done
 

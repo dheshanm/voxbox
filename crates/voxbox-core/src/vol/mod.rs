@@ -75,6 +75,17 @@ pub struct Volume {
     pub gradients: Option<gradients::Gradients>,
 }
 
+/// The files besides the image itself that opening `image` reads, among those there: its sidecars and gradient
+/// tables. (The browser fetches them first, as reading them can't wait there; `nifti::resolve` gives the image's
+/// own files.)
+pub fn companions(image: &Path) -> Vec<PathBuf> {
+    let mut out = sidecar::files(image);
+    if let Some((bval, bvec)) = gradients::files(image) {
+        out.extend([bval, bvec].into_iter().filter(|p| crate::vfs::is_file(p)));
+    }
+    out
+}
+
 impl Volume {
     /// Read and prepare a file. `counter` accumulates on-disk bytes read (for a progress bar).
     pub fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Volume, String> {

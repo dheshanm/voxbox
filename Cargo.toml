@@ -1,15 +1,16 @@
-# voxbox: three crates, released together with one version (set here, under [workspace.package]).
+# voxbox: four crates, released together with one version (set here, under [workspace.package]).
 #   crates/voxbox-core  the viewer itself (reading, rendering, UI, app state), with no terminal or browser code
 #   crates/voxbox       the terminal app (`voxbox` binary): crossterm, terminal graphics, command line
 #   crates/voxbox-web   the web viewer: wasm32 only, built with trunk (crates/voxbox-web/README.md)
-# A plain `cargo build` / `cargo test` covers the first two.
+#   crates/voxbox-server  the web viewer served next to data on a server, for shareable links (its README.md)
+# A plain `cargo build` / `cargo test` / `cargo run` covers the first two (`-p voxbox-server` for the server).
 [workspace]
 members = ["crates/*"]
 default-members = ["crates/voxbox-core", "crates/voxbox"]
 resolver = "3"
 
 [workspace.package]
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 license = "Unlicense"
 repository = "https://github.com/dheshanm/voxbox"
