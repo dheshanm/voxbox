@@ -1,6 +1,9 @@
 //! voxbox's viewer: reading NIfTI / MGH volumes, rendering slices, the UI and the app state. Nothing here talks to a
 //! terminal or a browser: the terminal app (`voxbox`) and the web viewer (`voxbox-web`) each feed it events and show
 //! what it draws.
+//!
+//! It is published to crates.io only because `voxbox` depends on it. It is not a library for other programs: its API
+//! changes whenever the app needs it to, in any release, and each `voxbox` release uses exactly the matching version.
 
 /// `0.1.0+b12` (release build number, see build.rs).
 pub const VERSION: &str = env!("VOXBOX_VERSION");

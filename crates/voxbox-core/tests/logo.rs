@@ -13,9 +13,15 @@ fn the_art_is_the_size_it_says() {
 }
 
 /// `docs/logo.svg` is `logo::svg()`. After changing the art, `VOXBOX_WRITE_LOGO=1 cargo test --test logo` writes it.
+/// Skipped outside the repository (a crates.io download has no `docs/`).
 #[test]
 fn docs_logo_svg_is_drawn_from_the_art() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/logo.svg");
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    if !docs.is_dir() {
+        eprintln!("no {} (not a checkout of the repository): skipped", docs.display());
+        return;
+    }
+    let path = docs.join("logo.svg");
     let want = logo::svg();
     if std::env::var_os("VOXBOX_WRITE_LOGO").is_some() {
         std::fs::write(&path, &want).unwrap();

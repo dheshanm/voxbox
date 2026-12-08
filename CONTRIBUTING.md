@@ -85,7 +85,8 @@ installs and `cargo install --git` show just the version and never write `BUILD`
 `.github/workflows/release.yml` runs when a `v*` tag is pushed. It:
 
 1. checks that the tag matches the version in the root `Cargo.toml` (tag `v0.1.0` needs `version = "0.1.0"` under
-   `[workspace.package]`: all three crates share it, so bump it there once)
+   `[workspace.package]`: all four crates share it, so bump it there, and in the `voxbox-core` line under
+   `[workspace.dependencies]` (`version = "=0.1.0"`, which crates.io needs; cargo refuses to build until they match))
 2. runs `cargo test --locked` on Linux and on macOS, and checks that the web viewer still compiles for wasm32
 3. builds, with `VOXBOX_RELEASE=1`, static `x86_64` and `aarch64` musl binaries (Linux job) and `aarch64` and
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
@@ -98,6 +99,8 @@ installs and `cargo install --git` show just the version and never write `BUILD`
    `voxbox-<tag>-extras.tar.gz` (`voxbox-dev-extras.tar.gz` on a dry run)
 7. collects both jobs' binaries, writes `SHA256SUMS` and publishes a GitHub release with notes generated from the
    commits since the last tag
+8. publishes `voxbox-core` and then `voxbox` to crates.io (`cargo publish --workspace`), once it is set up (below).
+   `voxbox-web` and `voxbox-server` are `publish = false`
 
 The release files are `voxbox-x86_64-unknown-linux-musl`, `voxbox-aarch64-unknown-linux-musl`,
 `voxbox-aarch64-apple-darwin`, `voxbox-x86_64-apple-darwin`, `voxbox-server-x86_64-unknown-linux-musl`,
@@ -114,15 +117,41 @@ It needs a one-time setup in the repository's settings: Pages → Source **GitHu
 `github-pages` → Deployment branches and tags → add a tag rule `v*`. Without the tag rule the deploy job fails with
 "Tag vX.Y.Z is not allowed to deploy to github-pages due to environment protection rules".
 
+### crates.io
+
+`voxbox` is on crates.io so that `cargo install voxbox` and `cargo binstall voxbox` work (`[package.metadata.binstall]`
+in its manifest points binstall at the release's binaries). `voxbox-core` is published only because `voxbox` needs it:
+its description and docs say it has no stable API, and `voxbox` depends on exactly the same version (`=`).
+
+A crate version on crates.io can't be replaced, only yanked (`cargo yank --version 0.1.0 voxbox`), so a mistake is
+fixed with the next patch version. Before tagging, check that both crates package and build on their own:
+
+```sh
+cargo publish --workspace --dry-run    # packages voxbox-core and voxbox and builds them as crates.io would
+```
+
+The release workflow's `crates-io` job publishes with crates.io's trusted publishing (no token stored in GitHub). Its
+one-time setup:
+
+1. publish the first version by hand: `cargo login` (a token from <https://crates.io/settings/tokens>), then
+   `cargo publish --workspace` from the tagged commit, after the GitHub release is up
+2. on crates.io, for **each** of `voxbox-core` and `voxbox`: Settings → Trusted Publishing → add GitHub, repository
+   `dheshanm/voxbox`, workflow `release.yml`
+3. in the GitHub repository: Settings → Secrets and variables → Actions → Variables → `CRATES_IO_PUBLISH` = `true`
+
+Until the variable is set, the job is skipped and releases go to GitHub only.
+
 The man page's KEYS section is generated from the in-app help table (`HELP` in `crates/voxbox-core/src/ui/mod.rs`), so a new key only
 needs adding there.
 
 ### Steps
 
 ```sh
-# 1. bump the version in the root Cargo.toml (here to 0.1.0), then refresh Cargo.lock: CI builds with --locked
+# 1. bump the version in the root Cargo.toml (here to 0.1.0, in [workspace.package] and voxbox-core's "=0.1.0"),
+#    then refresh Cargo.lock: CI builds with --locked
 cargo build
 cargo test && cargo clippy --all-targets
+cargo publish --workspace --dry-run
 
 # 2. commit everything that belongs to the release, including Cargo.lock (and BUILD if it changed)
 git commit -am "release v0.1.0"
@@ -131,7 +160,7 @@ git commit -am "release v0.1.0"
 git tag v0.1.0
 git push origin master v0.1.0
 
-# 4. follow the run; the release appears under Releases when it finishes
+# 4. follow the run; the release appears under Releases when it finishes (and on crates.io, once set up)
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 gh release view v0.1.0
 ```
@@ -152,7 +181,9 @@ binaries and `SHA256SUMS` to the run as the `voxbox-binaries` artifact (`gh run 
 
 ### If the release run fails
 
-Publishing is the last step, so a failed run publishes nothing. Fix the problem, then move the tag to the fixed
+Publishing is the last step, so a failed run publishes nothing. (If only the `crates-io` job fails, the GitHub
+release is already out, and `voxbox-core` may be too: don't move the tag. From the tagged commit, publish by hand
+whichever is missing, `cargo publish -p voxbox-core` and then `cargo publish -p voxbox`.) Fix the problem, then move the tag to the fixed
 commit and push it again:
 
 ```sh

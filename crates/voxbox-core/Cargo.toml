@@ -1,19 +1,22 @@
 [package]
 name = "voxbox-core"
-description = "voxbox's viewer: NIfTI / MGH reading, slice rendering, UI and app state, for any host (terminal or browser)"
+description = "voxbox's viewer (NIfTI / MGH reading, slice rendering, UI and app state): an internal crate of the voxbox app, with no stable API"
+keywords = ["nifti", "neuroimaging", "mri"]
+categories = ["science"]
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-publish = false
 
 [dependencies]
 crossbeam-channel.workspace = true
 flate2.workspace = true
 glob = "0.3"
 image = { workspace = true, features = ["png"] }
-ratatui = { workspace = true, features = ["all-widgets", "layout-cache", "macros", "underline-color"] }
+# "std": with it, ratatui-core brings its own critical-section implementation (without, building this crate alone
+# fails to link; the terminal app turned it on through crossterm)
+ratatui = { workspace = true, features = ["all-widgets", "layout-cache", "macros", "std", "underline-color"] }
 serde_json.workspace = true
 tracing.workspace = true
 web-time.workspace = true

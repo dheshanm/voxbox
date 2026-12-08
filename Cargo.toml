@@ -4,6 +4,8 @@
 #   crates/voxbox-web   the web viewer: wasm32 only, built with trunk (crates/voxbox-web/README.md)
 #   crates/voxbox-server  the web viewer served next to data on a server, for shareable links (its README.md)
 # A plain `cargo build` / `cargo test` / `cargo run` covers the first two (`-p voxbox-server` for the server).
+# voxbox and voxbox-core are published to crates.io (`cargo publish --workspace`); the web viewer and the server are
+# not (`publish = false`).
 [workspace]
 members = ["crates/*"]
 default-members = ["crates/voxbox-core", "crates/voxbox"]
@@ -17,7 +19,8 @@ repository = "https://github.com/dheshanm/voxbox"
 rust-version = "1.90"
 
 [workspace.dependencies]
-voxbox-core = { path = "crates/voxbox-core" }
+# the version is crates.io's (a published crate's dependencies need one): keep it equal to the version above
+voxbox-core = { path = "crates/voxbox-core", version = "=0.5.4" }
 crossbeam-channel = "0.5"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 image = { version = "0.25", default-features = false }

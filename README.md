@@ -1,14 +1,14 @@
-# <img src="docs/logo.svg" alt="" width="36" height="36"> voxbox
+# <img src="https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/logo.svg" alt="" width="36" height="36"> voxbox
 
 **A NIfTI viewer for the terminal.** Look at a brain image over ssh, on an HPC login node or inside a container,
 without X11 forwarding or a desktop session.
 
 [![release](https://img.shields.io/github/v/release/dheshanm/voxbox)](https://github.com/dheshanm/voxbox/releases/latest)
-[![license](https://img.shields.io/badge/license-Unlicense-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-Unlicense-blue)](https://github.com/dheshanm/voxbox/blob/master/LICENSE)
 ![platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational)
 [![web](https://img.shields.io/badge/try_it-in_your_browser-8a63d2)](https://dheshanm.github.io/voxbox/)
 
-![voxbox on a real subject: a T1w with its FreeSurfer segmentation, a BOLD run's time series, diffusion gradients, and the BIDS sidecar](docs/demo.gif)
+![voxbox on a real subject: a T1w with its FreeSurfer segmentation, a BOLD run's time series, diffusion gradients, and the BIDS sidecar](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/demo.gif)
 
 One static binary: no Python, FSL or X server. Images are drawn at full resolution in terminals that support
 graphics (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code), and in half-block characters everywhere else,
@@ -48,7 +48,7 @@ web page, where files you drop are read in the tab and never uploaded.
 
 **Sharing**
 - **Links to a view**: `Y` copies a link that opens the file, its layers, the cursor, volume and colour map in the
-  web viewer, for a chat or a QC report (in the terminal without a server, the `voxbox …` command that does). [voxbox-server](crates/voxbox-server/README.md) serves the viewer next to
+  web viewer, for a chat or a QC report (in the terminal without a server, the `voxbox …` command that does). [voxbox-server](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-server/README.md) serves the viewer next to
   your data behind your sign-in proxy, so links open files on the server's disk; files at `https://` URLs work too.
 
 **Scripting**
@@ -61,12 +61,12 @@ Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze) in every c
 
 | Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
 |---|---|---|
-| [![aparc+aseg outlines over a T1w, label name at the cursor](docs/screenshot.png)](docs/screenshot.png) | [![a BOLD run with the time series at the cursor](docs/timeseries.png)](docs/timeseries.png) | [![a DWI volume with b-values and gradient compass](docs/diffusion.png)](docs/diffusion.png) |
+| [![aparc+aseg outlines over a T1w, label name at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/screenshot.png)](https://github.com/dheshanm/voxbox/blob/master/docs/screenshot.png) | [![a BOLD run with the time series at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/timeseries.png)](https://github.com/dheshanm/voxbox/blob/master/docs/timeseries.png) | [![a DWI volume with b-values and gradient compass](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/diffusion.png)](https://github.com/dheshanm/voxbox/blob/master/docs/diffusion.png) |
 | **Zoom** | **Lightbox** | **BIDS sidecar, with inheritance** |
-| [![zoomed coronal view with an overview inset](docs/zoom.png)](docs/zoom.png) | [![lightbox of axial slices](docs/lightbox.png)](docs/lightbox.png) | [![the sidecar panel: key fields and their sources](docs/metadata.png)](docs/metadata.png) |
+| [![zoomed coronal view with an overview inset](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/zoom.png)](https://github.com/dheshanm/voxbox/blob/master/docs/zoom.png) | [![lightbox of axial slices](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/lightbox.png)](https://github.com/dheshanm/voxbox/blob/master/docs/lightbox.png) | [![the sidecar panel: key fields and their sources](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/metadata.png)](https://github.com/dheshanm/voxbox/blob/master/docs/metadata.png) |
 
 Without terminal graphics, for example over plain ssh or in tmux, the same view is drawn in
-[half blocks](docs/halfblocks.png).
+[half blocks](https://github.com/dheshanm/voxbox/blob/master/docs/halfblocks.png).
 
 ## Install
 
@@ -101,13 +101,17 @@ shasum -a 256 ~/.local/bin/voxbox        # or sha256sum
 </details>
 
 <details>
-<summary>Build from source</summary>
+<summary>With cargo, or from source</summary>
 
-With Rust 1.90 or newer:
+With Rust 1.90 or newer, from [crates.io](https://crates.io/crates/voxbox):
 
 ```sh
-cargo install --git https://github.com/dheshanm/voxbox voxbox
+cargo install --locked voxbox
 ```
+
+or, with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), the release's binary without building it:
+`cargo binstall voxbox`. For the latest commit, unreleased:
+`cargo install --locked --git https://github.com/dheshanm/voxbox voxbox`.
 
 For a cluster, you can also build the static Linux binary on any machine (macOS included, no Docker or extra linker)
 and copy it over:
@@ -121,13 +125,13 @@ scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/.local/bin/
 </details>
 
 Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxbox --man` (see the
-[guide](docs/GUIDE.md#shell-completions-and-man-page)).
+[guide](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md#shell-completions-and-man-page)).
 
 ### In a browser
 
 The same viewer also builds as a static web page: drop files or a folder on it, and they are read in the browser tab
 and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxbox/>; see
-[crates/voxbox-web/README.md](crates/voxbox-web/README.md) to build and host it yourself.
+[crates/voxbox-web/README.md](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-web/README.md) to build and host it yourself.
 
 ### On a server, for links
 
@@ -135,7 +139,7 @@ and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxb
 next to your data, so that links open files on the server's disk:
 `https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90`. It only reads and has no
 sign-in of its own: run it behind your sign-in proxy (Authentik, oauth2-proxy). See
-[crates/voxbox-server/README.md](crates/voxbox-server/README.md).
+[crates/voxbox-server/README.md](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-server/README.md).
 
 ## Usage
 
@@ -181,7 +185,7 @@ with clicks and double-clicks, so voxbox can be used without the keyboard. Start
 options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--jump-timeout MS`, `--fps N`
 (`voxbox --help` for all).
 
-**[User guide →](docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,
+**[User guide →](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,
 terminal setup (VS Code needs two settings for images) and scripting recipes.
 
 ## Compared with
@@ -212,7 +216,7 @@ cargo run --release --example synth -- scratch      # phantom volumes to try vox
 cargo run -- scratch/phantom_t1.nii.gz
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for testing against your own data, the code layout, and how releases are made.
+See [CONTRIBUTING.md](https://github.com/dheshanm/voxbox/blob/master/CONTRIBUTING.md) for testing against your own data, the code layout, and how releases are made.
 
 ## Data
 
@@ -224,4 +228,4 @@ defaced, as published. To make them again: `scripts/demo-data.sh && scripts/demo
 
 ## License
 
-[Unlicense](LICENSE) (public domain).
+[Unlicense](https://github.com/dheshanm/voxbox/blob/master/LICENSE) (public domain).
