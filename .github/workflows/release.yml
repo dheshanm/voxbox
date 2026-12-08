@@ -72,14 +72,17 @@ jobs:
           srv=dist/voxbox-server-x86_64-unknown-linux-musl
           $srv --version
           $srv --mount demo="$RUNNER_TEMP/phantom" --bind 127.0.0.1:8090 &
-          trap 'kill $!' EXIT
+          # its pid now: the <(curl …) below resets $!
+          pid=$!
+          trap 'kill $pid' EXIT
           for i in $(seq 50); do curl -sf http://127.0.0.1:8090/api/v1/info > /dev/null && break; sleep 0.1; done
           curl -sf http://127.0.0.1:8090/api/v1/info | tee /dev/stderr | jq -e '.mounts == ["demo"]'
           curl -sf "http://127.0.0.1:8090/api/v1/list?path=/demo" | jq -e '.dirs[0].entries | length > 0'
           cmp <(curl -sf "http://127.0.0.1:8090/api/v1/raw?path=/demo/phantom_t1.nii.gz") "$RUNNER_TEMP/phantom/phantom_t1.nii.gz"
           [ "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8090/api/v1/raw?path=/etc/passwd')" = 404 ]
           # the web viewer is built in
-          curl -sf http://127.0.0.1:8090/ | grep -q "<title>voxbox</title>"
+          # (the title's start only: the page's full title is longer)
+          curl -sf http://127.0.0.1:8090/ | grep -q "<title>voxbox"
 
       - name: Completions and man page
         run: |
