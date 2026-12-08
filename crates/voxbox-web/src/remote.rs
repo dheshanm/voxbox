@@ -16,7 +16,7 @@ use voxbox_core::vfs;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-use crate::{Host, Pending, window};
+use crate::{Host, Job, Pending, window};
 
 /// How many folders above a remote file are listed with it: voxbox looks up to five for a dataset's sidecars.
 pub(crate) const ANCESTORS: usize = 6;
@@ -31,6 +31,8 @@ pub(crate) enum Then {
     Expand(String),
     /// Load an image (its sidecars are known now).
     Load { layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>, lut: Option<PathBuf> },
+    /// Read a file the picker chose (its folder is listed now).
+    Read(PathBuf),
 }
 
 /// Listings asked of the page, all answered under one token, then `then`.
@@ -134,9 +136,16 @@ impl Host {
                 self.app.on_expanded(r);
             }
             Then::Load { layer, path, id, read, lut } => match error {
-                Some(e) => self.fail(Pending { layer, path, id, read, needs: Vec::new(), fetches: Vec::new() }, &e),
+                Some(e) => {
+                    let p = Pending { job: Job::load(layer), path, id, read, needs: Vec::new(), fetches: Vec::new() };
+                    self.fail(p, &e)
+                }
                 // listed: it goes on now (needs_listing may still be true for a folder that can't be listed)
                 None => self.fetch_for(layer, path, id, read, lut),
+            },
+            Then::Read(path) => match error {
+                Some(e) => self.app.on_read(&path, Err(e)),
+                None => self.fetch_read(path),
             },
         }
     }

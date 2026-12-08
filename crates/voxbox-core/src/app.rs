@@ -321,6 +321,8 @@ pub struct Picker {
     /// Files marked with Space (absolute, in the order marked), opened or added all at once by Enter. They stay
     /// while the browser moves between folders and tabs.
     pub marked: Vec<PathBuf>,
+    /// The colour table chosen, being read by the host first (`App::want_read`); used once it's here (`on_read`).
+    pub reading: Option<PathBuf>,
 }
 
 /// The go-to prompt (`:`): voxel indices typed in the footer row.
@@ -591,6 +593,10 @@ pub struct App {
     pub device_files: bool,
     /// The host's file chooser, asked for by the picker; the files come back through `App::on_device_files`.
     pub want_device: Option<Device>,
+    /// A file the picker chose that the host must read first (the browser's remote files are held by name until
+    /// read, `vfs::is_lazy`; one in a folder not listed yet isn't held at all). The host lists its folder if need
+    /// be, reads it, and answers through `App::on_read`.
+    pub want_read: Option<PathBuf>,
     /// A short message in the footer (a saved snapshot), until it expires.
     pub flash: Option<Flash>,
     /// The menubar row above the header (`--no-menu` turns it off; F10 still opens the menus, over the header).
@@ -684,6 +690,7 @@ impl App {
             snap_dir: PathBuf::from("."),
             device_files: false,
             want_device: None,
+            want_read: None,
             flash: None,
             show_menu: false,
             menu: None,
@@ -1741,7 +1748,10 @@ impl App {
         }
         if !crate::files::is_glob(q) && crate::vfs::is_dir(&path) {
             self.navigate(absolute(&path), None);
-        } else if !crate::files::is_glob(q) && path.is_file() {
+        } else if !crate::files::is_glob(q)
+            && (crate::vfs::is_file(&path) || (matches!(p.purpose, Purpose::Lut(_)) && crate::vfs::is_remote(&path)))
+        {
+            // (a remote colour table in a folder not listed yet: the host lists it and reads the table, `want_read`)
             self.choose(path);
         } else if matches!(p.purpose, Purpose::Lut(_)) {
             let why = if crate::files::is_glob(q) { "a colour table is one file" } else { "no such file" };
@@ -1762,24 +1772,65 @@ impl App {
                 self.show_file(i);
             }
             Purpose::AddLayer => self.add_layer(LayerSpec::new(path, Kind::Auto), true),
-            Purpose::Lut(i) => match crate::render::layer::Lut::read(&path) {
-                Ok(table) => {
-                    if let Some(Layer { style: Style::Labels { lut, .. }, .. }) = self.layers.get_mut(i) {
-                        *lut = table;
-                    }
-                }
-                Err(e) => {
+            Purpose::Lut(i) => {
+                // a remote table not here yet: read first, then used (`on_read`)
+                if crate::vfs::is_lazy(&path) || (crate::vfs::is_remote(&path) && !crate::vfs::is_file(&path)) {
                     if let Some(p) = self.picker.as_mut() {
-                        p.note = Some((e, true));
+                        let name = path
+                            .file_name()
+                            .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        p.note = Some((format!("reading {name}…"), false));
+                        p.reading = Some(path.clone());
                     }
+                    self.want_read = Some(path);
                     return;
                 }
-            },
+                if !self.use_lut(i, &path) {
+                    return;
+                }
+            }
         }
         if !matches!(purpose, Purpose::Lut(_)) {
             self.browse_dir = abs.parent().map(Path::to_path_buf);
         }
         self.close_picker();
+    }
+
+    /// Read the colour table at `path` into labels layer `i`; false (the picker says why) if it can't be read.
+    fn use_lut(&mut self, i: usize, path: &Path) -> bool {
+        match crate::render::layer::Lut::read(path) {
+            Ok(table) => {
+                if let Some(Layer { style: Style::Labels { lut, .. }, .. }) = self.layers.get_mut(i) {
+                    *lut = table;
+                }
+                true
+            }
+            Err(e) => {
+                if let Some(p) = self.picker.as_mut() {
+                    p.note = Some((e, true));
+                }
+                false
+            }
+        }
+    }
+
+    /// The host has read the file the picker asked for (`want_read`), or couldn't: a colour table still waited for
+    /// is used now (closing the picker), else the picker says why. One the picker no longer waits for is dropped.
+    pub fn on_read(&mut self, path: &Path, result: Result<(), String>) {
+        let Some(p) = self.picker.as_mut() else { return };
+        if p.reading.as_deref() != Some(path) {
+            return;
+        }
+        p.reading = None;
+        let Purpose::Lut(i) = p.purpose else { return };
+        match result {
+            Ok(()) => {
+                if self.use_lut(i, path) {
+                    self.close_picker();
+                }
+            }
+            Err(e) => p.note = Some((format!("{}: {e}", path.display()), true)),
+        }
     }
 
     /// `path`'s index in the session's files, appended to the end if it isn't there yet.

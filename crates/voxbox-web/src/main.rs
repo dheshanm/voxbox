@@ -71,11 +71,27 @@ const PROGRESS: Duration = Duration::from_millis(100);
 /// stop the page for the whole copy.
 const COPY_STEP: u32 = 32 << 20;
 
+/// What a pending load does once its files are here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    /// Load the base image (`load::start`).
+    Image,
+    /// Load a layer (`load::start_layer`).
+    Layer,
+    /// Hand the picker the file it chose (`App::want_read`, `App::on_read`): a colour table.
+    Read,
+}
+
+impl Job {
+    fn load(layer: bool) -> Job {
+        if layer { Job::Layer } else { Job::Image }
+    }
+}
+
 /// A load waiting for its files: shown as loading at once, and run (parsed on this thread, which blocks the page
 /// briefly) once every file it needs is here. Files held lazily are read by the page's worker first (`Fetch`).
 struct Pending {
-    /// A layer (`load::start_layer`) or the base image (`load::start`).
-    layer: bool,
+    job: Job,
     path: PathBuf,
     id: u64,
     /// The progress the loading gauge shows (`Loading::read`): compressed bytes read of all its files.
@@ -357,6 +373,9 @@ impl Host {
             }
         }
         self.start_loads();
+        if let Some(path) = self.app.want_read.take() {
+            self.read_for_app(path);
+        }
         if let Some((dir, id)) = self.app.want_listing.take() {
             if unlisted(&dir) {
                 self.list(vec![(dir.clone(), 0, false)], Then::Listing(dir, id));
@@ -449,7 +468,35 @@ impl Host {
             nifti::resolve(&path).map(|(h, img)| [Some(h), img].into_iter().flatten().collect()).unwrap_or_default();
         needs.extend(voxbox_core::vol::companions(&path));
         needs.extend(lut.filter(|t| vfs::is_file(t)));
-        self.fetch_all(Pending { layer, path, id, read, needs, fetches: Vec::new() });
+        self.fetch_all(Pending { job: Job::load(layer), path, id, read, needs, fetches: Vec::new() });
+    }
+
+    /// The picker chose a file it can't read yet (`App::want_read`): list its folder if it isn't, then read it.
+    fn read_for_app(&mut self, path: PathBuf) {
+        match path.parent().filter(|d| unlisted(d)) {
+            Some(dir) => {
+                let dir = dir.to_path_buf();
+                self.list(vec![(dir, 0, false)], Then::Read(path));
+            }
+            None => self.fetch_read(path),
+        }
+    }
+
+    /// Ask the worker for a file the picker chose (its folder listed by now); the app hears once it's here
+    /// (`App::on_read`, from `run_ready`), or that it can't be.
+    fn fetch_read(&mut self, path: PathBuf) {
+        if !vfs::is_file(&path) {
+            return self.app.on_read(&path, Err("no such file".into()));
+        }
+        let read = Arc::new(AtomicU64::new(0));
+        self.fetch_all(Pending {
+            job: Job::Read,
+            path: path.clone(),
+            id: 0,
+            read,
+            needs: vec![path],
+            fetches: Vec::new(),
+        });
     }
 
     /// Ask the worker for each file a load needs that isn't here yet, and wait for them.
@@ -473,10 +520,11 @@ impl Host {
             std::mem::take(&mut self.pending).into_iter().partition(Pending::ready);
         self.pending = waiting;
         for p in ready {
-            if p.layer {
-                drop(load::start_layer(p.path, p.id, self.tx.clone()));
-            } else {
-                drop(load::start(p.path, p.id, self.tx.clone()));
+            match p.job {
+                Job::Image => drop(load::start(p.path.clone(), p.id, self.tx.clone())),
+                Job::Layer => drop(load::start_layer(p.path.clone(), p.id, self.tx.clone())),
+                // (parsed now, before its bytes are let go of below)
+                Job::Read => self.app.on_read(&p.path, Ok(())),
             }
             for f in &p.fetches {
                 if !self.pending.iter().any(|q| q.needs.contains(&f.path)) {
@@ -551,7 +599,11 @@ impl Host {
 
     /// A load that can't run: the app hears it failed, as from a load that ran.
     fn fail(&mut self, p: Pending, why: &str) {
-        let m = if p.layer { Msg::LayerFailed(p.id, why.to_string()) } else { Msg::Failed(p.id, why.to_string()) };
+        let m = match p.job {
+            Job::Image => Msg::Failed(p.id, why.to_string()),
+            Job::Layer => Msg::LayerFailed(p.id, why.to_string()),
+            Job::Read => return self.app.on_read(&p.path, Err(why.to_string())),
+        };
         let _ = self.tx.send(m);
     }
 
