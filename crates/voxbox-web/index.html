@@ -3,7 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>voxbox</title>
+  <title>voxbox: NIfTI / MRI viewer for the terminal and the browser</title>
+  <!-- for search engines and link previews: the page itself is canvases, with no text for them to read -->
+  <meta name="description" content="voxbox is a fast, open-source NIfTI and FreeSurfer MGH viewer for brain MRI: orthogonal slices, zoom, overlays, segmentations, BIDS sidecars and multi-file QC, in the terminal over ssh or here in your browser. Files you drop are never uploaded.">
+  <link rel="canonical" href="https://dheshanm.github.io/voxbox/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="voxbox: NIfTI / MRI viewer for the terminal and the browser">
+  <meta property="og:description" content="View brain MRI (NIfTI, MGH) in the terminal over ssh or in your browser: orthogonal slices, overlays, segmentations, BIDS sidecars, multi-file QC.">
+  <meta property="og:url" content="https://dheshanm.github.io/voxbox/">
+  <meta property="og:image" content="https://dheshanm.github.io/voxbox/screenshot.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- the preview image above, copied as is (not hashed) so its URL stays fixed -->
+  <link data-trunk rel="copy-file" href="../../docs/screenshot.png">
   <!-- the mark (`ui::logo`, drawn by its test into docs/logo.svg) -->
   <link data-trunk rel="icon" href="../../docs/logo.svg">
   <link data-trunk rel="rust" data-bin="voxbox-web" data-type="main" data-wasm-opt="z">
@@ -22,6 +33,9 @@
     #dropping div { background: #000; border: 1px solid #af87ff; padding: 8px 24px; }
     #dropping b { color: #af87ff; font-weight: normal; }
     body.dragging #dropping { display: flex; }
+    noscript { display: block; position: relative; padding: 24px; max-width: 60em;
+      font: 15px Menlo, Consolas, "DejaVu Sans Mono", monospace; color: #c0c0c0; }
+    noscript a { color: #af87ff; }
   </style>
 </head>
 <body>
@@ -30,6 +44,13 @@
   <div id="dropping"><div><b>drop</b> to open · nothing is uploaded</div></div>
   <input id="files" type="file" multiple hidden>
   <input id="folder" type="file" webkitdirectory hidden>
+  <noscript>
+    <h1>voxbox: a NIfTI / MRI viewer for the terminal and the browser</h1>
+    <p>This page is voxbox's web viewer and needs JavaScript and WebAssembly. voxbox views NIfTI and FreeSurfer MGH
+      brain images: three orthogonal slices, zoom, overlays and segmentations, header and BIDS sidecar panels, and
+      multi-file QC. The same viewer runs in the terminal, over ssh, with no X11.</p>
+    <p>Source, install and documentation: <a href="https://github.com/dheshanm/voxbox">github.com/dheshanm/voxbox</a></p>
+  </noscript>
   <script>
     // Files dropped, or chosen in the browser's file chooser, are handed to voxbox, then `voxbox_open` gets the
     // paths (files, or folders it searches). Paths keep the folder layout, so sidecars are found. voxbox opens the
