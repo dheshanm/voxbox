@@ -348,6 +348,34 @@ fn draw(a: &App, cols: u16, rows: u16) -> String {
 }
 
 #[test]
+fn a_panel_key_focuses_an_open_panel_before_closing_it() {
+    // open a panel, go back to a pane: the panel's key reaches the panel rather than closing it
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    for (k, m) in [("L", Meta::Layers), ("i", Meta::Header)] {
+        press(&mut a, k);
+        assert_eq!(a.meta, Some(m), "{k} opens");
+        assert!(a.meta_focus, "{k} focuses what it opens");
+        press(&mut a, "1");
+        assert_eq!(a.meta, Some(m), "a pane key leaves the panel open");
+        assert!(!a.meta_focus);
+        press(&mut a, k);
+        assert_eq!(a.meta, Some(m), "{k} with the focus elsewhere keeps the panel");
+        assert!(a.meta_focus, "{k} with the focus elsewhere focuses the panel");
+        press(&mut a, k);
+        assert_eq!(a.meta, None, "{k} with the focus on the panel closes it");
+        assert!(!a.meta_focus);
+    }
+    // the window box counts as the layers panel's focus: `L` closes from there
+    press(&mut a, "L");
+    draw(&a, 140, 40);
+    key(&mut a, KeyCode::Tab, KeyModifiers::NONE);
+    assert!(a.win_focused());
+    press(&mut a, "L");
+    assert_eq!(a.meta, None, "L from the window box closes the panel");
+}
+
+#[test]
 fn layer_loads_do_not_disturb_the_base_file_load() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());

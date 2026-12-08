@@ -2187,9 +2187,10 @@ impl App {
         self.clear = true;
     }
 
-    /// Open the panel on `m`, or close it if it already shows `m`.
+    /// Open the panel on `m` and focus it; if it already shows `m`, focus it, or close it if it has the focus already
+    /// (a panel left open while working in a pane is reached with its key, not closed by it).
     fn toggle_meta(&mut self, m: Meta) {
-        if self.meta == Some(m) {
+        if self.meta == Some(m) && self.meta_focus {
             self.meta = None;
             self.meta_focus = false;
         } else {
@@ -2986,6 +2987,13 @@ impl App {
             return;
         };
         self.close_menu();
+        // a ticked panel item unticks: the panel closes, wherever the focus is (its key focuses it first)
+        if matches!(a, Action::HeaderInfo | Action::Sidecar | Action::LayersPanel) && self.checked(a) == Some(true) {
+            self.meta = None;
+            self.meta_focus = false;
+            self.set_win_focus(false);
+            return;
+        }
         self.act(a);
     }
 

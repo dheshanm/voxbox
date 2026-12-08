@@ -327,7 +327,9 @@ table.
 ## Metadata panels
 
 `i` and `J` open a panel on the right; click its tabs to switch between them. While it has focus,
-`↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back to the panes and `Esc` closes the panel.
+`↑↓ PgUp PgDn Home End` scroll it. `Tab` moves focus back to the panes and `Esc` closes the panel. The same goes for
+the layers panel (`L`): a panel's key focuses it when it is open but the focus is elsewhere (after `1` `2` `3`, say), and
+closes it when it has the focus already; the ticked row in the Panels menu closes it either way.
 
 ![sidecar panel](metadata.png)
 

@@ -237,6 +237,24 @@ fn a_menu_row_works_whatever_has_the_focus() {
 }
 
 #[test]
+fn a_ticked_panel_row_closes_the_panel_even_without_the_focus() {
+    // `L` from a pane focuses an open layers panel; the menu's ticked row closes it instead
+    let mut a = app();
+    key(&mut a, KeyCode::Char('L'));
+    key(&mut a, KeyCode::Char('1'));
+    assert_eq!(a.meta, Some(Meta::Layers));
+    assert!(!a.meta_focus);
+    frame(&a, 140, 40);
+    let (x, y) = title(&a, "Panels");
+    click(&mut a, x, y);
+    frame(&a, 140, 40);
+    let (lx, ly) = row(&a, "Layers");
+    click(&mut a, lx, ly);
+    assert_eq!(a.meta, None);
+    assert!(!a.meta_focus);
+}
+
+#[test]
 fn ticks_and_greyed_rows_follow_the_state() {
     let mut a = app();
     assert_eq!(a.checked(Action::Crosshair), Some(a.crosshair));
