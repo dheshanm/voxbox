@@ -91,7 +91,8 @@ installs and `cargo install --git` show just the version and never write `BUILD`
    `x86_64` macOS binaries (macOS job, Apple silicon runner; the `x86_64` one is cross-compiled)
 4. smoke-tests the Linux x86_64 and macOS aarch64 binaries: `--version`, then `--dump` on phantoms written by the
    `synth` example (and `--link` on Linux)
-5. builds the web viewer with trunk, then static `voxbox-server` binaries with it built in (Linux job), and
+5. builds the web viewer with trunk, then static `voxbox-server` binaries with it built in (Linux job, with
+   `scripts/build-server.sh`, the same as a local build), and
    smoke-tests one: its API on the phantoms, a denied path, the page
 6. runs the Linux x86_64 binary to write the shell completions and the man page into
    `voxbox-<tag>-extras.tar.gz` (`voxbox-dev-extras.tar.gz` on a dry run)
@@ -182,10 +183,11 @@ Four crates in one workspace, sharing one version (`[workspace.package]` in the 
 - `crates/voxbox`: the terminal app, the `voxbox` binary: command line, crossterm, terminal graphics.
 - `crates/voxbox-web`: the web viewer (wasm32 only; see its README).
 - `crates/voxbox-server`: the web viewer served next to data, for links that open files on a server (axum; see its
-  README). The viewer is built in with `--features embed-web`, after `trunk build` in `crates/voxbox-web`.
+  README). The viewer is built in with `--features embed-web`, after `trunk build` in `crates/voxbox-web`:
+  `scripts/build-server.sh` does both, as the release does.
 
 A plain `cargo build` / `cargo test` / `cargo run` covers the first two (the terminal app); add `-p voxbox-server`
-for the server (`cargo test -p voxbox-server`). `cargo clippy --workspace --all-targets` checks all four.
+for the server (`cargo test -p voxbox-server`; `scripts/build-server.sh` for a binary with the viewer built in). `cargo clippy --workspace --all-targets` checks all four.
 
 | Path | What |
 |---|---|

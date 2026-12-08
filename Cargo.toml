@@ -10,7 +10,7 @@ default-members = ["crates/voxbox-core", "crates/voxbox"]
 resolver = "3"
 
 [workspace.package]
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 license = "Unlicense"
 repository = "https://github.com/dheshanm/voxbox"

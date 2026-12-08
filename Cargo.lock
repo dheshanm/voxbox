@@ -2933,7 +2933,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxbox"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "base64-simd",
  "clap",
@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "voxbox-core"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "crossbeam-channel",
  "flate2",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "voxbox-server"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "axum",
  "clap",
@@ -2993,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "voxbox-web"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "console_error_panic_hook",
  "critical-section",

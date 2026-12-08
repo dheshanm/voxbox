@@ -2208,6 +2208,65 @@ fn lightbox_mouse() {
     mouse(&mut a, K::Up(MouseButton::Left), r.x + 1, r.y + 1);
     mouse(&mut a, K::Down(MouseButton::Left), r.x + 1, r.y + 1);
     assert_eq!((a.lightbox, a.zoom, a.cursor[Plane::Axial.normal()]), (None, Some(Plane::Axial), sl));
+    // a double-click on the zoomed view: back to the lightbox it came from, the cursor still on that slice
+    frame(&a, 120, 36);
+    let main = a.hits.borrow().zoom_main.unwrap().pane;
+    let (c, r) = (main.x + main.width / 2, main.y + main.height / 2);
+    a.last_click = None;
+    for _ in 0..2 {
+        mouse(&mut a, K::Down(MouseButton::Left), c, r);
+        mouse(&mut a, K::Up(MouseButton::Left), c, r);
+    }
+    assert_eq!((a.lightbox.is_some(), a.zoom, a.cursor[Plane::Axial.normal()]), (true, None, sl));
+}
+
+/// Esc and Backspace go back to the view the current one was opened from: zoom → lightbox → panes, and the other
+/// way round; and the lightbox opens again with the tile size it had.
+#[test]
+fn back_to_the_previous_view() {
+    use voxbox_core::app::View;
+    let mut a = app(1);
+    let n = Plane::Axial.normal();
+    // panes → lightbox (smaller tiles) → zoom on a tile → Esc: the lightbox, as it was
+    press(&mut a, "m");
+    frame(&a, 120, 36);
+    press(&mut a, "-");
+    let cols = a.lightbox.unwrap().cols;
+    assert!(cols.is_some());
+    let sl = tiles(&a)[2];
+    a.cursor[n] = sl;
+    press(&mut a, "z");
+    assert_eq!((a.view(), a.back.clone()), (View::Zoom, vec![View::Panes, View::Lightbox]));
+    assert!(frame(&a, 120, 36).contains("lightbox"), "the hints say where Esc goes");
+    press(&mut a, "Esc");
+    assert_eq!((a.view(), a.lightbox.unwrap().cols, a.cursor[n]), (View::Lightbox, cols, sl));
+    // Backspace does the same, and from the lightbox goes on to the panes (and no further)
+    press(&mut a, "z Backspace");
+    assert_eq!(a.view(), View::Lightbox);
+    press(&mut a, "Backspace");
+    assert_eq!((a.view(), a.back.clone()), (View::Panes, vec![]));
+    press(&mut a, "Backspace Esc");
+    assert_eq!((a.view(), a.quit), (View::Panes, false));
+    // the other way round: panes → zoom → lightbox → Esc: the zoom view, on the same plane; Esc: the panes
+    press(&mut a, "2 z m");
+    assert_eq!(a.view(), View::Lightbox);
+    press(&mut a, "Esc");
+    assert_eq!(a.zoom, Some(Plane::Coronal));
+    press(&mut a, "Esc");
+    assert_eq!(a.view(), View::Panes);
+    // to and fro doesn't pile up a trail: a view already on the way back is gone back to
+    press(&mut a, "m z m z m z");
+    assert_eq!(a.back, vec![View::Panes, View::Lightbox]);
+    press(&mut a, "Esc Esc");
+    assert_eq!(a.view(), View::Panes);
+    // the lightbox keeps its tile size closed and opened again (m twice); 0 is automatic again
+    press(&mut a, "1 m");
+    assert_eq!(a.lightbox.unwrap().cols, cols);
+    press(&mut a, "0 m m");
+    assert_eq!(a.lightbox.unwrap().cols, None);
+    // X: all panes, with nothing to go back to
+    press(&mut a, "z X");
+    assert_eq!((a.view(), a.back.clone()), (View::Panes, vec![]));
 }
 
 #[test]

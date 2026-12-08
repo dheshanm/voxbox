@@ -144,13 +144,28 @@ The web viewer uses these; all are `GET` and read-only.
 
 ## Build it
 
-The release has static Linux binaries (`voxbox-server-x86_64-unknown-linux-musl`, `…-aarch64-…`). From source, the
-web viewer is built first, then built in:
+Most people don't need to: the release has static Linux binaries (`voxbox-server-x86_64-unknown-linux-musl`,
+`…-aarch64-…`). From source, one script builds the web viewer and then the server with it built in, the way the
+release does:
+
+```sh
+rustup target add wasm32-unknown-unknown   # once
+brew install trunk                         # once (or: cargo install trunk --locked)
+
+scripts/build-server.sh                                      # target/release/voxbox-server
+scripts/build-server.sh --target x86_64-unknown-linux-musl   # a static Linux binary, from any host
+```
+
+Its arguments go to `cargo build` (`--target` may be given more than once). By hand, it is:
 
 ```sh
 (cd crates/voxbox-web && trunk build --release --public-url ./)
 cargo build --release -p voxbox-server --features embed-web
 ```
+
+`--public-url ./` gives the viewer relative asset paths, so the server also works behind a proxy that puts it under a
+subpath; a plain `trunk build` does not. `cargo build -p voxbox-server --features embed-web` alone builds in whatever
+is in `crates/voxbox-web/dist`, however old.
 
 Without `--features embed-web` the binary has no viewer and needs `--web-dir crates/voxbox-web/dist`, which is handy
 while working on the viewer: rebuild with trunk, reload the page.

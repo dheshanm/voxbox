@@ -632,7 +632,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
     } else if app.lightbox.is_some() {
         let mut h = vec![("↑↓ hjkl", "tile"), ("+ -", "size"), ("0", "auto"), ("Tab", "plane"), ("z", "inspect")];
-        h.extend([("m", "panes"), ("←→", "volume")]);
+        h.extend([("Esc", app.back_label()), ("←→", "volume")]);
         play_hints(app, &mut h);
         h.extend([("c w b", "display"), ("S", "save")]);
         h
@@ -642,7 +642,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
             h.push(("←→", "volume"));
         }
         play_hints(app, &mut h);
-        h.extend([("0", "fit"), ("f", "centre"), ("Tab", "plane"), ("z", "all panes"), ("c w b", "display")]);
+        h.extend([("0", "fit"), ("f", "centre"), ("Tab", "plane"), ("Esc", app.back_label()), ("c w b", "display")]);
         h
     } else if app.vol.is_none() {
         vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
@@ -751,6 +751,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "Zoom",
         &[
             ("z  Enter", "zoom view on / off"),
+            ("Esc Backspace", "back to the previous view"),
             ("double-click", "zoom view on / off"),
             ("+ -  wheel", "zoom in / out"),
             ("drag ⇧arrows", "pan"),

@@ -95,6 +95,14 @@ pub struct Lightbox {
     pub cols: Option<u16>,
 }
 
+/// What fills the screen: the panes, the zoom view (on the active plane) or the lightbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Panes,
+    Zoom,
+    Lightbox,
+}
+
 /// Screen regions from the last frame, for the mouse.
 #[derive(Debug, Clone, Default)]
 pub struct Hits {
@@ -486,6 +494,10 @@ pub struct App {
     pub zooms: [Zoom; 3],
     /// The lightbox, if open (never with the zoom view).
     pub lightbox: Option<Lightbox>,
+    /// The views Esc / Backspace go back to, the last one first (`App::go`, `App::go_back`).
+    pub back: Vec<View>,
+    /// The lightbox as it was last closed: it opens again that way (its tile size kept).
+    pub lb_last: Lightbox,
     /// Which slices hold data (`lightbox::extent`), of which image (path) and volume: the lightbox spreads its tiles
     /// over them.
     pub lb_extent: RefCell<Option<(PathBuf, usize, Option<crate::render::lightbox::Extent>)>>,
@@ -620,6 +632,8 @@ impl App {
             zoom: None,
             zooms: [Zoom::default(); 3],
             lightbox: None,
+            back: Vec::new(),
+            lb_last: Lightbox::default(),
             lb_extent: RefCell::new(None),
             crosshair: true,
             plane_colors: true,
@@ -1451,21 +1465,60 @@ impl App {
         }
     }
 
-    /// Open (or close) the lightbox on the active plane; it takes the zoom view's place. Images are sent again.
-    fn toggle_lightbox(&mut self) {
-        self.lightbox = match self.lightbox {
-            Some(_) => None,
-            None => Some(Lightbox::default()),
-        };
-        self.zoom = None;
-        self.clear = self.graphics().is_some();
+    /// What fills the screen now.
+    pub fn view(&self) -> View {
+        match (self.zoom, self.lightbox) {
+            (Some(_), _) => View::Zoom,
+            (None, Some(_)) => View::Lightbox,
+            (None, None) => View::Panes,
+        }
     }
 
-    /// Leave the lightbox for the zoom view on the cursor's slice.
-    fn lightbox_to_zoom(&mut self) {
-        self.lightbox = None;
-        self.zoom = Some(self.active);
-        self.clear = self.graphics().is_some();
+    /// Show `to`: the zoom view on the active plane (the cursor's slice), the lightbox as it was last closed, or the
+    /// panes. Images are sent again when the lightbox opens or closes.
+    fn show(&mut self, to: View) {
+        let had_lb = self.lightbox.is_some();
+        if let Some(l) = self.lightbox.take() {
+            self.lb_last = l;
+        }
+        self.zoom = None;
+        match to {
+            View::Panes => {}
+            View::Zoom => self.zoom = Some(self.active),
+            View::Lightbox => self.lightbox = Some(self.lb_last),
+        }
+        if had_lb != self.lightbox.is_some() {
+            self.clear = self.graphics().is_some();
+        }
+    }
+
+    /// Go on to `to`, remembering the view left so that Esc / Backspace come back to it. A view already on the way
+    /// back is gone back to instead (`z` and `m` in turn don't pile up a trail to undo).
+    fn go(&mut self, to: View) {
+        let from = self.view();
+        if from == to {
+            return;
+        }
+        match self.back.iter().position(|&v| v == to) {
+            Some(i) => self.back.truncate(i),
+            None => self.back.push(from),
+        }
+        self.show(to);
+    }
+
+    /// Esc / Backspace: back to the view this one was opened from (the panes, if none).
+    fn go_back(&mut self) {
+        let to = self.back.pop().unwrap_or(View::Panes);
+        self.show(to);
+    }
+
+    /// Where Esc / Backspace go from here, for the hints.
+    pub fn back_label(&self) -> &'static str {
+        match self.back.last() {
+            Some(View::Zoom) => "zoom",
+            Some(View::Lightbox) => "lightbox",
+            Some(View::Panes) | None => "panes",
+        }
     }
 
     /// Move the cursor `d` tiles on in the lightbox as last drawn (from between two tiles, the first step lands on
@@ -2558,10 +2611,6 @@ impl App {
     }
 
     /// Open (or close) the zoom view on the active plane.
-    fn toggle_zoom(&mut self) {
-        self.zoom = if self.zoom.is_some() { None } else { Some(self.active) };
-    }
-
     pub fn handle_key(&mut self, k: KeyEvent) {
         // Ctrl-L: redraw the whole screen (the usual terminal convention), whatever else is going on
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('l')) {
@@ -2652,8 +2701,8 @@ impl App {
                 self.meta = None;
                 self.meta_focus = false;
             }
-            KeyCode::Esc if self.zoom.is_some() => self.zoom = None,
-            KeyCode::Esc if self.lightbox.is_some() => self.toggle_lightbox(),
+            // back to the view this one was opened from (Backspace too, which only steps back through views)
+            KeyCode::Esc | KeyCode::Backspace if self.view() != View::Panes => self.go_back(),
             // the lightbox: a row of tiles, or the first / last tile
             KeyCode::PageUp if self.lightbox.is_some() => self.move_cursor(0, 1),
             KeyCode::PageDown if self.lightbox.is_some() => self.move_cursor(0, -1),
@@ -2786,9 +2835,10 @@ impl App {
             Snapshot => self.save_snapshot(),
             CopyLink => self.copy_link(),
             Quit => self.quit = true,
-            Zoom if self.lightbox.is_some() => self.lightbox_to_zoom(),
-            Zoom => self.toggle_zoom(),
-            Lightbox => self.toggle_lightbox(),
+            Zoom if self.zoom.is_some() => self.go_back(),
+            Zoom => self.go(View::Zoom),
+            Lightbox if self.lightbox.is_some() => self.go_back(),
+            Lightbox => self.go(View::Lightbox),
             // the lightbox: bigger tiles (fewer columns), smaller ones, or as many as suit the screen
             ZoomIn if self.lightbox.is_some() => self.lb_cols(-1),
             ZoomOut if self.lightbox.is_some() => self.lb_cols(1),
@@ -2800,7 +2850,7 @@ impl App {
             ZoomIn => {
                 if self.zoom.is_none() {
                     // from the normal view: open zoom view on the active plane, zooming in on the cursor
-                    self.zoom = Some(self.active);
+                    self.go(View::Zoom);
                     if self.zooms[self.active.index()].factor <= 1.0
                         && let Some(c) = self.cursor_display(self.active)
                     {
@@ -2827,10 +2877,8 @@ impl App {
             HidePane => self.hide_active(),
             ShowAll => {
                 self.visible = [true; 3];
-                self.zoom = None;
-                if self.lightbox.take().is_some() {
-                    self.clear = self.graphics().is_some();
-                }
+                self.back.clear();
+                self.show(View::Panes);
             }
             TimeSeries => {
                 self.show_ts = !self.show_ts;
@@ -3060,7 +3108,7 @@ impl App {
                 self.drag = Some(Drag::Tile(i));
                 if double {
                     self.drag = None;
-                    self.lightbox_to_zoom();
+                    self.go(View::Zoom);
                 }
                 true
             }
@@ -3100,9 +3148,9 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 if double && at(main).is_some() {
-                    // back to all panes
+                    // back to the view this one was opened from
                     self.drag = None;
-                    self.zoom = None;
+                    self.go_back();
                 } else if let Some(v) = at(main) {
                     let z = self.zooms[v.plane.index()].factor;
                     let start = v.frame.clamp_center(z, self.zoom_center(v.plane));
@@ -3342,7 +3390,7 @@ impl App {
                     // a double-click opens the zoom view on this pane
                     if double {
                         self.drag = None;
-                        self.zoom = Some(p);
+                        self.go(View::Zoom);
                     }
                 }
             }

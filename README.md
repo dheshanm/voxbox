@@ -131,9 +131,10 @@ and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxb
 
 ### On a server, for links
 
-`voxbox-server` (static Linux binaries in the release) serves the web viewer next to your data, so that links open
-files on the server's disk: `https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90`.
-It only reads and has no sign-in of its own: run it behind your sign-in proxy (Authentik, oauth2-proxy). See
+`voxbox-server` (static Linux binaries in the release; from source, `scripts/build-server.sh`) serves the web viewer
+next to your data, so that links open files on the server's disk:
+`https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90`. It only reads and has no
+sign-in of its own: run it behind your sign-in proxy (Authentik, oauth2-proxy). See
 [crates/voxbox-server/README.md](crates/voxbox-server/README.md).
 
 ## Usage

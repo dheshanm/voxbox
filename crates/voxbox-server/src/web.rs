@@ -49,7 +49,7 @@ fn embedded(_path: &str) -> Response {
     (
         StatusCode::NOT_FOUND,
         "this voxbox-server has no web viewer built in: run it with --web-dir crates/voxbox-web/dist (after \
-         `trunk build --release` there), or build it with --features embed-web",
+         `trunk build --release` there), or build it with scripts/build-server.sh",
     )
         .into_response()
 }

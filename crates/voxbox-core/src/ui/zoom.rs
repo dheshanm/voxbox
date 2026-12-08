@@ -165,7 +165,7 @@ fn info_lines(
         ("drag ⇧←→", "pan"),
         ("overview", "click: jump"),
         ("0  f", "fit · centre"),
-        ("z  Esc", "all panes"),
+        ("z  Esc", app.back_label()),
     ] {
         lines.push(key(lines.len() as u16, k, d));
     }

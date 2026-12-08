@@ -45,19 +45,15 @@ jobs:
             cp "target/$t/release/voxbox" "dist/voxbox-$t"
           done
 
-      # voxbox-server carries the web viewer: built first, with relative asset paths so the server also works behind
-      # a proxy that puts it under a subpath
+      # voxbox-server carries the web viewer: the script builds it first (relative asset paths, so the server also
+      # works behind a proxy that puts it under a subpath), then the server with it built in, as a local build does
       - uses: taiki-e/install-action@v2
         with:
           tool: trunk@0.22.2
-      - name: Build the web viewer for voxbox-server
-        working-directory: crates/voxbox-web
-        run: trunk build --release --locked --public-url ./
-
       - name: Build voxbox-server (static, the web viewer built in)
         run: |
+          scripts/build-server.sh --locked --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
           for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            cargo build --release --locked --target "$t" -p voxbox-server --features embed-web
             cp "target/$t/release/voxbox-server" "dist/voxbox-server-$t"
           done
 
