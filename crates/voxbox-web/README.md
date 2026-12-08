@@ -14,7 +14,9 @@ with it, for example by dropping the folder that holds them.
 
 A link to the page can say what to open, with the command line's options as its query:
 `?open=https://host/sub-01_bold.nii.gz&at=vox:32,28,19&vol=3&cmap=hot&overlay=…:lo=3.1&labels=…:outline&window=0,900`.
-`Y` (File → Copy link to this view) copies one for what the viewer shows. Files dropped on the page can't be linked
+`Y` (File → Copy link to this view) copies one for what the viewer shows, and the address bar follows the view
+(a moment after it stops changing; the address is replaced, so Back still leaves the page): the tab's URL can be
+copied, bookmarked or reloaded as it is. Files dropped on the page can't be linked
 to; files at `https://` URLs can, if their server allows CORS (the `.json`, `.bval`, `.bvec` beside them are found;
 there is no folder listing, so no BIDS inheritance). Served by
 [voxbox-server](../voxbox-server/README.md), the page also opens, browses and links to the server's own files, by

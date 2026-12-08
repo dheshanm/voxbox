@@ -46,6 +46,8 @@ pub fn listen() -> Result<(), JsValue> {
         }
     })?;
     listen_on(&window, "resize", |_: web_sys::Event| crate::on_resize())?;
+    // the page loses focus (as when the address bar is clicked): the address shows this view now, not in a moment
+    listen_on(&window, "blur", |_: web_sys::Event| crate::on_blur())?;
 
     listen_on(&grid, "mousedown", |e: web_sys::MouseEvent| {
         let Some(b) = button(e.button()) else { return };

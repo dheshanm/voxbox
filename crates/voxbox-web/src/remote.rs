@@ -150,6 +150,8 @@ impl Host {
             self.app.browse_dir = Some(PathBuf::from(&start));
         }
         self.app.share = Some(Share { base, mounts: None });
+        // the address as opened: not set again until the view differs from it
+        self.url_shown = crate::address();
         let link = match Link::decode(query) {
             Ok(l) => l,
             Err(e) => return self.app.notify(format!("this link: {e}"), true),

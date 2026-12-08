@@ -16,7 +16,9 @@
 //! (`voxbox_list`, answered by `voxbox_listed`): a folder before the browser shows it, a typed path before it is
 //! searched, and the folders around an image (for its sidecars) before it loads. Their bytes come through the same
 //! worker, downloaded. A link's query (`voxbox_core::link`) says what to open first (`voxbox_start`); `Y` copies one
-//! (`voxbox_copy`).
+//! (`voxbox_copy`). The address bar follows the view: once it has been still for a moment, its link replaces the
+//! page's address (`history.replaceState`: no history entries, so Back still leaves the page), so the tab's URL can
+//! be copied, bookmarked or reloaded as it is.
 //!
 //! This is the terminal app's main loop (`src/main.rs`) turned inside out: instead of waiting on channels, the page's
 //! events (keys, mouse, resizes, files) and timers each run `frame`, which does what the loop body does and then
@@ -38,6 +40,7 @@ use ratzilla::backend::webgl2::WebGl2BackendOptions;
 use ratzilla::ratatui::Terminal;
 use ratzilla::{CellSized, FontAtlasConfig, WebGl2Backend};
 use voxbox_core::app::{App, Device, Settle};
+use voxbox_core::link::Link;
 use voxbox_core::load::{self, Loading, Msg};
 use voxbox_core::render::cmap::ColorMode;
 use voxbox_core::render::gfx::Gfx;
@@ -57,6 +60,9 @@ const FONT_SIZE: f32 = 15.0;
 
 /// Where in-memory snapshots go (they are downloaded straight away).
 const SNAP_DIR: &str = "/snapshots";
+
+/// The page's address is set to the view's link once the view has been still this long (`Host::sync_url`).
+const URL_DEBOUNCE: Duration = Duration::from_millis(400);
 
 /// Loading progress is redrawn this often.
 const PROGRESS: Duration = Duration::from_millis(100);
@@ -122,6 +128,10 @@ struct Host {
     timer: Option<i32>,
     /// What wakes `frame`, made once.
     wake: Closure<dyn FnMut()>,
+    /// The page's address as last set (or as it was opened), and the view's link waiting to replace it, with when
+    /// it last changed (`sync_url`).
+    url_shown: Option<String>,
+    url_next: Option<(String, Instant)>,
 }
 
 thread_local! {
@@ -185,6 +195,8 @@ fn start() -> Result<(), JsValue> {
             raf: false,
             timer: None,
             wake,
+            url_shown: None,
+            url_next: None,
         })
     });
     keys::listen()?;
@@ -367,6 +379,7 @@ impl Host {
             }
         }
         self.downloads();
+        let url_wait = self.sync_url(now);
 
         // a load with nothing to wait for runs on the next frame, once its "loading" frame is on screen; bytes being
         // copied in go on in the next frame
@@ -382,6 +395,7 @@ impl Host {
             self.app.jump_wait(now),
             self.app.flash_wait(now),
             self.app.play_wait(now),
+            url_wait,
         ]
         .into_iter()
         .flatten()
@@ -556,6 +570,45 @@ impl Host {
         self.app.clear = true;
     }
 
+    /// Keep the page's address in step with the view: its link (as `Y` copies it), once it has stayed the same for
+    /// [`URL_DEBOUNCE`] (so moving the cursor, dragging or playing doesn't rewrite it every frame). Says when to come
+    /// back to set it. A view that can't be linked to (a dropped file) leaves the bare address; with nothing shown
+    /// yet (a link still loading), the address is left as it is, so a reload still opens it.
+    fn sync_url(&mut self, now: Instant) -> Option<Duration> {
+        let share = self.app.share.as_ref()?;
+        let want = match Link::of_app(&self.app, |p| share.source(p)) {
+            Ok(link) => link.encode(&share.base),
+            Err(_) if self.app.vol.is_some() => share.base.clone(),
+            Err(_) => return None,
+        };
+        if self.url_shown.as_ref() == Some(&want) {
+            self.url_next = None;
+            return None;
+        }
+        let since = match &self.url_next {
+            Some((next, since)) if *next == want => *since,
+            _ => {
+                self.url_next = Some((want, now));
+                now
+            }
+        };
+        let left = URL_DEBOUNCE.saturating_sub(now.duration_since(since));
+        if !left.is_zero() {
+            return Some(left);
+        }
+        self.flush_url();
+        None
+    }
+
+    /// Set the page's address to the link waiting for it now.
+    fn flush_url(&mut self) {
+        let Some((url, _)) = self.url_next.take() else { return };
+        if let Err(e) = set_address(&url) {
+            web_sys::console::error_1(&e);
+        }
+        self.url_shown = Some(url);
+    }
+
     /// Snapshots the app saved: hand them to the user as downloads.
     fn downloads(&mut self) {
         for (path, data) in voxbox_core::vfs::take_written() {
@@ -565,6 +618,18 @@ impl Host {
             }
         }
     }
+}
+
+/// Replace the page's address (a link on this page's own origin) without adding to its history, keeping the
+/// history entry's state.
+fn set_address(url: &str) -> Result<(), JsValue> {
+    let history = window().history()?;
+    history.replace_state_with_url(&history.state()?, "", Some(url))
+}
+
+/// The page's address now.
+pub(crate) fn address() -> Option<String> {
+    window().location().href().ok()
 }
 
 /// Progress for a load that hasn't started yet.
@@ -639,6 +704,11 @@ fn choose(d: Option<Device>) {
     {
         web_sys::console::error_1(&e);
     }
+}
+
+/// The page lost focus, as when the address bar is clicked: show this view's link there now, not after the wait.
+pub fn on_blur() {
+    with_host(Host::flush_url);
 }
 
 pub fn on_resize() {
