@@ -204,17 +204,35 @@ impl LayerSpec {
         Ok(spec)
     }
 
-    /// The layer for a loaded volume.
-    pub fn build(&self, vol: Box<Volume>) -> Result<Layer, String> {
+    /// The colour table this layer is drawn with, if it turns out to be a label map: `lut=`, else (`freesurfer`:
+    /// FreeSurfer's `FreeSurferColorLUT.txt`, `freesurfer_table`) FreeSurfer's for an image with a FreeSurfer name
+    /// (`aseg`, `aparc`, `wmparc`, `synthseg`). None: generated colours. (The browser reads it before the image is
+    /// loaded.)
+    pub fn table(&self, freesurfer: Option<&Path>) -> Option<PathBuf> {
+        if self.lut.is_some() {
+            return self.lut.clone();
+        }
+        let name = self.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let fs_like = ["aseg", "aparc", "wmparc", "synthseg"].iter().any(|k| name.contains(k));
+        freesurfer.filter(|_| fs_like && self.kind != Kind::Scalar).map(Path::to_path_buf)
+    }
+
+    /// The layer for a loaded volume; `freesurfer`: FreeSurfer's colour table, for FreeSurfer label maps without
+    /// `lut=` (`table`). A `lut=` that can't be read is an error; FreeSurfer's, generated colours instead.
+    pub fn build(&self, vol: Box<Volume>, freesurfer: Option<&Path>) -> Result<Layer, String> {
         let labels = match self.kind {
             Kind::Labels => true,
             Kind::Scalar => false,
             Kind::Auto => looks_like_labels(&vol),
         };
         let mut layer = if labels {
-            let lut = match &self.lut {
-                Some(p) => Lut::read(p)?,
-                None => Lut::auto(&self.path),
+            let lut = match (&self.lut, self.table(freesurfer)) {
+                (Some(p), _) => Lut::read(p)?,
+                (None, Some(p)) => Lut::read(&p).unwrap_or_else(|e| {
+                    tracing::warn!("{e}: generated colours instead");
+                    Lut::default()
+                }),
+                (None, None) => Lut::default(),
             };
             let mut l = Layer::labels(vol, lut);
             if let Style::Labels { outline, .. } = &mut l.style {
@@ -501,20 +519,12 @@ impl Lut {
     pub fn count(&self) -> usize {
         self.colors.iter().filter(|c| c.is_some()).count()
     }
+}
 
-    /// The table to use for a label image when none was given: FreeSurfer's, for FreeSurfer-looking names when
-    /// `$FREESURFER_HOME` is set; otherwise generated colours.
-    pub fn auto(image: &Path) -> Lut {
-        let name = image.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let fs_like = ["aseg", "aparc", "wmparc", "synthseg"].iter().any(|k| name.contains(k));
-        if fs_like && let Some(home) = std::env::var_os("FREESURFER_HOME") {
-            let p = Path::new(&home).join("FreeSurferColorLUT.txt");
-            if let Ok(l) = Lut::read(&p) {
-                return l;
-            }
-        }
-        Lut::default()
-    }
+/// FreeSurfer's colour table, `$FREESURFER_HOME/FreeSurferColorLUT.txt`, when `$FREESURFER_HOME` is set (never in
+/// the browser, which has no environment: there the server names it, `App::freesurfer_lut`).
+pub fn freesurfer_table() -> Option<PathBuf> {
+    std::env::var_os("FREESURFER_HOME").filter(|h| !h.is_empty()).map(|h| Path::new(&h).join("FreeSurferColorLUT.txt"))
 }
 
 /// A distinct colour per label: golden-angle hues at fixed saturation and value.

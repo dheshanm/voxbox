@@ -1,5 +1,6 @@
 //! A colour table chosen from a remote folder (the browser, on `voxbox-server`): the picker asks the host to read it
-//! first (`App::want_read`), and uses it once the host says it's here (`App::on_read`).
+//! first (`App::want_read`), and uses it once the host says it's here (`App::on_read`). And the table a labels layer
+//! gets without one chosen: FreeSurfer's, for FreeSurfer label maps (`LayerSpec::table`, `App::freesurfer_lut`).
 //!
 //! Its own test binary: it puts files in the in-memory table (`vfs`), which the whole process shares.
 
@@ -10,7 +11,7 @@ use std::sync::atomic::AtomicU64;
 use voxbox_core::app::{App, Purpose};
 use voxbox_core::input::{KeyCode, KeyEvent, KeyModifiers};
 use voxbox_core::render::cmap::ColorMode;
-use voxbox_core::render::layer::{Layer, Lut, Style};
+use voxbox_core::render::layer::{Kind, Layer, LayerSpec, Lut, Style};
 use voxbox_core::vfs;
 use voxbox_core::vol::synth::{self, Spec};
 use voxbox_core::vol::{DType, Volume};
@@ -109,4 +110,45 @@ fn a_local_colour_table_is_used_at_once() {
     assert!(a.want_read.is_none(), "nothing for the host to read");
     assert!(a.picker.is_none());
     assert_eq!(lut_name(&a, 1).as_deref(), Some("Left-Thing"));
+}
+
+#[test]
+fn freesurfer_label_maps_get_freesurfers_table() {
+    let fs = Path::new("/fs/FreeSurferColorLUT.txt");
+    let spec = |path: &str, kind| LayerSpec::new(path.into(), kind);
+    for name in ["aparc+aseg.mgz", "aseg.nii.gz", "wmparc.mgz", "sub-01_synthseg.nii.gz"] {
+        assert_eq!(spec(name, Kind::Labels).table(Some(fs)).as_deref(), Some(fs), "{name}");
+        assert_eq!(spec(name, Kind::Auto).table(Some(fs)).as_deref(), Some(fs), "{name}");
+        assert_eq!(spec(name, Kind::Labels).table(None), None, "no FreeSurfer: generated colours");
+    }
+    // not a FreeSurfer name, or an overlay: none
+    assert_eq!(spec("seg.nii.gz", Kind::Labels).table(Some(fs)), None);
+    assert_eq!(spec("aseg.mgz", Kind::Scalar).table(Some(fs)), None);
+    // `lut=` wins
+    let mut s = spec("aseg.mgz", Kind::Labels);
+    s.lut = Some("/mine.lut".into());
+    assert_eq!(s.table(Some(fs)).as_deref(), Some(Path::new("/mine.lut")));
+}
+
+#[test]
+fn freesurfers_table_is_used_and_missing_it_is_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Spec::new([6, 6, 6, 1], DType::I16, synth::diag([6, 6, 6], [2.0; 3]));
+    let seg = || open(&synth::write(&dir.path().join("aseg.nii"), &s, |i, _, _, _| (i % 3) as f64).unwrap());
+    let table = dir.path().join("FreeSurferColorLUT.txt");
+    std::fs::write(&table, TABLE).unwrap();
+    let spec = LayerSpec::new(dir.path().join("aseg.nii"), Kind::Labels);
+    let lut = |l: Layer| match l.style {
+        Style::Labels { lut, .. } => lut,
+        _ => panic!("labels"),
+    };
+    let l = lut(spec.build(seg(), Some(&table)).unwrap());
+    assert_eq!((l.name(1), l.source.as_deref()), (Some("Left-Thing"), Some(table.as_path())));
+    // FreeSurfer's table missing: generated colours, not an error
+    let l = lut(spec.build(seg(), Some(&dir.path().join("nope.txt"))).unwrap());
+    assert_eq!((l.name(1), l.source.as_deref()), (None, None));
+    // a `lut=` missing: an error
+    let mut given = spec.clone();
+    given.lut = Some(dir.path().join("nope.txt"));
+    assert!(given.build(seg(), Some(&table)).is_err());
 }

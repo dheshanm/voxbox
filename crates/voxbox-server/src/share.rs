@@ -238,6 +238,23 @@ impl Fs {
         }
     }
 
+    /// The name a link gives the file or folder really at `real` (a path on this server's disk), if it is shared:
+    /// its own path under a root, else `/NAME/…` under a mount. None if it isn't there, or isn't served.
+    pub fn name_of(&self, real: &Path) -> Option<String> {
+        let c = real.canonicalize().ok()?;
+        // (`join` of nothing would add a `/`)
+        let under = |top: PathBuf, r: &Path| {
+            let rest = c.strip_prefix(r).ok()?;
+            Some(if rest.as_os_str().is_empty() { top } else { top.join(rest) })
+        };
+        let in_roots = self.roots.iter().filter_map(|(name, r)| under(name.clone(), r));
+        let in_mounts = self.mounts.iter().filter_map(|(name, r)| under(Path::new("/").join(name), r));
+        in_roots
+            .chain(in_mounts)
+            .filter_map(|p| p.to_str().map(String::from))
+            .find(|p| self.resolve(p).is_ok_and(|place| place == Place::Real(c.clone())))
+    }
+
     /// The entries of the folder at `path`.
     pub fn list(&self, path: &str) -> Result<Vec<Entry>, Error> {
         match self.resolve(path)? {
@@ -402,6 +419,25 @@ mod tests {
         // mounts show in `/` beside the real root's folders
         let both = Fs::new(&[PathBuf::from("/")], &[("d".into(), data)], &[], true, false).unwrap();
         assert!(both.list("/").unwrap().iter().any(|e| e.name == "d" && e.dir));
+    }
+
+    #[test]
+    fn a_real_path_is_named_as_links_name_it() {
+        let (_t, base) = tree();
+        let data = base.join("data");
+        let t1 = data.join("bids/sub-01/anat/t1.nii.gz");
+        // under a root: its own path; under a mount: the mount's name
+        let root = Fs::new(std::slice::from_ref(&data), &[], &[], true, false).unwrap();
+        assert_eq!(root.name_of(&t1).as_deref(), t1.to_str());
+        let mount = Fs::new(&[], &[("d".into(), data.clone())], &[], true, false).unwrap();
+        assert_eq!(mount.name_of(&t1).as_deref(), Some("/d/bids/sub-01/anat/t1.nii.gz"));
+        assert_eq!(mount.name_of(&data).as_deref(), Some("/d"));
+        // not shared: outside, hidden, denied, or not there
+        assert_eq!(mount.name_of(&base.join("outside/x.nii")), None);
+        assert_eq!(mount.name_of(&data.join(".secret")), None);
+        assert_eq!(mount.name_of(&data.join("nope.txt")), None);
+        let denied = Fs::new(&[], &[("d".into(), data.clone())], &[data.join("bids")], true, false).unwrap();
+        assert_eq!(denied.name_of(&t1), None);
     }
 
     #[test]

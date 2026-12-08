@@ -369,7 +369,8 @@ voxbox sub-*/anat/*MNI*T1w.nii.gz --labels atlas.nii.gz:lut=atlas.lut   # the sa
 - **Label maps** (`--labels FILE[:OPTS]`) colour each integer label from a lookup table; 0 is transparent. Options:
   `lut=` (FreeSurfer `FreeSurferColorLUT.txt` style, or an FSLeyes `.lut`), `outline` (boundaries only),
   `opacity=` (60% by default), `vol=N`. Without `lut=`, images with FreeSurfer names (`aseg`, `aparc`, `wmparc`,
-  `synthseg`) use `$FREESURFER_HOME/FreeSurferColorLUT.txt` when it is set; others get generated colours and show
+  `synthseg`) use `$FREESURFER_HOME/FreeSurferColorLUT.txt` when it is set (in the browser: the server's,
+  `voxbox-server --freesurfer-home`); others get generated colours and show
   label numbers (`#17`). Labels may be stored as integers or floats (`17.0`).
 - **4D layers** follow the base's volume when they have as many volumes; otherwise they show their first (or
   `vol=N`). Select one and `←` `→` `[` `]` step its own volume, pinning it there: the base's volume no longer moves

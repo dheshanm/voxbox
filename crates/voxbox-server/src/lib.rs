@@ -4,7 +4,8 @@
 //! The server only reads. It has no sign-in of its own: put it behind a sign-in proxy (Authentik, oauth2-proxy, …)
 //! and bind it where only the proxy can reach it (127.0.0.1, the default). See README.md.
 //!
-//! - `GET /api/v1/info`: the version, the mounts and roots, and where the file browser starts.
+//! - `GET /api/v1/info`: the version, the mounts and roots, where the file browser starts, and where FreeSurfer's
+//!   colour table is (`--freesurfer-home`), as links name them.
 //! - `GET /api/v1/list?path=P[&ancestors=N][&recursive=1]`: listings for the page (`share::Fs::listings`).
 //! - `GET /api/v1/raw?path=P`: a file's bytes as stored (a `.gz` stays compressed: the page decompresses it), with
 //!   Range requests and ETags.
@@ -37,6 +38,9 @@ pub struct Config {
     pub web_dir: Option<PathBuf>,
     /// A request header that names the signed-in user (set by the proxy), for the log.
     pub user_header: Option<String>,
+    /// FreeSurfer's colour table (`$FREESURFER_HOME/FreeSurferColorLUT.txt`) as links name it, for FreeSurfer label
+    /// maps opened without `lut=`.
+    pub freesurfer_lut: Option<String>,
 }
 
 type Shared = Arc<Config>;
@@ -58,6 +62,8 @@ struct Info {
     mounts: Vec<String>,
     roots: Vec<String>,
     start: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    freesurfer_lut: Option<String>,
 }
 
 async fn info(State(cfg): State<Shared>) -> Json<Info> {
@@ -66,6 +72,7 @@ async fn info(State(cfg): State<Shared>) -> Json<Info> {
         mounts: cfg.fs.mount_names(),
         roots: cfg.fs.root_names(),
         start: cfg.start.clone().unwrap_or_else(|| cfg.fs.default_start()),
+        freesurfer_lut: cfg.freesurfer_lut.clone(),
     })
 }
 

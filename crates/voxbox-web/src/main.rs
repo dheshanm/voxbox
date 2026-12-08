@@ -266,12 +266,14 @@ fn expose() -> Result<(), JsValue> {
         with_host(|h| h.listed(token as u64, error));
         request_frame();
     });
-    // the page knows where it is: `query` (a link's), `base` (its address, for links), and `start`: where the
-    // server's file browser starts ("" without a server)
-    let start = Closure::<dyn FnMut(String, String, String)>::new(|query: String, base: String, start: String| {
-        with_host(|h| h.start(&query, base, start));
-        request_frame();
-    });
+    // the page knows where it is: `query` (a link's), `base` (its address, for links), `start`: where the server's
+    // file browser starts, and `freesurfer`: FreeSurfer's colour table on the server (each "" without a server)
+    let start = Closure::<dyn FnMut(String, String, String, String)>::new(
+        |query: String, base: String, start: String, freesurfer: String| {
+            with_host(|h| h.start(&query, base, start, freesurfer));
+            request_frame();
+        },
+    );
     set("voxbox_add_listed", add_listed.as_ref())?;
     set("voxbox_add_dir", add_dir.as_ref())?;
     set("voxbox_listed", listed.as_ref())?;
@@ -438,7 +440,9 @@ impl Host {
         for (path, id) in self.app.begin_layer_loads() {
             let l = waiting(&path);
             let read = l.read.clone();
-            let lut = self.app.layer_loads.iter().find(|l| l.id == id).and_then(|l| l.spec.lut.clone());
+            // its `lut=`, or FreeSurfer's for a FreeSurfer label map (read with the image, as `build` will want it)
+            let fs = self.app.freesurfer_lut.as_deref();
+            let lut = self.app.layer_loads.iter().find(|l| l.id == id).and_then(|l| l.spec.table(fs));
             self.app.layer_started(id, l);
             self.wait_for(true, path, id, read, lut);
         }

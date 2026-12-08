@@ -37,6 +37,7 @@ Then open <http://127.0.0.1:8090/> (through your proxy, once it is set up).
 | `--bind ADDR` | default `127.0.0.1:8090`: only this machine (the proxy) reaches it |
 | `--user-header NAME` | the header your proxy sets to the signed-in user (`X-authentik-username`), written to the log with each listing and read |
 | `--web-dir DIR` | serve the web viewer from a folder (a `trunk build` of `crates/voxbox-web`) instead of the built-in one |
+| `--freesurfer-home DIR` | FreeSurfer's folder (default: `$FREESURFER_HOME`, e.g. `Environment=FREESURFER_HOME=/usr/local/freesurfer` in a systemd unit): label maps with FreeSurfer names (`aseg`, `aparc`, `wmparc`, `synthseg`) opened without `lut=` are coloured and named by its `FreeSurferColorLUT.txt`. The table must be shared (under a `--root` or `--mount`); the log says if it isn't |
 
 Whatever the options, a path is resolved to its real file (symlinks followed) and must still be inside what is
 shared: `..` and symlinks can't lead out. What can't be served answers "not found", as if it weren't there.

@@ -49,6 +49,11 @@ struct Args {
     /// A request header the proxy sets to the signed-in user (`X-authentik-username`), logged with each read.
     #[arg(long, value_name = "NAME")]
     user_header: Option<String>,
+
+    /// FreeSurfer's folder: label maps with FreeSurfer names (`aseg`, `aparc`, `wmparc`, `synthseg`) opened without
+    /// `lut=` are coloured and named by its FreeSurferColorLUT.txt, which must be shared (under a --root or --mount).
+    #[arg(long, value_name = "DIR", env = "FREESURFER_HOME")]
+    freesurfer_home: Option<PathBuf>,
 }
 
 fn parse_mount(s: &str) -> Result<(String, PathBuf), String> {
@@ -87,7 +92,23 @@ async fn run(args: Args) -> Result<(), String> {
     for m in fs.mount_names() {
         tracing::info!("sharing /{m}");
     }
-    let app = router(Config { fs, start: args.start, web_dir: args.web_dir, user_header: args.user_header });
+    let freesurfer_lut = args.freesurfer_home.filter(|h| !h.as_os_str().is_empty()).and_then(|home| {
+        let table = home.join("FreeSurferColorLUT.txt");
+        let name = fs.name_of(&table);
+        match &name {
+            Some(n) => tracing::info!("FreeSurfer's colour table: {n}"),
+            None if !table.is_file() => {
+                tracing::warn!("{}: not there; FreeSurfer label maps get generated colours", table.display())
+            }
+            None => tracing::warn!(
+                "{}: not shared (give a --root or --mount over it); FreeSurfer label maps get generated colours",
+                table.display()
+            ),
+        }
+        name
+    });
+    let app =
+        router(Config { fs, start: args.start, web_dir: args.web_dir, user_header: args.user_header, freesurfer_lut });
     let listener = tokio::net::TcpListener::bind(args.bind).await.map_err(|e| format!("{}: {e}", args.bind))?;
     tracing::info!("voxbox-server {} on http://{}/", voxbox_core::VERSION, args.bind);
     axum::serve(listener, app)

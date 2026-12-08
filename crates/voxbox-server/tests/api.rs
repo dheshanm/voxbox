@@ -14,7 +14,8 @@ fn app() -> (tempfile::TempDir, axum::Router) {
     std::fs::write(anat.join("t1.nii.gz"), (0u8..100).collect::<Vec<_>>()).unwrap();
     std::fs::write(anat.join("t1.json"), b"{}").unwrap();
     let fs = Fs::new(&[], &[("d".into(), t.path().to_path_buf())], &[], true, false).unwrap();
-    (t, router(Config { fs, start: None, web_dir: None, user_header: Some("x-user".into()) }))
+    let freesurfer_lut = Some("/d/FreeSurferColorLUT.txt".into());
+    (t, router(Config { fs, start: None, web_dir: None, user_header: Some("x-user".into()), freesurfer_lut }))
 }
 
 async fn get(app: &axum::Router, uri: &str, range: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
@@ -35,6 +36,7 @@ async fn info_names_the_mounts_and_where_to_start() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["mounts"], serde_json::json!(["d"]));
     assert_eq!(v["start"], "/d");
+    assert_eq!(v["freesurfer_lut"], "/d/FreeSurferColorLUT.txt");
 }
 
 #[tokio::test]

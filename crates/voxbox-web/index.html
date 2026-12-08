@@ -270,7 +270,8 @@
         const r = await fetch(api("info"), { credentials: "same-origin" });
         if (r.ok && (r.headers.get("content-type") || "").includes("json")) server = await r.json();
       } catch (e) {}
-      window.voxbox_start(location.search, location.origin + location.pathname, server ? server.start : "");
+      window.voxbox_start(location.search, location.origin + location.pathname, server ? server.start : "",
+        (server && server.freesurfer_lut) || "");
     })();
 
     // a dropped folder, recursively: [fullPath, File] pairs

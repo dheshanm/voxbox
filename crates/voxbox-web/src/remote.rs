@@ -150,8 +150,12 @@ impl Host {
         }
     }
 
-    /// The page is set up: where it is, whether a server is behind it, and the link it was opened with.
-    pub(crate) fn start(&mut self, query: &str, base: String, start: String) {
+    /// The page is set up: where it is, whether a server is behind it (and where FreeSurfer's colour table is on it,
+    /// `voxbox-server --freesurfer-home`), and the link it was opened with.
+    pub(crate) fn start(&mut self, query: &str, base: String, start: String, freesurfer: String) {
+        if !freesurfer.is_empty() {
+            self.app.freesurfer_lut = Some(PathBuf::from(freesurfer));
+        }
         if !start.is_empty() {
             // the server's files are remote, but for those dropped on the page (`/@device`)
             vfs::set_remote("/", true);
@@ -171,8 +175,9 @@ impl Host {
         let mut lists: Vec<(PathBuf, usize, bool)> =
             link.open_paths().into_iter().filter(|p| vfs::is_remote(p)).map(|p| (p, ANCESTORS, true)).collect();
         for l in link.layer_specs() {
+            let table = l.table(self.app.freesurfer_lut.as_deref());
             lists.extend(
-                [Some(l.path), l.lut]
+                [Some(l.path), table]
                     .into_iter()
                     .flatten()
                     .filter(|p| vfs::is_remote(p))

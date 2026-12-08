@@ -16,7 +16,7 @@ embed-web = ["dep:rust-embed"]
 [dependencies]
 voxbox-core.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 rust-embed = { version = "8", optional = true, features = ["mime-guess"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

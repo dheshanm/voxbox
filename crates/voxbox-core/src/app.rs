@@ -597,6 +597,9 @@ pub struct App {
     /// read, `vfs::is_lazy`; one in a folder not listed yet isn't held at all). The host lists its folder if need
     /// be, reads it, and answers through `App::on_read`.
     pub want_read: Option<PathBuf>,
+    /// FreeSurfer's colour table, for FreeSurfer label maps given no `lut=` (`LayerSpec::table`): from
+    /// `$FREESURFER_HOME` in the terminal, from the server (`voxbox-server --freesurfer-home`) in the browser.
+    pub freesurfer_lut: Option<PathBuf>,
     /// A short message in the footer (a saved snapshot), until it expires.
     pub flash: Option<Flash>,
     /// The menubar row above the header (`--no-menu` turns it off; F10 still opens the menus, over the header).
@@ -691,6 +694,7 @@ impl App {
             device_files: false,
             want_device: None,
             want_read: None,
+            freesurfer_lut: crate::render::layer::freesurfer_table(),
             flash: None,
             show_menu: false,
             menu: None,
@@ -793,7 +797,7 @@ impl App {
     fn on_layer(&mut self, id: u64, r: Result<Box<Volume>, String>) {
         let Some(i) = self.layer_loads.iter().position(|ll| ll.id == id) else { return };
         let ll = self.layer_loads.remove(i);
-        match r.and_then(|v| ll.spec.build(v)) {
+        match r.and_then(|v| ll.spec.build(v, self.freesurfer_lut.as_deref())) {
             Ok(layer) => {
                 self.layers.push(layer);
                 if ll.select {
