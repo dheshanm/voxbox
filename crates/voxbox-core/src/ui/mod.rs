@@ -89,6 +89,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 h.panel = None;
                 h.panel_tabs.clear();
                 h.layer_rows.clear();
+                h.layer_stack.clear();
                 h.ts = None;
                 h.grad = None;
             }

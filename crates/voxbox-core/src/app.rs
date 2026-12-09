@@ -138,6 +138,9 @@ pub struct Hits {
     pub grad: Option<TsHit>,
     /// Rows of the layers panel: (layer selection, screen row).
     pub layer_rows: Vec<(usize, u16)>,
+    /// The same lines by stack row (0: the top line pair): (stack row, screen row). Rows stay put while a drag
+    /// reorders the images in them.
+    pub layer_stack: Vec<(usize, u16)>,
     /// The show / hide dot of each layers panel row: (layer selection, where).
     pub layer_dots: Vec<(usize, Rect)>,
     /// Key hints the mouse can click (footer, picker, panel): where, and the key a click sends. Only the topmost
@@ -236,6 +239,8 @@ enum Drag {
     Thumb(usize, Plane),
     /// Left button on the time-series plot: the volume follows the pointer.
     Volume,
+    /// Left button on a layers panel row: the selected image moves through the stack to the row under the pointer.
+    Layer,
     /// Left button on the window box's track: one end of the window (`hi`: the upper) follows the pointer, mapped
     /// through the track as it was when the drag began (the track's axis widens to show the window).
     WinEdge { hi: bool, track: Track },
@@ -3395,6 +3400,46 @@ impl App {
         double
     }
 
+    /// A drag begun on a layers panel row: the selected image follows the pointer through the stack (row by row, as
+    /// ⇧↑↓ moves it), staying in the top or bottom row shown when the pointer goes past them. False for events it
+    /// doesn't take.
+    fn layer_drag(&mut self, m: MouseEvent) -> bool {
+        if self.drag != Some(Drag::Layer) {
+            return false;
+        }
+        match m.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let target = {
+                    let h = self.hits.borrow();
+                    let at = h.layer_stack.iter().find(|(_, y)| *y == m.row).map(|s| s.0);
+                    let top = h.layer_stack.iter().min_by_key(|s| s.1).copied();
+                    let bottom = h.layer_stack.iter().max_by_key(|s| s.1).copied();
+                    at.or(match (top, bottom) {
+                        (Some((r, y)), _) if m.row < y => Some(r),
+                        (_, Some((r, y))) if m.row > y => Some(r),
+                        _ => None,
+                    })
+                };
+                if let Some(t) = target.map(|t| t.min(self.layers.rows() - 1)) {
+                    loop {
+                        let cur = self.layers.row_of(self.sel);
+                        if cur == t {
+                            break;
+                        }
+                        // rows are listed bottom of the stack first: up the panel is down the stack
+                        self.sel = self.layers.shift(self.sel, t < cur);
+                        if self.layers.row_of(self.sel) == cur {
+                            break;
+                        }
+                    }
+                }
+            }
+            MouseEventKind::Up(_) => self.drag = None,
+            _ => return false,
+        }
+        true
+    }
+
     pub fn handle_mouse(&mut self, m: MouseEvent) {
         let (col, row) = (m.column, m.row);
         if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
@@ -3463,7 +3508,7 @@ impl App {
             }
             return;
         }
-        if self.win_mouse(m) {
+        if self.win_mouse(m) || self.layer_drag(m) {
             return;
         }
         // the window in the header: open the window box (under the layers panel) to adjust it
@@ -3524,7 +3569,9 @@ impl App {
                     } else if self.meta == Some(Meta::Layers) {
                         let hit = self.hits.borrow().layer_rows.iter().find(|(_, y)| *y == row).map(|r| r.0);
                         if let Some(sel) = hit {
+                            // select it; a drag from here moves it through the stack
                             self.sel = sel;
+                            self.drag = Some(Drag::Layer);
                         }
                     }
                     self.meta_focus = true;

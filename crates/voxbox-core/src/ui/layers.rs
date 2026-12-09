@@ -102,6 +102,7 @@ struct Built {
     body: Vec<Line<'static>>,
     keys: Vec<Line<'static>>,
     rows: Vec<(usize, usize)>,
+    stack: Vec<(usize, usize)>,
     dots: Vec<(usize, usize)>,
     buttons: Vec<KeyHit>,
 }
@@ -111,6 +112,9 @@ struct Built {
 pub struct Targets {
     /// (selection index, line) of every line of every stack row.
     pub rows: Vec<(usize, usize)>,
+    /// (stack row, line) of every line of every stack row: where each row is, whatever image is in it (a drag
+    /// reorders the stack before the panel is drawn again).
+    pub stack: Vec<(usize, usize)>,
     /// (selection index, line) of each row's show / hide dot (columns 0–1).
     pub dots: Vec<(usize, usize)>,
     /// The key grid's buttons.
@@ -121,6 +125,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     let width = width.max(20);
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut rows = Vec::new();
+    let mut stack = Vec::new();
     let mut dots = Vec::new();
     let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::faint()));
 
@@ -185,6 +190,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
         dots.push((s, out.len()));
         for spans in [first, second] {
             rows.push((s, out.len()));
+            stack.push((r, out.len()));
             out.push(if on { highlight(spans, width) } else { Line::from(spans) });
         }
     }
@@ -213,7 +219,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     out.push(rule());
     details(app, base, sel, width, &mut out);
     let (keys, buttons) = key_grid(app, base, sel, width);
-    Built { body: out, keys, rows, dots, buttons }
+    Built { body: out, keys, rows, stack, dots, buttons }
 }
 
 /// A selected row's line: highlighted across the panel.
@@ -448,6 +454,7 @@ pub fn lines(app: &App, base: &Volume, width: usize, height: usize, at: &mut Tar
     let (body, keys) = sizes(app, base, width);
     let b = build(app, base, app.sel, width);
     at.rows = b.rows;
+    at.stack = b.stack;
     at.dots = b.dots;
     let mut out = b.body;
     if body + 1 + keys <= height {

@@ -1733,3 +1733,91 @@ fn the_layer_strip_labels_select_and_its_border_hides_it() {
     draw(&a, 200, 50);
     assert!(thumbs(&a).is_empty() && a.hits.borrow().strip_labels.is_empty());
 }
+
+/// The base and two layers (`two`, then `three`), the layers panel open and drawn.
+fn stack_of_three(dir: &Path) -> App {
+    let mut a = app_with(dir);
+    for n in ["two.nii", "three.nii"] {
+        load_layer(&mut a, LayerSpec::new(phantom(dir, n, -6.0).path.clone(), Kind::Scalar), false);
+    }
+    press(&mut a, "L");
+    draw(&a, 160, 40);
+    a
+}
+
+/// The stack, bottom first, by file name (`base` for the base).
+fn stack_names(a: &App) -> Vec<String> {
+    (0..a.layers.rows())
+        .map(|r| match a.layers.sel_at(r) {
+            0 => "base".to_string(),
+            s => a.layers.get(s - 1).unwrap().vol.path.file_stem().unwrap().to_string_lossy().to_string(),
+        })
+        .collect()
+}
+
+/// The screen row of stack row `r`'s second line, and a column inside the panel's rows (past the dot).
+fn stack_row(a: &App, r: usize) -> (u16, u16) {
+    let h = a.hits.borrow();
+    let ys: Vec<u16> = h.layer_stack.iter().filter(|s| s.0 == r).map(|s| s.1).collect();
+    (h.panel.unwrap().x + 4, ys[1])
+}
+
+#[test]
+fn dragging_a_row_moves_it_through_the_stack_as_shift_arrows_do() {
+    use voxbox_core::input::MouseButton::Left;
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_of_three(dir.path());
+    assert_eq!(stack_names(&a), ["base", "two", "three"]);
+    // the keyboard's answer, for comparison
+    let mut k = stack_of_three(dir.path());
+    k.sel = 2;
+    key(&mut k, KeyCode::Up, KeyModifiers::SHIFT);
+    key(&mut k, KeyCode::Up, KeyModifiers::SHIFT);
+    assert_eq!(stack_names(&k), ["three", "base", "two"]);
+
+    // press on `three`, drag to the top row (one row at a time, with no frame drawn between), let go
+    let (x, y2) = stack_row(&a, 2);
+    let (_, y1) = stack_row(&a, 1);
+    let (_, y0) = stack_row(&a, 0);
+    click(&mut a, x, y2);
+    assert_eq!(a.sel, 2);
+    mouse(&mut a, MouseEventKind::Drag(Left), x, y1);
+    assert_eq!(stack_names(&a), ["base", "three", "two"]);
+    mouse(&mut a, MouseEventKind::Drag(Left), x, y0);
+    mouse(&mut a, MouseEventKind::Up(Left), x, y0);
+    assert_eq!(stack_names(&a), stack_names(&k));
+    assert_eq!(a.layers.base().below, k.layers.base().below);
+    assert_eq!(a.layers.base().below, 1, "one layer is now under the base");
+    assert_eq!(stack_names(&a)[a.layers.row_of(a.sel)], "three", "the moved image stays selected");
+    // released: a further drag moves nothing
+    draw(&a, 160, 40);
+    mouse(&mut a, MouseEventKind::Drag(Left), x, y2);
+    assert_eq!(stack_names(&a), ["three", "base", "two"]);
+}
+
+#[test]
+fn a_dragged_row_past_the_stack_stops_at_its_end_and_a_click_only_selects() {
+    use voxbox_core::input::MouseButton::Left;
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_of_three(dir.path());
+    // a click without a drag selects, and changes nothing
+    let (x, y1) = stack_row(&a, 1);
+    click(&mut a, x, y1);
+    mouse(&mut a, MouseEventKind::Up(Left), x, y1);
+    assert_eq!((a.sel, stack_names(&a)), (1, vec!["base".into(), "two".into(), "three".into()]));
+    // the base, dragged down into the details, goes to the top of the stack (the last row)
+    let (_, y0) = stack_row(&a, 0);
+    click(&mut a, x, y0);
+    assert_eq!(a.sel, 0);
+    let bottom = a.hits.borrow().panel.unwrap().bottom() - 2;
+    mouse(&mut a, MouseEventKind::Drag(Left), x, bottom);
+    mouse(&mut a, MouseEventKind::Up(Left), x, bottom);
+    assert_eq!(stack_names(&a), ["two", "three", "base"]);
+    assert_eq!((a.sel, a.layers.base().below), (0, 2));
+    // and dragged up past the panel, back to the bottom
+    draw(&a, 160, 40);
+    let (_, y2) = stack_row(&a, 2);
+    click(&mut a, x, y2);
+    mouse(&mut a, MouseEventKind::Drag(Left), x, 0);
+    assert_eq!(stack_names(&a), ["base", "two", "three"]);
+}

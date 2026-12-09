@@ -184,7 +184,7 @@ app's: click a title, pick an item. Every item shows its key, so the menus also 
 from the keyboard; `--no-menu` hides the bar).
 
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window (or click it in
-the header for the window box), double-click a pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
+the header for the window box), double-click a pane to zoom, drag a row of the layers panel to move it through the stack. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
 options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--strip`, `--jump-timeout MS`, `--fps N`
 (`voxbox --help` for all).

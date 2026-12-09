@@ -62,6 +62,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
             (line >= scroll && line - scroll < text.height as usize).then(|| text.y + (line - scroll) as u16)
         };
         hits.layer_rows = at.rows.into_iter().filter_map(|(sel, line)| Some((sel, on_screen(line)?))).collect();
+        hits.layer_stack = at.stack.into_iter().filter_map(|(r, line)| Some((r, on_screen(line)?))).collect();
         hits.layer_dots = at
             .dots
             .into_iter()
