@@ -617,7 +617,7 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
     let unit = h.space_unit();
     let pix = (1..=3).map(|i| num(h.pixdim[i])).collect::<Vec<_>>().join("×");
     let fmt = match h.version {
-        v if v > 0 && !h.mgh => format!("NIfTI-{v}{}", if h.is_pair() { " pair" } else { "" }),
+        v if h.is_nifti() => format!("NIfTI-{v}{}", if h.is_pair() { " pair" } else { "" }),
         _ => h.format_name(),
     };
     let mut orient = vec![k("orient"), Span::raw(format!("{} ({})", c.code(), c.source.name()))];

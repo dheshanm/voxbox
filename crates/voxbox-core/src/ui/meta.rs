@@ -273,7 +273,7 @@ pub fn header_lines(vol: &Volume, width: usize) -> Vec<Line<'static>> {
 
     l.section("Image");
     let fmt = match h.version {
-        v if v > 0 && !h.mgh => format!("NIfTI-{v} ({})", h.magic),
+        v if h.is_nifti() => format!("NIfTI-{v} ({})", h.magic),
         _ => h.format_name(),
     };
     l.kv(0, "format", &format!("{fmt}, {} endian", if h.big_endian { "big" } else { "little" }), plain, "");
@@ -359,6 +359,13 @@ pub fn header_lines(vol: &Volume, width: usize) -> Vec<Line<'static>> {
     l.section("Text");
     l.kv(0, "descrip", if h.descrip.is_empty() { "—" } else { &h.descrip }, plain, "");
     l.kv(0, "aux_file", if h.aux_file.is_empty() { "—" } else { &h.aux_file }, plain, "");
+
+    if !h.fields.is_empty() {
+        l.section(&format!("{} header ({} fields)", h.format_name(), h.fields.len()));
+        for (k, val) in &h.fields {
+            l.kv(0, k, val, plain, "");
+        }
+    }
 
     l.section(&format!("Extensions ({})", h.extensions.len()));
     if h.extensions.is_empty() {

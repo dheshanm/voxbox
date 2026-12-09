@@ -120,13 +120,26 @@ pub struct Extension {
     pub data: Vec<u8>,
 }
 
+/// The file format a `Header` was read from. Other formats than NIfTI / Analyze have their fields derived from
+/// their own headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Source {
+    /// NIfTI-1, NIfTI-2 or Analyze 7.5.
+    #[default]
+    Nifti,
+    /// FreeSurfer MGH / MGZ (see `mgh`).
+    Mgh,
+    /// NRRD / NHDR (see `nrrd`).
+    Nrrd,
+}
+
 /// NIfTI-1 and NIfTI-2 headers, widened to one shape (NIfTI-1 floats become f64, shorts become i64/i32).
 #[derive(Debug, Clone, Default)]
 pub struct Header {
-    /// 1 or 2; 0 for an Analyze 7.5 header without a NIfTI magic.
+    /// 1 or 2; 0 for an Analyze 7.5 header without a NIfTI magic. (For other formats, theirs: NRRD0005 → 5.)
     pub version: u8,
-    /// Read from a FreeSurfer MGH / MGZ file (see `mgh`): the fields are derived from its header.
-    pub mgh: bool,
+    /// The format the header was read from.
+    pub source: Source,
     pub big_endian: bool,
     pub sizeof_hdr: i32,
     pub magic: String,
@@ -157,6 +170,8 @@ pub struct Header {
     pub qoffset: [f64; 3],
     pub srow: [[f64; 4]; 3],
     pub extensions: Vec<Extension>,
+    /// Another format's own header fields, in file order (a NRRD's fields and `key:=value` pairs).
+    pub fields: Vec<(String, String)>,
 }
 
 impl Header {
@@ -165,13 +180,19 @@ impl Header {
         self.version == 0 || self.magic.starts_with("ni")
     }
 
-    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5" or "MGH" (FreeSurfer).
+    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5", "MGH" (FreeSurfer) or "NRRD".
     pub fn format_name(&self) -> String {
-        match (self.mgh, self.version) {
-            (true, _) => "MGH".into(),
-            (false, 0) => "Analyze 7.5".into(),
-            (false, v) => format!("NIfTI-{v}"),
+        match (self.source, self.version) {
+            (Source::Mgh, _) => "MGH".into(),
+            (Source::Nrrd, _) => "NRRD".into(),
+            (Source::Nifti, 0) => "Analyze 7.5".into(),
+            (Source::Nifti, v) => format!("NIfTI-{v}"),
         }
+    }
+
+    /// Read from a NIfTI-1 or NIfTI-2 file (not Analyze, nor another format).
+    pub fn is_nifti(&self) -> bool {
+        self.source == Source::Nifti && self.version > 0
     }
 
     pub fn ndim(&self) -> usize {
@@ -384,11 +405,18 @@ impl<R: Read> Read for Counting<R> {
     }
 }
 
+/// The file at `path`, decompressed if it is gzip (by its magic bytes), counting the bytes read in `counter`.
 fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
     let f = crate::vfs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut br = BufReader::with_capacity(1 << 20, Counting { inner: f, n: counter.clone() });
     let gz = br.fill_buf().map_err(|e| format!("{}: {e}", path.display()))?.starts_with(&[0x1f, 0x8b]);
     Ok(if gz { Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(br))) } else { Box::new(br) })
+}
+
+/// The file at `path` as it is (never decompressed), counting the bytes read in `counter`.
+pub(super) fn open_plain(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
+    let f = crate::vfs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Box::new(BufReader::with_capacity(1 << 20, Counting { inner: f, n: counter.clone() })))
 }
 
 fn lower_name(p: &Path) -> String {
@@ -424,8 +452,13 @@ fn first_existing(base: &str, ext: &str, prefer_gz: bool) -> Option<PathBuf> {
         .find(|p| crate::vfs::is_file(p))
 }
 
-/// Header file and (for pairs) image file for a path the user gave.
+/// Header file and (for pairs) image file for a path the user gave. For a NRRD whose data is in a file of its own,
+/// that file, once the header can be read (the browser may have to fetch the header first).
 pub fn resolve(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let name = lower_name(path);
+    if name.ends_with(".nhdr") || name.ends_with(".nrrd") {
+        return Ok((path.to_path_buf(), super::nrrd::data_file(path)));
+    }
     match split_ext(path) {
         Some((base, ".hdr", gz)) => {
             let img = first_existing(&base, ".img", gz).ok_or_else(|| format!("no .img next to {}", path.display()))?;
@@ -454,11 +487,14 @@ pub fn read(path: &Path, counter: &Arc<AtomicU64>) -> Result<(Header, Vec<u8>), 
     let mut r = open(&hdr_path, counter)?;
     let mut first = [0u8; 4];
     r.read_exact(&mut first).map_err(ctx)?;
+    if super::nrrd::sniff(first) {
+        return super::nrrd::read(first, r, &hdr_path, counter).map_err(|e| format!("{}: {e}", hdr_path.display()));
+    }
     if sniff(first).is_none() && img_path.is_none() && super::mgh::sniff(first) {
         return super::mgh::read(first, &mut r).map_err(|e| format!("{}: {e}", hdr_path.display()));
     }
     let (size, _) = sniff(first).ok_or_else(|| {
-        format!("{}: not a NIfTI, Analyze or MGH file (sizeof_hdr is neither 348 nor 540)", hdr_path.display())
+        format!("{}: not a NIfTI, Analyze, MGH or NRRD file (sizeof_hdr is neither 348 nor 540)", hdr_path.display())
     })?;
     let mut block = vec![0u8; size as usize];
     block[..4].copy_from_slice(&first);

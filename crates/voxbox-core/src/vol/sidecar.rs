@@ -25,12 +25,13 @@ pub struct Sidecar {
     pub errors: Vec<String>,
 }
 
-/// File name without the image extension (`.nii`, `.nii.gz`, `.hdr`, `.img`, `.mgz`, `.mgh`, any case).
+/// File name without the image extension (`.nii`, `.nii.gz`, `.hdr`, `.img`, `.mgz`, `.mgh`, `.nrrd`, `.nhdr`, any
+/// case).
 pub fn stem(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_string();
     let lower = name.to_lowercase();
     let lower = lower.strip_suffix(".gz").unwrap_or(&lower);
-    [".nii", ".hdr", ".img", ".mgz", ".mgh"]
+    [".nii", ".hdr", ".img", ".mgz", ".mgh", ".nrrd", ".nhdr"]
         .iter()
         .find(|e| lower.ends_with(*e))
         .map(|e| name[..lower.len() - e.len()].to_string())

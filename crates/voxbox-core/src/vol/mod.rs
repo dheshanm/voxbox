@@ -6,6 +6,7 @@
 pub mod gradients;
 pub mod mgh;
 pub mod nifti;
+pub mod nrrd;
 pub mod orient;
 pub mod sidecar;
 pub mod synth;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-pub use nifti::{DType, Header};
+pub use nifti::{DType, Header, Source};
 pub use orient::Canon;
 
 /// Display range: these percentiles of the non-zero voxels (zero is usually background, which would otherwise drag
@@ -92,7 +93,9 @@ impl Volume {
         let (hdr, data) = nifti::read(path, counter)?;
         let mut v = Self::from_parts(path.to_path_buf(), hdr, data)?;
         v.sidecar = sidecar::find(path);
-        v.gradients = gradients::find(path, v.nt);
+        // `.bval` / `.bvec` files beside the image win over a NRRD's own table
+        v.gradients = gradients::find(path, v.nt)
+            .or_else(|| (v.hdr.source == Source::Nrrd).then(|| nrrd::gradients(&v.hdr, v.nt, path)).flatten());
         Ok(v)
     }
 

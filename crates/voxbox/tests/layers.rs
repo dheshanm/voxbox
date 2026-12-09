@@ -692,7 +692,7 @@ fn freesurfer_mgz_and_mgh_files_open() {
     gz.write_all(&raw).unwrap();
     gz.finish().unwrap();
     let v = open(&p);
-    assert!(v.hdr.mgh);
+    assert_eq!(v.hdr.source, voxbox_core::vol::Source::Mgh);
     assert_eq!(v.hdr.format_name(), "MGH");
     assert_eq!(v.canon.code(), "LIA");
     assert_eq!(v.canon.spacing, [1.0; 3]);

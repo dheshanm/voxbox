@@ -9,7 +9,7 @@
 
 use std::io::Read;
 
-use super::nifti::Header;
+use super::nifti::{Header, Source};
 
 /// Header bytes before the data.
 pub const HEADER_SIZE: usize = 284;
@@ -69,7 +69,7 @@ pub fn parse_header(b: &[u8]) -> Result<Header, String> {
     let ndim = if nframes > 1 { 4 } else { 3 };
     let mut h = Header {
         version: 1,
-        mgh: true,
+        source: Source::Mgh,
         big_endian: true,
         sizeof_hdr: HEADER_SIZE as i32,
         magic: "mgh".into(),

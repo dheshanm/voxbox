@@ -124,6 +124,15 @@ impl Pending {
     fn ready(&self) -> bool {
         self.fetches.iter().all(|f| f.done)
     }
+
+    /// Image files a load reads that it doesn't know yet and aren't here: those its header names once it is here.
+    fn unfetched(&self) -> Vec<PathBuf> {
+        if matches!(self.job, Job::Read) {
+            return Vec::new();
+        }
+        let files = nifti::resolve(&self.path).map(|(h, img)| [Some(h), img]).unwrap_or_default();
+        files.into_iter().flatten().filter(|f| !self.needs.contains(f) && vfs::is_lazy(f)).collect()
+    }
 }
 
 struct Host {
@@ -302,10 +311,11 @@ fn expose() -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Images (and the `.img` halves of Analyze pairs) are held by name until opened; other files are small.
+/// Images (and the `.img` halves of Analyze pairs, and NRRD data files) are held by name until opened; other files
+/// are small.
 fn held_lazily(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    voxbox_core::files::is_image(p) || name.ends_with(".img") || name.ends_with(".img.gz")
+    voxbox_core::files::is_image(p) || [".img", ".img.gz", ".raw", ".raw.gz"].iter().any(|e| name.ends_with(e))
 }
 
 /// Ask the page's worker for the file at `path` (it answers through `voxbox_progress` / `voxbox_fetched`).
@@ -528,6 +538,12 @@ impl Host {
         let (ready, waiting): (Vec<Pending>, Vec<Pending>) =
             std::mem::take(&mut self.pending).into_iter().partition(Pending::ready);
         self.pending = waiting;
+        // a file only its (now fetched) header names, as a `.nhdr` names its data file: fetch that too, then run
+        let (more, ready): (Vec<Pending>, Vec<Pending>) = ready.into_iter().partition(|p| !p.unfetched().is_empty());
+        for mut p in more {
+            p.needs.extend(p.unfetched());
+            self.fetch_all(p);
+        }
         for p in &ready {
             match p.job {
                 Job::Image => drop(load::start(p.path.clone(), p.id, self.tx.clone())),

@@ -45,6 +45,9 @@ pub fn dump(v: &Volume) -> String {
     for e in &h.extensions {
         let _ = writeln!(s, "extension   code {} ({} bytes)", e.code, e.data.len());
     }
+    for (k, val) in &h.fields {
+        let _ = writeln!(s, "field       {k}: {val}");
+    }
     let _ = writeln!(s);
     let _ = writeln!(s, "affine      from {}", c.source.name());
     for r in &c.affine {
@@ -117,7 +120,7 @@ pub fn json(v: &Volume) -> Value {
             "errors": g.errors,
         })
     });
-    json!({
+    let mut out = json!({
         "file": v.path.display().to_string(),
         "format": {
             "name": h.format_name(),
@@ -162,5 +165,10 @@ pub fn json(v: &Volume) -> Value {
         },
         "sidecar": sidecar,
         "gradients": gradients,
-    })
+    });
+    // another format's own header fields (a NRRD's), in file order
+    if !h.fields.is_empty() {
+        out["fields"] = h.fields.iter().map(|(k, val)| json!([k, val])).collect();
+    }
+    out
 }

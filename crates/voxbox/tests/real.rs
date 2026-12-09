@@ -1,4 +1,4 @@
-//! Opt-in check against real data: every NIfTI under $VOXBOX_DATA must load and render every plane.
+//! Opt-in check against real data: every NIfTI, MGH and NRRD under $VOXBOX_DATA must load and render every plane.
 //!
 //!   VOXBOX_DATA=/path/to/bids cargo test --release --test real -- --nocapture
 //!
@@ -18,10 +18,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
-        let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
         if p.is_dir() {
             walk(&p, out);
-        } else if n.ends_with(".nii") || n.ends_with(".nii.gz") || n.ends_with(".hdr") || n.ends_with(".hdr.gz") {
+        } else if voxbox_core::files::is_image(&p) {
             out.push(p);
         }
     }
@@ -36,7 +35,7 @@ fn every_real_image_loads_and_renders() {
     let mut files = Vec::new();
     walk(Path::new(&root), &mut files);
     files.sort();
-    assert!(!files.is_empty(), "no NIfTI files under {root}");
+    assert!(!files.is_empty(), "no images under {root}");
     let mut failures = Vec::new();
     let mut sidecars = 0;
     for f in &files {
@@ -104,5 +103,49 @@ fn every_real_image_loads_and_renders() {
         }
     }
     eprintln!("{} files ({} with sidecars), {} failed", files.len(), sidecars, failures.len());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A NRRD's own `DWMRI_*` gradient table must say what the FSL `.bval` / `.bvec` files beside it say (pnlpipe writes
+/// both): the same b-values, and the same directions (up to sign, which diffusion doesn't see) once turned into the
+/// voxel frame.
+#[test]
+fn nrrd_gradient_tables_agree_with_the_bvec_files_beside_them() {
+    let Ok(root) = std::env::var("VOXBOX_DATA") else {
+        eprintln!("VOXBOX_DATA not set; skipping");
+        return;
+    };
+    let mut files = Vec::new();
+    walk(Path::new(&root), &mut files);
+    files.retain(|f| f.extension().is_some_and(|e| e == "nrrd" || e == "nhdr"));
+    let mut checked = 0;
+    let mut failures = Vec::new();
+    for f in &files {
+        let Ok(v) = Volume::open(f, &Arc::new(AtomicU64::new(0))) else { continue };
+        let (Some(beside), Some(own)) = (&v.gradients, voxbox_core::vol::nrrd::gradients(&v.hdr, v.nt, f)) else {
+            continue;
+        };
+        if !beside.sources.iter().any(|s| s.extension().is_some_and(|e| e == "bvec")) {
+            continue;
+        }
+        checked += 1;
+        for (t, (a, b)) in beside.bvals.iter().zip(&own.bvals).enumerate() {
+            if (a - b).abs() > 0.01 * a.max(*b) + 5.0 {
+                failures.push(format!("{}: volume {t}: b {a} in the .bval, {b} in the header", f.display()));
+            }
+        }
+        let (Some(fsl), Some(hdr)) = (&beside.bvecs, &own.bvecs) else { continue };
+        for (t, (a, b)) in fsl.iter().zip(hdr).enumerate() {
+            let n = |v: &[f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if n(a) < 1e-6 || n(b) < 1e-6 {
+                continue;
+            }
+            let cos = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (n(a) * n(b));
+            if cos.abs() < 0.999 {
+                failures.push(format!("{}: volume {t}: {a:?} in the .bvec, {b:?} from the header", f.display()));
+            }
+        }
+    }
+    eprintln!("{checked} NRRD gradient tables checked against .bvec files, {} failed", failures.len());
     assert!(failures.is_empty(), "{failures:#?}");
 }

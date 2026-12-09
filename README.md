@@ -52,7 +52,8 @@ locally and are never uploaded.
 - **Scripting**: batch PNG snapshots and JSON output of header information.
 - **Shareable views**: links that reproduce the file, cursor position and layers in the web viewer.
 
-Supported formats: `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), and FreeSurfer `.mgz`/`.mgh`.
+Supported formats: `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), FreeSurfer `.mgz`/`.mgh`, and
+NRRD `.nrrd`/`.nhdr` (raw, gzip or ASCII data, attached or in a file of its own; a DWI's `DWMRI_*` gradients are read).
 
 | Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
 |---|---|---|
