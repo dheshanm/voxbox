@@ -647,14 +647,16 @@ fn trilinear(v: &Volume, lc: [f64; 3], t: usize) -> f32 {
 /// agrees with what is drawn at that voxel's centre.
 pub fn sample_at(base: &Volume, layer: &Layer, c: [usize; 3], t: usize) -> f32 {
     let lt = layer.volume_index(t, base.nt);
-    if layer.vol.canon.same_grid(&base.canon) {
-        return layer.vol.at(c, lt);
+    layer_voxel(base, &layer.vol, c).map_or(f32::NAN, |v| layer.vol.at(v, lt))
+}
+
+/// The voxel of `layer` (canonical) that holds base canonical voxel `c`'s centre; None outside the layer.
+pub fn layer_voxel(base: &Volume, layer: &Volume, c: [usize; 3]) -> Option<[usize; 3]> {
+    if layer.canon.same_grid(&base.canon) {
+        return Some(c);
     }
-    let Some(m) = base_to_layer(base, &layer.vol) else { return f32::NAN };
-    match voxel_of(apply(&m, c.map(|x| x as f64)), layer.vol.canon.dims) {
-        Some(v) => layer.vol.at(v, lt),
-        None => f32::NAN,
-    }
+    let m = base_to_layer(base, layer)?;
+    voxel_of(apply(&m, c.map(|x| x as f64)), layer.canon.dims)
 }
 
 /// Source index of output sample `o` of `m` spanning `[a, b)` of an axis of `n` voxels, sampled at the pixel centre

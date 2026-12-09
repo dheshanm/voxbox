@@ -1078,7 +1078,7 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
     arrow(&mut a, true);
     assert_eq!((a.t, a.layers.get(0).unwrap().t), (2, LayerT::Fixed(3)));
     assert_eq!(value(&a), v0 + 300.0);
-    // the wheel over the time-series plot steps the base (it plots the base), whichever image is selected
+    // the wheel over the time-series plot steps what the plot shows: the selected 4D layer
     a.sel = 1;
     draw(&a, 200, 40);
     let ts = a.hits.borrow().ts.expect("the plot is drawn").graph;
@@ -1088,7 +1088,53 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
         row: ts.y + 1,
         modifiers: KeyModifiers::NONE,
     });
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (3, LayerT::Fixed(3)));
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (2, LayerT::Fixed(4)));
+}
+
+#[test]
+fn the_time_series_plot_follows_the_selected_4d_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    // one voxel along x from the base: base voxel i is the layer's voxel i − 1
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 8, 1.0, 10_000.0), Kind::Scalar), false);
+    let plot = |a: &App| draw(a, 200, 40).lines().find(|l| l.contains("time series")).unwrap().to_string();
+    let vox = a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    // the base selected: its own series, named (layers are open, so which image is plotted is said)
+    let title = plot(&a);
+    assert!(title.contains("time series · dwi1.nii"), "{title}");
+    assert!(title.contains(&format!("vox {} {} {}", vox[0], vox[1], vox[2])), "{title}");
+    assert_eq!(a.hits.borrow().ts.unwrap().nt, 5);
+    // the layer selected: its series, at its own voxel under the cursor
+    a.sel = 1;
+    let title = plot(&a);
+    assert!(title.contains("time series · dwi2.nii"), "{title}");
+    assert!(title.contains(&format!("vox {} {} {}", vox[0] - 1, vox[1], vox[2])), "{title}");
+    let ts = a.hits.borrow().ts.unwrap();
+    assert_eq!(ts.nt, 8);
+    // a click on the plot pins the layer at that volume; the base stays
+    let col = (ts.graph.x..ts.graph.right()).find(|&c| ts.volume_at(c) == 6).unwrap();
+    click(&mut a, col, ts.graph.y + 1);
+    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
+    // the cursor off the layer's edge: said so, the plot still drawn
+    a.cursor = a.vol.as_ref().unwrap().canon.from_voxel([0, vox[1], vox[2]]);
+    assert!(plot(&a).contains("cursor outside this image"));
+    // the base again
+    a.sel = 0;
+    assert!(plot(&a).contains("time series · dwi1.nii"));
+    assert_eq!(a.hits.borrow().ts.unwrap().nt, 5);
+}
+
+#[test]
+fn a_3d_base_has_a_plot_while_its_4d_layer_is_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_on(&series(dir.path(), "t1.nii", 1, 0.0, 0.0));
+    load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi.nii", 6, 0.0, 0.0), Kind::Scalar), true);
+    assert_eq!(a.sel, 1);
+    draw(&a, 200, 40);
+    assert_eq!(a.hits.borrow().ts.map(|h| h.nt), Some(6));
+    a.sel = 0;
+    draw(&a, 200, 40);
+    assert!(a.hits.borrow().ts.is_none(), "a 3D base has no series");
 }
 
 #[test]
@@ -1367,7 +1413,7 @@ fn panel_names_keep_both_ends_and_folders_are_absolute() {
 }
 
 #[test]
-fn the_gradients_strip_belongs_to_the_base_image() {
+fn the_gradients_strip_follows_the_selected_4d_image() {
     let dir = tempfile::tempdir().unwrap();
     let base = series(dir.path(), "dwi1.nii", 5, 0.0, 0.0);
     std::fs::write(dir.path().join("dwi1.bval"), "0 1000 1000 2000 2000").unwrap();
@@ -1385,6 +1431,17 @@ fn the_gradients_strip_belongs_to_the_base_image() {
     // under the plot, across the images and the panel
     assert_eq!((g.panel.x, g.panel.width, g.panel.y), (0, 240, ts.panel.bottom()));
     assert_eq!(g.nt, 5);
+    // the layer selected: its own table, at its own volume
+    a.sel = 1;
+    press(&mut a, "]");
+    let text = draw(&a, 240, 60);
+    assert!(text.contains("gradients · 2 shells · b0×1 · 700×3"), "{text}");
+    assert!(text.contains("vol 3 · b=700"), "{text}");
+    assert_eq!(a.hits.borrow().grad.unwrap().nt, 4);
+    // the base selected again: back to its table
+    a.sel = 0;
+    let text = draw(&a, 240, 60);
+    assert!(text.contains("gradients · 3 shells · b0×1 · 1000×2 · 2000×2"), "{text}");
     // the layer's table comes along when it becomes the base
     a.sel = 1;
     press(&mut a, "m");

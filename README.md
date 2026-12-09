@@ -35,7 +35,8 @@ web page, where files you drop are read in the tab and never uploaded.
 
 **4D and diffusion**
 - **Time series at the cursor**: the voxel's signal across volumes, with mean, SD and tSNR. Click the plot to jump
-  to a volume; `Space` plays through them.
+  to a volume; `Space` plays through them. With a 4D layer selected, the plot (and the diffusion display below)
+  shows that layer, so you can switch between two DWI runs.
 - **Diffusion:** b-values (`.bval`) by shell under the plot, and the gradient direction (`.bvec`) of each volume as a
   compass on each pane's edge.
 

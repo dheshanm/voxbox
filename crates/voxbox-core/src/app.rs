@@ -179,6 +179,18 @@ impl Hits {
     }
 }
 
+/// The image the time-series plot and gradients strip show (`App::series_src`).
+#[derive(Clone, Copy)]
+pub struct Series<'a> {
+    pub vol: &'a Volume,
+    /// The volume of it shown now.
+    pub t: usize,
+    /// The cursor in its own canonical voxels; None when the cursor is outside it (a layer on another grid).
+    pub voxel: Option<[usize; 3]>,
+    /// Index into `layers`; None for the base.
+    pub layer: Option<usize>,
+}
+
 /// Where the time-series plot's graph sits: volume `t` is drawn at column `x + (t + 0.5) / nt * width`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TsHit {
@@ -1249,10 +1261,7 @@ impl App {
         self.cursor = v.canon.from_voxel(ijk);
         if let Some(t) = t.map(|t| t.min(nt - 1)) {
             self.play = None;
-            match self.sel_4d_layer().and_then(|i| self.layers.get_mut(i)) {
-                Some(l) => l.t = LayerT::Fixed(t),
-                None => self.t = t,
-            }
+            self.pick_volume(t);
         }
         if let Some(p) = self.zoom {
             self.center_on_cursor(p);
@@ -2017,14 +2026,31 @@ impl App {
         self.gfx.as_ref().filter(|_| self.use_gfx)
     }
 
-    /// Whether the time-series plot goes under an image area of this size.
-    pub fn ts_shown(&self, v: &Volume, area: Rect) -> bool {
-        self.show_ts && v.nt > 1 && area.height >= TS_MIN_AREA
+    /// What the time-series plot, the gradients strip and the panes' gradient compass show: the image ←→ step (the
+    /// selected layer when it is 4D, else the base), at the volume it shows. None without a base.
+    pub fn series_src(&self) -> Option<Series<'_>> {
+        let base = self.vol.as_deref()?;
+        Some(match self.sel_4d_layer().and_then(|i| self.layers.get(i).map(|l| (i, l))) {
+            Some((i, l)) => Series {
+                vol: &l.vol,
+                t: l.volume_index(self.t, base.nt),
+                voxel: crate::render::layer::layer_voxel(base, &l.vol, self.cursor),
+                layer: Some(i),
+            },
+            None => Series { vol: base, t: self.t, voxel: Some(self.cursor), layer: None },
+        })
+    }
+
+    /// Whether the time-series plot goes under an image area of this size (the plotted image is 4D).
+    pub fn ts_shown(&self, area: Rect) -> bool {
+        self.show_ts && area.height >= TS_MIN_AREA && self.series_src().is_some_and(|s| s.vol.nt > 1)
     }
 
     /// Whether the gradients strip (diffusion files) goes under the time-series plot of an image area of this size.
-    pub fn grad_shown(&self, v: &Volume, area: Rect) -> bool {
-        self.ts_shown(v, area) && v.gradients.is_some() && area.height >= GRAD_MIN_AREA
+    pub fn grad_shown(&self, area: Rect) -> bool {
+        self.ts_shown(area)
+            && area.height >= GRAD_MIN_AREA
+            && self.series_src().is_some_and(|s| s.vol.gradients.is_some())
     }
 
     /// Planes drawn right now, in display order.
@@ -2177,6 +2203,14 @@ impl App {
     fn step_base_volume(&mut self, d: isize) {
         let Some(v) = &self.vol else { return };
         self.t = (self.t as isize + d).clamp(0, v.nt as isize - 1) as usize;
+    }
+
+    /// Show volume `t` of what ←→ step: the selected 4D layer (pinning it there), else the base.
+    fn pick_volume(&mut self, t: usize) {
+        match self.sel_4d_layer().and_then(|i| self.layers.get_mut(i)) {
+            Some(l) => l.t = LayerT::Fixed(t.min(l.vol.nt - 1)),
+            None => self.t = t,
+        }
     }
 
     /// The selected layer (index into `layers`), if it has more than one volume.
@@ -2826,7 +2860,7 @@ impl App {
             // the grid goes over one view
             Jump => self.lightbox.is_none(),
             Graphics => self.gfx.is_some(),
-            TimeSeries => self.vol.as_ref().is_some_and(|v| v.nt > 1),
+            TimeSeries => self.series_src().is_some_and(|s| s.vol.nt > 1),
             // speed and direction change what is playing (and nothing while paused)
             Forward | Backward => self.play.is_some(),
             _ => true,
@@ -3322,17 +3356,17 @@ impl App {
             self.play = None;
         }
         match (m.kind, at) {
-            // the plot is the base's series, whichever image is selected
-            (MouseEventKind::ScrollUp, Some(_)) => self.step_base_volume(1),
-            (MouseEventKind::ScrollDown, Some(_)) => self.step_base_volume(-1),
+            // the plot shows what ←→ step (`series_src`): the selected 4D layer, else the base
+            (MouseEventKind::ScrollUp, Some(_)) => self.step_volume(1),
+            (MouseEventKind::ScrollDown, Some(_)) => self.step_volume(-1),
             (MouseEventKind::Down(MouseButton::Left), Some(h)) => {
-                self.t = h.volume_at(m.column);
+                self.pick_volume(h.volume_at(m.column));
                 self.drag = Some(Drag::Volume);
             }
             (MouseEventKind::Drag(MouseButton::Left), _) if dragging => {
                 let last = self.hits.borrow().ts;
                 if let Some(h) = last {
-                    self.t = h.volume_at(m.column);
+                    self.pick_volume(h.volume_at(m.column));
                 }
             }
             (MouseEventKind::Up(_), _) if dragging => self.drag = None,

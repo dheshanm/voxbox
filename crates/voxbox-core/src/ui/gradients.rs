@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 
 use super::panes::num;
 use super::{panel, theme, timeseries};
-use crate::app::{App, TsHit};
+use crate::app::{App, Series, TsHit};
 use crate::render::Plane;
 use crate::vol::Volume;
 use crate::vol::gradients::Gradients;
@@ -186,14 +186,16 @@ fn bar(b: f64, bmax: f64, b0: bool) -> [char; BAR_ROWS as usize] {
     })
 }
 
-pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
+/// Draw the strip of `s` (the selected 4D layer, or the base) in `r`.
+pub fn draw(f: &mut Frame, app: &App, s: &Series, r: Rect) {
+    let (vol, cur) = (s.vol, s.t);
     let Some(g) = &vol.gradients else { return };
     let nt = vol.nt;
     let mut left = sources(g);
     // the current volume, its b-value in its shell's colour
-    let here = volume_label(vol, app.t).map(|l| {
-        let mut spans = vec![Span::styled(format!(" vol {} · ", app.t), theme::bold())];
-        match (b_label(vol, app.t), volume_color(vol, app.t)) {
+    let here = volume_label(vol, cur).map(|l| {
+        let mut spans = vec![Span::styled(format!(" vol {} · ", cur), theme::bold())];
+        match (b_label(vol, cur), volume_color(vol, cur)) {
             (Some(b), Some(c)) if l.starts_with(&b) => spans.extend([
                 Span::styled(b.clone(), theme::bold().fg(c)),
                 Span::styled(format!("{} ", &l[b.len()..]), theme::bold()),
@@ -208,7 +210,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     if used + key.iter().map(Span::width).sum::<usize>() < r.width as usize {
         left.spans.extend(key);
     }
-    let mut block = panel("").title(title(g, g.shell.get(app.t).copied())).title_bottom(left);
+    let mut block = panel("").title(title(g, g.shell.get(cur).copied())).title_bottom(left);
     if let Some(h) = here {
         block = block.title_bottom(h.right_aligned());
     }
@@ -230,15 +232,15 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     }
     // the same columns as the plot above. Every bar keeps its shell's colour (colour means shell here, nothing
     // else); the current volume is marked by a tick on the bottom border under its whole bar
-    let marker = timeseries::marker_col(graph, app.t, nt);
+    let marker = timeseries::marker_col(graph, cur, nt);
     let bmax = g.bmax();
     let tick = graph.bottom();
     let buf = f.buffer_mut();
     for col in graph.x..graph.right() {
         // the current volume's columns, plus the marker column (it carries the tick when a column holds several
         // volumes, or when the plot's rounding puts the marker one column off the bar)
-        let here = col == marker || hit.volume_at(col) == app.t;
-        let t = if here { app.t } else { hit.volume_at(col) };
+        let here = col == marker || hit.volume_at(col) == cur;
+        let t = if here { cur } else { hit.volume_at(col) };
         let Some(b) = g.bvals.get(t) else { continue };
         let color = shell_color(g, g.shell[t]);
         for (y, ch) in (graph.y..graph.bottom()).zip(bar(*b, bmax, g.is_b0(t))) {

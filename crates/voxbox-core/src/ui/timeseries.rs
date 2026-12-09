@@ -11,7 +11,7 @@ use ratatui::widgets::{Axis, Chart, Dataset, GraphType};
 use super::keys;
 use super::panes::num;
 use super::{panel, theme};
-use crate::app::{App, TsHit};
+use crate::app::{App, Series, TsHit};
 use crate::vol::{SeriesStats, Volume, series_stats};
 
 /// Rows for the plot under an image area of `h` rows.
@@ -72,17 +72,21 @@ fn label_x(graph: Rect, col: u16, len: u16) -> Option<u16> {
     }
 }
 
-/// The top title: voxel and its statistics.
-pub fn title(app: &App, vol: &Volume, stats: Option<&SeriesStats>) -> Line<'static> {
+/// The top title: the image (when layers are open, so it is clear which one is plotted), the voxel and its
+/// statistics.
+pub fn title(app: &App, s: &Series, stats: Option<&SeriesStats>) -> Line<'static> {
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
     let sep = || k(" · ");
-    let v = vol.canon.voxel(app.cursor);
-    let mut spans = vec![
-        Span::styled(" time series", theme::heading()),
-        sep(),
-        k("vox "),
-        Span::raw(format!("{} {} {}", v[0], v[1], v[2])),
-    ];
+    let mut spans = vec![Span::styled(" time series", theme::heading())];
+    if !app.layers.is_empty() {
+        spans.extend([sep(), Span::styled(s.vol.name(), theme::bold())]);
+    }
+    let Some(c) = s.voxel else {
+        spans.extend([sep(), k("cursor outside this image"), Span::raw(" ")]);
+        return Line::from(spans);
+    };
+    let v = s.vol.canon.voxel(c);
+    spans.extend([sep(), k("vox "), Span::raw(format!("{} {} {}", v[0], v[1], v[2]))]);
     match stats {
         Some(s) => {
             spans.extend([sep(), k("mean "), Span::raw(num(s.mean)), sep(), k("sd "), Span::raw(num(s.sd))]);
@@ -94,8 +98,10 @@ pub fn title(app: &App, vol: &Volume, stats: Option<&SeriesStats>) -> Line<'stat
     Line::from(spans)
 }
 
-pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
-    let series = vol.series(app.cursor);
+/// Draw the plot of `s` (the selected 4D layer, or the base) in `r`.
+pub fn draw(f: &mut Frame, app: &App, s: &Series, r: Rect) {
+    let (vol, cur) = (s.vol, s.t);
+    let series = s.voxel.map_or_else(Vec::new, |c| vol.series(c));
     let stats = series_stats(&series);
     let points: Vec<(f64, f64)> =
         series.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(t, v)| (t as f64, *v as f64)).collect();
@@ -108,13 +114,12 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         bottom.push(Span::styled(format!(" · TR {} s ({} s)", num(tr), num(tr * nt as f64)), theme::dim()));
     }
     bottom.push(Span::styled(format!(" · {} … {} ", num(lo), num(hi)), theme::dim()));
-    let block = panel("").title(title(app, vol, stats.as_ref())).title_bottom(Line::from(bottom));
+    let block = panel("").title(title(app, s, stats.as_ref())).title_bottom(Line::from(bottom));
     let graph = block.inner(r);
 
-    let t = app.t as f64;
+    let t = cur as f64;
     let marker = [(t, ylo), (t, yhi)];
-    let here: Vec<(f64, f64)> =
-        series.get(app.t).filter(|v| v.is_finite()).map(|v| (t, *v as f64)).into_iter().collect();
+    let here: Vec<(f64, f64)> = series.get(cur).filter(|v| v.is_finite()).map(|v| (t, *v as f64)).into_iter().collect();
     let datasets = vec![
         Dataset::default()
             .marker(Marker::Braille)
@@ -138,13 +143,13 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
     controls(f, app, r);
     // the current volume, written next to the top of its marker
     if graph.width > 0 && graph.height > 0 {
-        let value = series.get(app.t).copied();
-        let col = marker_col(graph, app.t, nt);
+        let value = series.get(cur).copied();
+        let col = marker_col(graph, cur, nt);
         // the diffusion part makes the label long: on a narrow plot drop the direction, then the b-value, rather
         // than the whole label
-        let extras = [super::gradients::volume_label(vol, app.t), super::gradients::b_label(vol, app.t), None];
+        let extras = [super::gradients::volume_label(vol, cur), super::gradients::b_label(vol, cur), None];
         let fits = extras.into_iter().find_map(|e| {
-            let label = label_with(vol, app.t, value, e);
+            let label = label_with(vol, cur, value, e);
             label_x(graph, col, label.chars().count() as u16).map(|x| (x, label))
         });
         if let Some((x, label)) = fits {
@@ -152,8 +157,8 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
             let buf = f.buffer_mut();
             buf.set_string(x, graph.y, &label, st);
             // the b-value in its shell's colour, as the gradients strip's bars and legend show it
-            let b = super::gradients::b_label(vol, app.t).map(|b| format!(" {b}"));
-            if let (Some(b), Some(c)) = (b, super::gradients::volume_color(vol, app.t))
+            let b = super::gradients::b_label(vol, cur).map(|b| format!(" {b}"));
+            if let (Some(b), Some(c)) = (b, super::gradients::volume_color(vol, cur))
                 && let Some(i) = label.find(&b)
             {
                 let start = x + label[..i].chars().count() as u16 + 1;

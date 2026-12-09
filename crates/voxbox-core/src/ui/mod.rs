@@ -96,7 +96,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 // the layers panel: a slim column only as tall as its content, beside the images; the time series
                 // runs under both
                 // the layer strip under the images and the panel, never between them
-                let top = plots_draw(f, app, v, body);
+                let top = plots_draw(f, app, body);
                 let top = strip::take(f, app, v, top, &[strip::Side::Bottom]);
                 // three planes in a 2×2 grid leave a cell spare: the panel takes it (instead of the info box), so the
                 // images keep the whole width. Taken whenever the grid would show beside a slim column too: across
@@ -289,27 +289,26 @@ fn textwrap_words(text: &str, width: usize) -> Vec<String> {
 /// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it, and with layers
 /// open the layer strip under or beside the panes where there is room.
 fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
-    let r = plots_draw(f, app, v, r);
+    let r = plots_draw(f, app, r);
     let r = strip::take(f, app, v, r, &[strip::Side::Bottom, strip::Side::Right]);
     images_draw(f, app, v, r);
 }
 
 /// Draw what goes under the images of area `r` (4D files: the time-series plot; diffusion files: the gradients strip
-/// under that, on the same columns) and return the area left for the images.
-fn plots_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) -> Rect {
-    if !app.ts_shown(v, r) {
-        return r;
-    }
-    let strip = if app.grad_shown(v, r) { gradients::height(v) } else { 0 };
+/// under that, on the same columns) and return the area left for the images. They show what ←→ step: the selected 4D
+/// layer, else the base (`App::series_src`).
+fn plots_draw(f: &mut Frame, app: &App, r: Rect) -> Rect {
+    let Some(s) = app.series_src().filter(|_| app.ts_shown(r)) else { return r };
+    let strip = if app.grad_shown(r) { gradients::height(s.vol) } else { 0 };
     let [img, plot, grad] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(timeseries::height(r.height)),
         Constraint::Length(strip),
     ])
     .areas(r);
-    timeseries::draw(f, app, v, plot);
+    timeseries::draw(f, app, &s, plot);
     if strip > 0 {
-        gradients::draw(f, app, v, grad);
+        gradients::draw(f, app, &s, grad);
     }
     img
 }

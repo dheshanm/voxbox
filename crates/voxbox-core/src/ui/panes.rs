@@ -203,12 +203,13 @@ pub fn draw_view<'a>(
     // cover it), right-aligned, leaving the corners and a cell of border either side
     let buf = f.buffer_mut();
     let mut used = 0;
-    if compass {
+    // the direction of what the plots show (`App::series_src`): the selected 4D layer, else the base
+    if compass && let Some(s) = app.series_src() {
         let room = r.width.saturating_sub(6) as usize;
-        if let Some(mut l) = super::gradients::compass(vol, app.t, p, app.radiological, room) {
+        if let Some(mut l) = super::gradients::compass(s.vol, s.t, p, app.radiological, room) {
             // plane colours: the glyph in the colour of the axis the direction mostly runs along
             if let (true, Some(n), Some(g)) =
-                (app.plane_colors, super::gradients::dominant_axis(vol, app.t), l.spans.get_mut(1))
+                (app.plane_colors, super::gradients::dominant_axis(s.vol, s.t), l.spans.get_mut(1))
             {
                 g.style = g.style.fg(theme::axis(n, app.mode));
             }
