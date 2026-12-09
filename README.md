@@ -1,7 +1,7 @@
 # <img src="https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/logo.svg" alt="" width="36" height="36"> voxbox
 
-**A NIfTI viewer for the terminal.** Look at a brain image over ssh, on an HPC login node or inside a container,
-without X11 forwarding or a desktop session.
+**A NIfTI viewer for the terminal.** voxbox displays neuroimaging data over ssh, on HPC login nodes and inside
+containers, without X11 forwarding, a desktop session or a Python environment.
 
 [![release](https://img.shields.io/github/v/release/dheshanm/voxbox)](https://github.com/dheshanm/voxbox/releases/latest)
 [![crates.io](https://img.shields.io/crates/v/voxbox)](https://crates.io/crates/voxbox)
@@ -11,73 +11,16 @@ without X11 forwarding or a desktop session.
 
 ![voxbox on a real subject: a T1w with its FreeSurfer segmentation, a BOLD run's time series, diffusion gradients, and the BIDS sidecar](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/demo.gif)
 
-One static binary: no Python, FSL or X server. Images are drawn at full resolution in terminals that support
-graphics (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code), and in half-block characters everywhere else,
-including plain ssh and tmux. **[Try it in your browser](https://dheshanm.github.io/voxbox/)**: the same viewer as a
-web page, where files you drop are read in the tab and never uploaded.
+voxbox is intended for the rapid visual inspection of images on remote systems: for example, verifying a
+registration, checking a brain mask, or identifying motion artefacts in a BOLD series. Data need not be transferred,
+and no graphical session is required. voxbox is distributed as a single statically linked executable. In terminals
+that support inline graphics (kitty, Ghostty, WezTerm, iTerm2, foot, Konsole, VS Code), images are rendered at full
+resolution; in all other terminals, including tmux, they are rendered with Unicode half-block characters.
 
-## What it does
-
-**Look**
-- **Three orthogonal panes** (axial, coronal, sagittal) through one shared cursor, in RAS+ with correct voxel
-  proportions. Oblique scans are flagged.
-- **Zoom** into any plane down to individual voxels, with an overview inset.
-- **Lightbox** (`m`): evenly spaced slices of a plane side by side, covering the slices with data, for a whole
-  volume at a glance.
-
-**Layers**
-- Statistical maps, masks and segmentations over the image (`--overlay`, `--labels`), **on any grid**: a FreeSurfer
-  `aparc+aseg.mgz` sits on the native T1w by world coordinates.
-- FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor.
-- A layers panel (`L`) to show, hide, reorder and adjust layers, with a window box and histogram for exact values.
-- **Layer thumbnails** (`u`, or `--strip`; off by default): where the screen has room, a strip beside the blended
-  panes shows each image on its own, in every plane, even the hidden ones.
-
-**4D and diffusion**
-- **Time series at the cursor**: the voxel's signal across volumes, with mean, SD and tSNR. Click the plot to jump
-  to a volume; `Space` plays through them. With a 4D layer selected, the plot (and the diffusion display below)
-  shows that layer, so you can switch between two DWI runs.
-- **Diffusion:** b-values (`.bval`) by shell under the plot, and the gradient direction (`.bvec`) of each volume as a
-  compass on each pane's edge.
-
-**Metadata**
-- Every NIfTI header field, spelled out (`i`).
-- The BIDS JSON sidecar (`J`), including sidecars inherited from higher in the dataset, with the fields people check
-  first: TR, TE, phase encoding, slice timing.
-
-**Many files, for QC**
-- `n` / `p` step through files at the same world position. `o` opens a picker that filters, browses folders, or
-  takes a path or glob, and `Space` marks several files to open together.
-- `voxbox` with no arguments browses for a file.
-
-**Sharing**
-- **Links to a view**: `Y` copies a link that opens the file, its layers, the cursor, volume and colour map in the
-  web viewer, for a chat or a QC report (in the terminal without a server, the `voxbox …` command that does). [voxbox-server](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-server/README.md) serves the viewer next to
-  your data behind your sign-in proxy, so links open files on the server's disk; files at `https://` URLs work too.
-
-**Scripting**
-- `--dump --json` prints the header, orientation and statistics of every file as JSON Lines.
-- `--snapshot` saves PNGs of slices or lightboxes at the image's own resolution, for a whole dataset at once.
-- `S` saves what a pane shows.
-
-Reads `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze) in every common datatype, and FreeSurfer
-`.mgz` / `.mgh`.
-
-| Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
-|---|---|---|
-| [![aparc+aseg outlines over a T1w, label name at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/screenshot.png)](https://github.com/dheshanm/voxbox/blob/master/docs/screenshot.png) | [![a BOLD run with the time series at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/timeseries.png)](https://github.com/dheshanm/voxbox/blob/master/docs/timeseries.png) | [![a DWI volume with b-values and gradient compass](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/diffusion.png)](https://github.com/dheshanm/voxbox/blob/master/docs/diffusion.png) |
-| **Zoom** | **Lightbox** | **BIDS sidecar, with inheritance** |
-| [![zoomed coronal view with an overview inset](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/zoom.png)](https://github.com/dheshanm/voxbox/blob/master/docs/zoom.png) | [![lightbox of axial slices](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/lightbox.png)](https://github.com/dheshanm/voxbox/blob/master/docs/lightbox.png) | [![the sidecar panel: key fields and their sources](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/metadata.png)](https://github.com/dheshanm/voxbox/blob/master/docs/metadata.png) |
-
-Without terminal graphics, for example over plain ssh or in tmux, the same view is drawn in
-[half blocks](https://github.com/dheshanm/voxbox/blob/master/docs/halfblocks.png).
-
-## Install
-
-Download the binary for your system from the [latest release](https://github.com/dheshanm/voxbox/releases/latest)
-(static on Linux, so it runs on any cluster or container; no root needed):
+## Quick start
 
 ```sh
+# Linux or macOS: install to ~/.local/bin (administrator rights are not required)
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)  t=x86_64-unknown-linux-musl ;;
   Linux-aarch64) t=aarch64-unknown-linux-musl ;;
@@ -87,38 +30,106 @@ esac
 mkdir -p ~/.local/bin
 curl -fLo ~/.local/bin/voxbox "https://github.com/dheshanm/voxbox/releases/latest/download/voxbox-$t"
 chmod +x ~/.local/bin/voxbox
+
+voxbox sub-01_T1w.nii.gz
 ```
 
-Make sure `~/.local/bin` is on your `PATH`. The macOS binaries are not notarized: downloaded with `curl` they just
-run, but after a browser download run `xattr -d com.apple.quarantine voxbox` first.
+Pressing `?` lists all key bindings; the same functions are available from the menus on the top row. A
+**[browser version](https://dheshanm.github.io/voxbox/)** requires no installation; files opened in it are read
+locally and are never uploaded.
+
+## Features
+
+- **Orthogonal views**: axial, coronal and sagittal panes linked by a shared cursor, with zoom and a lightbox mode.
+- **Overlays and segmentations**: statistical maps, masks and FreeSurfer label maps, aligned by world coordinates
+  even when their voxel grid differs from that of the underlying image.
+- **4D and diffusion data**: the time series at the cursor (with mean, SD and tSNR), playback through volumes,
+  b-value shells and gradient directions.
+- **Metadata**: all NIfTI header fields, and the BIDS JSON sidecar, including sidecars inherited through the dataset
+  hierarchy.
+- **Quality control across files**: navigation between files at a fixed world position, and an integrated file
+  picker.
+- **Scripting**: batch PNG snapshots and JSON output of header information.
+- **Shareable views**: links that reproduce the file, cursor position and layers in the web viewer.
+
+Supported formats: `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), and FreeSurfer `.mgz`/`.mgh`.
+
+| Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
+|---|---|---|
+| [![aparc+aseg outlines over a T1w, label name at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/screenshot.png)](https://github.com/dheshanm/voxbox/blob/master/docs/screenshot.png) | [![a BOLD run with the time series at the cursor](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/timeseries.png)](https://github.com/dheshanm/voxbox/blob/master/docs/timeseries.png) | [![a DWI volume with b-values and gradient compass](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/diffusion.png)](https://github.com/dheshanm/voxbox/blob/master/docs/diffusion.png) |
+| **Zoom** | **Lightbox** | **BIDS sidecar, with inheritance** |
+| [![zoomed coronal view with an overview inset](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/zoom.png)](https://github.com/dheshanm/voxbox/blob/master/docs/zoom.png) | [![lightbox of axial slices](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/lightbox.png)](https://github.com/dheshanm/voxbox/blob/master/docs/lightbox.png) | [![the sidecar panel: key fields and their sources](https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/metadata.png)](https://github.com/dheshanm/voxbox/blob/master/docs/metadata.png) |
+
+Where terminal graphics are unavailable (e.g. plain ssh or tmux), the same view is rendered in
+[half blocks](https://github.com/dheshanm/voxbox/blob/master/docs/halfblocks.png).
+
+## Usage examples
+
+```sh
+voxbox                                            # no file given: open the file browser
+voxbox sub-01_task-rest_bold.nii.gz               # 4D image: ← → step through volumes, Space plays
+voxbox sub-*/anat/*T1w.nii.gz                     # several files: n / p step between them
+voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1  # thresholded statistical map over the anatomy
+voxbox T1w.nii.gz --labels aparc+aseg.mgz:outline # segmentation outlines with label names
+voxbox --at -42,-20,10 --cmap hot zstat.nii.gz    # initial world position (mm) and colour map
+voxbox --snapshot 'qc/{stem}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz   # one QC image per file
+voxbox --dump --json bids/ | jq .orientation      # header and orientation as JSON Lines
+```
+
+`voxbox --help` lists all options; `voxbox --detect` reports how the current terminal will render images.
+
+## Principal key bindings
+
+| Key | Does |
+|---|---|
+| `↑` `↓` or scroll | change slice |
+| `←` `→`, `Space` | change volume, play (4D) |
+| `Tab` `1` `2` `3`, or click | switch pane, move the cursor |
+| `z` `+` `-` | zoom |
+| `w` `b` `r`, or right-drag | contrast, brightness, reset |
+| `c` | colour map |
+| `L` | layers panel |
+| `i` `J` | header, BIDS sidecar |
+| `n` `p` `o` | next, previous, open a file |
+| `?` `q` | all keys, quit |
+
+The complete list of key bindings and mouse actions is given in the
+[user guide](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md#keys-and-mouse).
+
+## Web viewer and server
+
+**Web viewer.** The same viewer is available as a static web page at <https://dheshanm.github.io/voxbox/>. Files are
+read within the browser tab and are never uploaded. Instructions for self-hosting are given in
+[crates/voxbox-web](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-web/README.md).
+
+**Server deployment.** `voxbox-server` serves the web viewer alongside a data store, so that a link such as
+`https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90` opens a file directly from
+the server's disk. The server provides read-only access and no authentication of its own; it should therefore be
+deployed behind an authenticating proxy (e.g. Authentik or oauth2-proxy). See
+[crates/voxbox-server](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-server/README.md).
 
 <details>
-<summary>Verify the download</summary>
+<summary><b>More ways to install</b></summary>
 
-Compare it with the release's `SHA256SUMS`:
+**Verify the download** against the release's `SHA256SUMS`:
 
 ```sh
 curl -fsSL https://github.com/dheshanm/voxbox/releases/latest/download/SHA256SUMS | grep "voxbox-$t\$"
 shasum -a 256 ~/.local/bin/voxbox        # or sha256sum
 ```
 
-</details>
+**macOS:** the binaries are not notarized. Binaries downloaded with `curl` run directly; after a download through a
+web browser, the quarantine attribute must first be removed with `xattr -d com.apple.quarantine voxbox`.
 
-<details>
-<summary>With cargo, or from source</summary>
-
-With Rust 1.90 or newer, from [crates.io](https://crates.io/crates/voxbox):
+**With cargo** (Rust 1.90 or newer):
 
 ```sh
-cargo install --locked voxbox
+cargo install --locked voxbox                                            # from crates.io
+cargo binstall voxbox                                                    # the release binary, no build
+cargo install --locked --git https://github.com/dheshanm/voxbox voxbox   # latest commit
 ```
 
-or, with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), the release's binary without building it:
-`cargo binstall voxbox`. For the latest commit, unreleased:
-`cargo install --locked --git https://github.com/dheshanm/voxbox voxbox`.
-
-For a cluster, you can also build the static Linux binary on any machine (macOS included, no Docker or extra linker)
-and copy it over:
+**A static Linux binary for a cluster** can be cross-compiled on any host, including macOS, without Docker:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
@@ -126,73 +137,17 @@ cargo build --release --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/voxbox cluster:~/.local/bin/
 ```
 
-</details>
-
-Shell completions and a man page: `voxbox --completions bash|zsh|fish` and `voxbox --man` (see the
+**Shell completions and a man page:** `voxbox --completions bash|zsh|fish` and `voxbox --man` (see the
 [guide](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md#shell-completions-and-man-page)).
 
-### In a browser
+</details>
 
-The same viewer also builds as a static web page: drop files or a folder on it, and they are read in the browser tab
-and never uploaded. Each release is deployed to <https://dheshanm.github.io/voxbox/>; see
-[crates/voxbox-web/README.md](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-web/README.md) to build and host it yourself.
+<details>
+<summary><b>How it compares with other tools</b></summary>
 
-### On a server, for links
-
-`voxbox-server` (static Linux binaries in the release; from source, `scripts/build-server.sh`) serves the web viewer
-next to your data, so that links open files on the server's disk:
-`https://voxbox.lab.org/?open=/data/bids/sub-01/anat/sub-01_T1w.nii.gz&at=vox:90,108,90`. It only reads and has no
-sign-in of its own: run it behind your sign-in proxy (Authentik, oauth2-proxy). See
-[crates/voxbox-server/README.md](https://github.com/dheshanm/voxbox/blob/master/crates/voxbox-server/README.md).
-
-## Usage
-
-```sh
-voxbox                                      # no file: browse for one
-voxbox sub-01_T1w.nii.gz                    # one image
-voxbox sub-01_task-rest_bold.nii.gz         # 4D: ← → step through volumes, Space plays them
-voxbox sub-*/anat/*T1w.nii.gz               # several files: n / p step through them, o picks one
-voxbox ~/data/bids                          # every NIfTI under a directory
-voxbox --at -42,-20,10 --cmap hot zstat.nii.gz   # start at a world position (mm), with a colour map
-voxbox T1w.nii.gz --overlay zstat1.nii.gz:lo=3.1  # a thresholded statistical map over the anatomy
-voxbox T1w.nii.gz --labels aparc+aseg.mgz:outline # segmentation outlines (names with lut= or $FREESURFER_HOME)
-voxbox --dump --json bids/ | jq .orientation     # header and orientation as JSON Lines, no viewer
-voxbox --snapshot 'qc/{stem}.png:plane=sagittal' sub-*/anat/*T1w.nii.gz   # a PNG of each, no viewer
-voxbox --snapshot 'qc/{stem}_lb.png:plane=axial,lightbox' sub-*/anat/*T1w.nii.gz  # a lightbox PNG of each
-voxbox --detect                             # version, terminal support, and how to get full resolution
-VOXBOX_SHARE_URL=https://voxbox.lab.org voxbox --link --at 0,-20,10 T1w.nii.gz  # a link to it in the web viewer
-```
-
-| Key | | Key | |
-|---|---|---|---|
-| `↑` `↓` | slice | `Tab` `1` `2` `3` | switch pane |
-| `←` `→` | volume (4D; of the selected layer) | `z` `+` `-` | zoom |
-| `n` `p` `o` | next / previous / pick or browse file | `c` | colour map |
-| `i` / `J` | header / sidecar panel | `w` `b` `r` | contrast, brightness, reset |
-| `R` | radiological ↔ neurological | `s` | crisp ↔ smooth voxels |
-| `t` | time-series plot (4D) | `?` `q` | all keys, quit |
-| `L` | layers panel | `v` `V` | show / hide layer, all layers |
-| `:` | go to voxel: type `i j k` (and `t` for 4D) | `'` | jump: press labels on a grid to place the cursor |
-| `S` | save the slice as PNG | `h` `j` `k` `l` | move the cursor (left, down, up, right) |
-| `Y` | copy a link to this view (or the command that opens it) | | |
-| `F10` | menus (File, View, Display, …) | `a` | add a layer |
-| `m` | lightbox: many slices at once | `Space` `<` `>` | play / pause volumes (4D), speed and direction |
-| `#` `P` | crosshair, plane colours (on: lines match panes) | `Esc` | close a panel or view (never quits) |
-
-New to the terminal? The menubar on the top row (File, View, Display, Navigate, Panels, Help) works like a desktop
-app's: click a title, pick an item. Every item shows its key, so the menus also teach the shortcuts (`F10` opens them
-from the keyboard; `--no-menu` hides the bar).
-
-The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window (or click it in
-the header for the window box), double-click a pane to zoom, drag a row of the layers panel to move it through the stack. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
-with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
-options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--strip`, `--jump-timeout MS`, `--fps N`
-(`voxbox --help` for all).
-
-**[User guide →](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,
-terminal setup (VS Code needs two settings for images) and scripting recipes.
-
-## Compared with
+voxbox occupies the space between full graphical viewers and header-inspection utilities. Relative to existing
+terminal viewers, it additionally provides three linked orthogonal panes, overlays and segmentations, BIDS sidecars,
+diffusion gradients, multi-file quality control, batch snapshots and JSON output.
 
 | Tool | What it does |
 |---|---|
@@ -204,23 +159,27 @@ terminal setup (VS Code needs two settings for images) and scripting recipes.
 | [headjack](https://github.com/childmindresearch/headjack) | one slice at a time in terminal characters, with a metadata view |
 | [ascnii](https://pypi.org/project/ascnii/) | slices as ASCII art |
 
-voxbox is for the quick look in between: the image, header and sidecar, in the terminal you already have open. Among
-the terminal viewers it adds three orthogonal panes through one cursor, overlays and segmentations, BIDS sidecars and
-diffusion gradients, many files at once for QC, batch snapshots and JSON output, and full resolution where the terminal
-allows it with half blocks everywhere else.
+</details>
+
+## Learn more
+
+The **[user guide](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md)** documents all key bindings and
+mouse actions, the zoom and lightbox views, layers, the handling of orientation and intensity windowing, terminal
+configuration (including the two settings VS Code requires to display images), snapshots and scripting.
 
 ## Contributing
 
-Issues and pull requests are welcome. Files that load wrongly are especially useful; a `voxbox --dump` of one is
-usually enough to reproduce the bug, without sharing the image.
+Issues and pull requests are welcome. Reports of files that load incorrectly are particularly valuable; the output
+of `voxbox --dump` is usually sufficient to reproduce a problem without sharing the image itself.
 
 ```sh
-cargo test                                          # reader/orientation tests + frame snapshots
-cargo run --release --example synth -- scratch      # phantom volumes to try voxbox without data
+cargo test                                          # reader and orientation tests, frame snapshots
+cargo run --release --example synth -- scratch      # synthetic phantom volumes, for testing without data
 cargo run -- scratch/phantom_t1.nii.gz
 ```
 
-See [CONTRIBUTING.md](https://github.com/dheshanm/voxbox/blob/master/CONTRIBUTING.md) for testing against your own data, the code layout, and how releases are made.
+[CONTRIBUTING.md](https://github.com/dheshanm/voxbox/blob/master/CONTRIBUTING.md) describes testing against local
+data, the layout of the code and the release process.
 
 ## Data
 
