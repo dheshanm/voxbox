@@ -588,8 +588,6 @@ fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
 fn toggling_a_layer_redraws_the_images() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    // the panes' images only (the layer strip has tests of its own)
-    a.show_strip = false;
     let mut picker = ratatui_image::picker::Picker::halfblocks();
     picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
     a.set_gfx(Some(voxbox::term::gfx(picker)), None);
@@ -1369,8 +1367,6 @@ fn the_key_grid_gives_way_on_a_short_terminal_and_messages_wrap() {
 fn the_layers_panel_takes_the_spare_grid_cell() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
-    // the grid as it is without the layer strip under it
-    a.show_strip = false;
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 6, 0.0, 0.0), Kind::Scalar), true);
     press(&mut a, "L");
     let text = draw(&a, 120, 60);
@@ -1499,10 +1495,17 @@ fn thumbs(a: &App) -> Vec<(usize, Plane, ratatui::layout::Rect)> {
 fn the_layer_strip_shows_each_image_where_there_is_room() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    // no layers: no strip, whatever the room
-    draw(&a, 200, 50);
-    assert!(thumbs(&a).is_empty());
+    // off until asked for, layers or not
+    assert!(!a.show_strip);
     add_seg(&mut a, dir.path());
+    draw(&a, 200, 50);
+    assert!(thumbs(&a).is_empty(), "off by default");
+    press(&mut a, "u");
+    // no layers: no strip, whatever the room
+    let mut bare = app_with(dir.path());
+    bare.show_strip = true;
+    draw(&bare, 200, 50);
+    assert!(thumbs(&bare).is_empty());
     let text = draw(&a, 200, 50);
     let t = thumbs(&a);
     // the base and the layer, each in every plane, in the panes' order
@@ -1552,6 +1555,7 @@ fn the_layer_strip_shows_each_image_where_there_is_room() {
 fn the_layer_strip_goes_where_it_leaves_the_panes_most() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
+    a.show_strip = true;
     add_seg(&mut a, dir.path());
     let strip = |a: &App, cols: u16, rows: u16| {
         let text = draw(a, cols, rows);
@@ -1584,6 +1588,7 @@ fn a_thumbnail_click_selects_first_then_moves_the_cursor() {
     use voxbox_core::input::MouseButton::Left;
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
+    a.show_strip = true;
     add_seg(&mut a, dir.path());
     press(&mut a, "2");
     draw(&a, 200, 50);
@@ -1680,6 +1685,8 @@ fn the_layer_strip_sends_an_image_per_thumbnail() {
         let buf = term.backend().buffer();
         (0..50).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&p| buf[p].symbol().contains("]1337;File=")).count()
     };
+    assert_eq!(images(&a), 3, "the panes only, until the strip is asked for");
+    press(&mut a, "u");
     assert_eq!(images(&a), 3 + 6, "the panes, then two images in three planes");
     press(&mut a, "u");
     assert_eq!(images(&a), 3);
@@ -1689,6 +1696,7 @@ fn the_layer_strip_sends_an_image_per_thumbnail() {
 fn snapshot_layer_strip() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
+    a.show_strip = true;
     add_seg(&mut a, dir.path());
     insta::assert_snapshot!(draw(&a, 160, 48));
 }
@@ -1697,6 +1705,7 @@ fn snapshot_layer_strip() {
 fn the_layer_strip_labels_select_and_its_border_hides_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
+    a.show_strip = true;
     add_seg(&mut a, dir.path());
     press(&mut a, "2");
     let text = draw(&a, 200, 50);

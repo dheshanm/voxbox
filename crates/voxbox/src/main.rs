@@ -173,7 +173,7 @@ fn run(args: Args) -> Result<()> {
     app.jump_timeout = Duration::from_millis(args.jump_timeout);
     app.fps = args.fps;
     app.show_menu = !args.no_menu;
-    app.show_strip = !args.no_strip;
+    app.show_strip = args.strip;
     app.share = share;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;

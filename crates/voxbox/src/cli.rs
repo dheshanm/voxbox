@@ -117,10 +117,10 @@ pub struct Args {
     #[arg(long)]
     pub no_menu: bool,
 
-    /// Don't show the layer thumbnails (each image of the stack on its own, beside the panes when there is room);
-    /// `u` turns them back on.
+    /// Show the layer thumbnails: each image of the stack on its own, beside the panes when there is room (`u`
+    /// turns them on and off while running).
     #[arg(long)]
-    pub no_strip: bool,
+    pub strip: bool,
 
     /// Append a debug log to this file (stdout belongs to the TUI). Filter with RUST_LOG.
     #[arg(long, value_name = "PATH", value_hint = clap::ValueHint::FilePath)]

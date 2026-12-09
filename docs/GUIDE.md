@@ -70,7 +70,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
 | `--no-mouse` | keep the terminal's own text selection |
-| `--no-strip` | start without the [layer thumbnails](#layer-thumbnails) (`u` while running) |
+| `--strip` | start with the [layer thumbnails](#layer-thumbnails) on (`u` while running) |
 | `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 5000) |
 | `--fps N` | volumes per second when playing through a 4D image with `Space` (default 5; 0.1 to 60, negative to play backward) |
 | `--log PATH` | append a debug log (filter with `RUST_LOG`) |
@@ -424,9 +424,10 @@ the base is.
 
 ### Layer thumbnails
 
-The panes show every layer blended. With layers open, and where the screen has room, a **layer thumbnails** strip
-also shows each image of the stack **on its own**: one labelled group per image (the base and every layer, bottom
-first as in the layers panel), each with a small view of every shown plane through the cursor.
+The panes show every layer blended. Turn on the **layer thumbnails** (`u`, or View ▸ Layer thumbnails; off by
+default) and, with layers open and where the screen has room, a strip also shows each image of the stack **on its
+own**: one labelled group per image (the base and every layer, bottom first as in the layers panel), each with a
+small view of every shown plane through the cursor.
 
 - A layer's thumbnails show it alone over black at **full opacity, even when it is hidden or faded** in the panes,
   so you can see what a mask or map holds without toggling it. The base's show it in its own window and colour map.
@@ -437,8 +438,8 @@ first as in the layers panel), each with a small view of every shown plane throu
   panel.
 - **Click an image's label** to select it (the display keys then act on it). **Click a thumbnail** to select its
   image and focus its plane's pane; once they are current, click or drag in it to move the cursor, as in a pane.
-- `u` (View ▸ Layer thumbnails, or `u hide` on the strip's bottom edge) turns the strip off and on; `--no-strip`
-  starts without it.
+- `u` (View ▸ Layer thumbnails, or `u hide` on the strip's bottom edge) turns the strip on and off; `--strip`
+  starts with it on.
 
 ### The window box
 

@@ -30,8 +30,8 @@ web page, where files you drop are read in the tab and never uploaded.
   `aparc+aseg.mgz` sits on the native T1w by world coordinates.
 - FreeSurfer / FSLeyes lookup tables, outlines, and the label name at the cursor.
 - A layers panel (`L`) to show, hide, reorder and adjust layers, with a window box and histogram for exact values.
-- **Layer thumbnails** (`u`): where the screen has room, a strip beside the blended panes shows each image on its
-  own, in every plane, even the hidden ones.
+- **Layer thumbnails** (`u`, or `--strip`; off by default): where the screen has room, a strip beside the blended
+  panes shows each image on its own, in every plane, even the hidden ones.
 
 **4D and diffusion**
 - **Time series at the cursor**: the voxel's signal across volumes, with mean, SD and tSNR. Click the plot to jump
@@ -186,7 +186,7 @@ from the keyboard; `--no-menu` hides the bar).
 The mouse works too: click to move the cursor, scroll to step slices, right-drag to adjust the window (or click it in
 the header for the window box), double-click a pane to zoom. Every key hint in the footer, the layers panel and the file picker is a button, and the picker browses
 with clicks and double-clicks, so voxbox can be used without the keyboard. Start-up
-options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--no-strip`, `--jump-timeout MS`, `--fps N`
+options: `--at X,Y,Z` (mm) or `--at vox:I,J,K` (slices), `--vol N`, `--window LO,HI`, `--cmap`, `--overlay`, `--labels`, `--smooth`, `--radiological`, `--snapshot`, `--graphics`, `--no-mouse`, `--no-menu`, `--strip`, `--jump-timeout MS`, `--fps N`
 (`voxbox --help` for all).
 
 **[User guide →](https://github.com/dheshanm/voxbox/blob/master/docs/GUIDE.md)** every key, the zoom view, the metadata panels, how orientation and windowing work,

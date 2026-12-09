@@ -592,7 +592,8 @@ pub struct App {
     pub browse_dir: Option<PathBuf>,
     /// Time-series plot under the image for 4D files (`t` toggles).
     pub show_ts: bool,
-    /// The layer strip beside the panes: each image of the stack on its own, where there is room (`u` toggles).
+    /// The layer strip beside the panes: each image of the stack on its own, where there is room. Off until asked
+    /// for (`u` toggles, `--strip` starts with it).
     pub show_strip: bool,
     drag: Option<Drag>,
     /// Where the mouse pointer is (for hover highlights), when the terminal reports motion.
@@ -704,7 +705,7 @@ impl App {
             next_list_id: 0,
             browse_dir: None,
             show_ts: true,
-            show_strip: true,
+            show_strip: false,
             drag: None,
             hover: None,
             last_click: None,
