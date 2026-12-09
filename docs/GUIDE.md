@@ -70,6 +70,7 @@ Open the viewer where you want to look, instead of stepping there:
 | `--color MODE` | `auto` (default), `truecolor` or `256`, for half blocks |
 | `--cell-aspect R` | font cell height / width for half blocks (default 2) |
 | `--no-mouse` | keep the terminal's own text selection |
+| `--no-strip` | start without the [layer thumbnails](#layer-thumbnails) (`u` while running) |
 | `--jump-timeout MS` | how long jump mode (`'`) waits for the next label after a pick (default 5000) |
 | `--fps N` | volumes per second when playing through a 4D image with `Space` (default 5; 0.1 to 60, negative to play backward) |
 | `--log PATH` | append a debug log (filter with `RUST_LOG`) |
@@ -421,6 +422,24 @@ Overlays are nearest-neighbour (trilinear with `s`) and label maps always neares
 resolution, so a fine label map stays sharp over a coarse base. A layer on exactly the base's grid is sampled the way
 the base is.
 
+### Layer thumbnails
+
+The panes show every layer blended. With layers open, and where the screen has room, a **layer thumbnails** strip
+also shows each image of the stack **on its own**: one labelled group per image (the base and every layer, bottom
+first as in the layers panel), each with a small view of every shown plane through the cursor.
+
+- A layer's thumbnails show it alone over black at **full opacity, even when it is hidden or faded** in the panes,
+  so you can see what a mask or map holds without toggling it. The base's show it in its own window and colour map.
+  A hidden image's label reads `○ 2 mask · hidden`; the selected image's label is highlighted.
+- **Where it goes:** along the bottom, or down the right side, whichever leaves the panes more image. It appears only
+  when its thumbnails are big enough to read and the panes keep most of their size: not on a small terminal, and
+  not in the zoom view or the lightbox. With the layers panel open it goes along the bottom, under the panes and the
+  panel.
+- **Click an image's label** to select it (the display keys then act on it), or **a thumbnail** to select it and
+  also put the cursor where you clicked, as a click in its pane would.
+- `u` (View ▸ Layer thumbnails, or `u hide` on the strip's bottom edge) turns the strip off and on; `--no-strip`
+  starts without it.
+
 ### The window box
 
 Under the layers panel, the **window box** adjusts the selected image's window finely or to exact values. It opens
@@ -502,7 +521,8 @@ A label map has no window: the box says so.
 - **Menubar.** The app's name, the menus, and on the right how the terminal draws the panes (`kitty`, `iTerm2`,
   `sixel` or `half-blocks`). With `--no-menu` the name and the renderer go back to the header line.
 - **Layout.** voxbox picks a row, column or 2×2 grid (with an info cell) for the panes, whichever shows the most
-  image.
+  image. With layers open, the [layer thumbnails](#layer-thumbnails) take a strip along the bottom or the right
+  first, when there is room for them.
 
 ## Terminals and image quality
 

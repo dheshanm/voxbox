@@ -94,6 +94,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
             show: Show::Fit,
             overview: None,
             slot: LIGHTBOX_SLOT + i,
+            solo: None,
         };
         if let Some(d) = draw_image(f, app, vol, p, img_r, img, None, &mut jobs) {
             tiles.push((sl, img_r, d.geom));

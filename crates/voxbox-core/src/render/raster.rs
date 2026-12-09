@@ -52,6 +52,15 @@ impl Raster {
     /// Draw the visible layers over the slice, bottom first, blended by their opacity. Only pixels on the slice
     /// are touched: outside it stays background. `th` is the label outline thickness in pixels.
     pub fn composite(&mut self, o: &Overlay, th: i64) {
+        if o.solo {
+            for p in self.px.iter_mut().flatten() {
+                *p = [0, 0, 0];
+            }
+            for layer in o.layers {
+                self.blend_layer(o, layer, 1.0, th);
+            }
+            return;
+        }
         let bs = o.base_style;
         let below = bs.below.min(o.layers.len());
         if bs.is_plain() {
@@ -79,15 +88,19 @@ impl Raster {
     fn blend_layers(&mut self, o: &Overlay, layers: &[crate::render::layer::Layer], th: i64) {
         for layer in layers.iter().filter(|l| l.visible) {
             let a = layer.style.opacity();
-            if a <= 0.0 {
-                continue;
+            if a > 0.0 {
+                self.blend_layer(o, layer, a, th);
             }
-            let vals = sample_canvas(o, layer, self.region, self.cw, self.ch);
-            let cols = colorize(layer, &vals, self.cw, self.ch, th);
-            for (p, c) in self.px.iter_mut().zip(cols) {
-                if let (Some(p), Some(c)) = (p.as_mut(), c) {
-                    *p = blend(*p, c, a);
-                }
+        }
+    }
+
+    /// One layer over the raster at opacity `a`.
+    fn blend_layer(&mut self, o: &Overlay, layer: &crate::render::layer::Layer, a: f32, th: i64) {
+        let vals = sample_canvas(o, layer, self.region, self.cw, self.ch);
+        let cols = colorize(layer, &vals, self.cw, self.ch, th);
+        for (p, c) in self.px.iter_mut().zip(cols) {
+            if let (Some(p), Some(c)) = (p.as_mut(), c) {
+                *p = blend(*p, c, a);
             }
         }
     }

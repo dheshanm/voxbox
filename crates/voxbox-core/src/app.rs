@@ -115,6 +115,11 @@ pub struct Hits {
     pub shown: Vec<(Plane, Frame, Region)>,
     /// Jump mode's magnifier, when open: its whole rectangle and its image geometry (of the jump plane).
     pub jump_mag: Option<(Rect, ImageGeom)>,
+    /// The layer strip's thumbnails: the layer selection each shows (0: the base), its plane, its image's cells and
+    /// geometry.
+    pub strip: Vec<(usize, Plane, Rect, ImageGeom)>,
+    /// The layer strip's labels, over each image's thumbnails: (layer selection, where).
+    pub strip_labels: Vec<(usize, Rect)>,
     /// The lightbox's tiles in order: the slice each shows (along the active plane's normal), its image's cells and
     /// geometry; and how many columns they are in.
     pub tiles: Vec<(usize, Rect, ImageGeom)>,
@@ -167,6 +172,7 @@ impl Hits {
             .chain(self.keys.iter().map(|k| k.0))
             .chain(self.picker_crumbs.iter().map(|c| c.1))
             .chain(self.layer_dots.iter().map(|d| d.1))
+            .chain(self.strip_labels.iter().map(|l| l.1))
             .chain(self.win.iter().flat_map(|w| w.fields.iter().map(|f| f.1)))
             .chain(self.header_window)
             .find(|r| r.contains(pos))
@@ -571,6 +577,8 @@ pub struct App {
     pub browse_dir: Option<PathBuf>,
     /// Time-series plot under the image for 4D files (`t` toggles).
     pub show_ts: bool,
+    /// The layer strip beside the panes: each image of the stack on its own, where there is room (`u` toggles).
+    pub show_strip: bool,
     drag: Option<Drag>,
     /// Where the mouse pointer is (for hover highlights), when the terminal reports motion.
     pub hover: Option<(u16, u16)>,
@@ -681,6 +689,7 @@ impl App {
             next_list_id: 0,
             browse_dir: None,
             show_ts: true,
+            show_strip: true,
             drag: None,
             hover: None,
             last_click: None,
@@ -800,6 +809,10 @@ impl App {
         match r.and_then(|v| ll.spec.build(v, self.freesurfer_lut.as_deref())) {
             Ok(layer) => {
                 self.layers.push(layer);
+                // the layer strip gains a group (or appears): the panes move, images must be sent again
+                if self.show_strip {
+                    self.clear = self.graphics().is_some();
+                }
                 if ll.select {
                     self.sel = self.layers.len();
                 }
@@ -937,6 +950,9 @@ impl App {
                 if let Some(i) = overlay {
                     self.layers.remove(i);
                     self.sel = self.layers.sel_at(row.min(self.layers.rows() - 1));
+                    if self.show_strip {
+                        self.clear = self.graphics().is_some();
+                    }
                 }
             }
             _ => return false,
@@ -2853,7 +2869,7 @@ impl App {
             Forward => self.play.is_some() && self.fps < play_max(),
             Backward => self.play.is_some() && self.fps > -play_max(),
             Sidecar => self.vol.as_ref().is_some_and(|v| v.sidecar.is_some()),
-            ToggleLayers => vol && !self.layers.is_empty(),
+            ToggleLayers | LayerStrip => vol && !self.layers.is_empty(),
             _ => vol,
         }
     }
@@ -2867,6 +2883,7 @@ impl App {
             Crosshair => self.crosshair,
             PlaneColors => self.plane_colors,
             TimeSeries => self.show_ts,
+            LayerStrip => self.show_strip,
             Graphics => self.use_gfx,
             Smooth => self.smooth,
             Radiological => self.radiological,
@@ -2940,6 +2957,19 @@ impl App {
                 self.show_ts = !self.show_ts;
                 // the panes change size: images must be sent again
                 self.clear = self.graphics().is_some();
+            }
+            LayerStrip => {
+                self.show_strip = !self.show_strip;
+                self.clear = self.graphics().is_some();
+                // the strip only shows where it fits: say so, so turning it on with nothing appearing isn't a puzzle
+                self.notify(
+                    match (self.show_strip, self.layers.is_empty()) {
+                        (false, _) => "layer thumbnails off (u: on)",
+                        (true, true) => "layer thumbnails on: shown once a layer is added (a)",
+                        (true, false) => "layer thumbnails on: each image on its own, where there is room",
+                    },
+                    false,
+                );
             }
             Graphics => {
                 self.use_gfx = !self.use_gfx;
@@ -3122,6 +3152,18 @@ impl App {
     }
 
     /// Pane (and its image geometry) under a cell.
+    /// The image whose layer strip label is under (col, row), as a layer selection.
+    fn strip_label_at(&self, col: u16, row: u16) -> Option<usize> {
+        let hits = self.hits.borrow();
+        hits.strip_labels.iter().find(|(_, r)| r.contains((col, row).into())).map(|l| l.0)
+    }
+
+    /// The layer strip thumbnail under (col, row): the image it shows (a layer selection), its plane and geometry.
+    fn strip_at(&self, col: u16, row: u16) -> Option<(usize, Plane, ImageGeom)> {
+        let hits = self.hits.borrow();
+        hits.strip.iter().find(|(_, _, r, _)| r.contains((col, row).into())).map(|(s, p, _, g)| (*s, *p, *g))
+    }
+
     fn pane_at(&self, col: u16, row: u16) -> Option<(Plane, Option<ImageGeom>)> {
         let hits = self.hits.borrow();
         hits.panes.iter().find(|(_, r, _)| r.contains((col, row).into())).map(|(p, _, g)| (*p, *g))
@@ -3444,6 +3486,15 @@ impl App {
                     }
                     self.meta_focus = true;
                     self.set_win_focus(false);
+                } else if let Some(sel) = self.strip_label_at(col, row) {
+                    // a layer strip label: select that image (the display keys act on it)
+                    self.sel = sel;
+                } else if let Some((sel, p, g)) = self.strip_at(col, row) {
+                    // a layer thumbnail: select that image (the display keys act on it), and move the cursor there
+                    // as a click in its pane would
+                    self.sel = sel;
+                    self.focus(p);
+                    self.point(p, g, col, row);
                 } else if let Some((p, g)) = self.pane_at(col, row) {
                     self.focus(p);
                     if let Some(g) = g {

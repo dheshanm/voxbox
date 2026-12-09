@@ -67,6 +67,7 @@ fn main() {
     app.start = args.startup();
     app.cmap = args.cmap;
     app.show_menu = !args.no_menu;
+    app.show_strip = !args.no_strip;
     app.smooth = args.smooth;
     app.radiological = args.radiological;
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {

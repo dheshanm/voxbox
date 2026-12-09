@@ -62,6 +62,7 @@ struct Key {
     jump: Option<([u64; 4], bool)>,
     /// `Layers::generation`: any change to the layers redraws.
     layers: u64,
+    solo: Option<Solo>,
 }
 
 /// Where the images go.
@@ -185,6 +186,10 @@ pub const JUMP_SLOT: usize = 6;
 
 /// The slot of the lightbox's first tile; tile `i` is `LIGHTBOX_SLOT + i`.
 pub const LIGHTBOX_SLOT: usize = SLOTS;
+
+/// The slot of the layer strip's first thumbnail (`ui::strip`); thumbnail `i` is `STRIP_SLOT + i`. The same slots
+/// as the lightbox's tiles: the strip is only drawn beside the panes, never with the lightbox.
+pub const STRIP_SLOT: usize = SLOTS;
 
 /// The slot of voxbox's mark (`ui::logo`), a picture: past any lightbox tile.
 pub const LOGO_SLOT: usize = usize::MAX;
@@ -314,6 +319,48 @@ pub fn to_image(r: &Raster) -> RgbImage {
     img
 }
 
+/// One image of a stack shown on its own (a layer strip thumbnail), at full opacity whether hidden or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Solo {
+    /// The base image, in its window and colour map.
+    Base,
+    /// `Layers::list()[i]`, over black.
+    Layer(usize),
+}
+
+impl Solo {
+    /// The image a layers-panel selection names (0: the base, i: `list[i - 1]`).
+    pub fn of_sel(sel: usize) -> Solo {
+        match sel {
+            0 => Solo::Base,
+            s => Solo::Layer(s - 1),
+        }
+    }
+}
+
+/// The overlay a view of `plane` at `cursor` draws: the whole stack (None when it is just the plain base), or with
+/// `solo` one image of it alone.
+#[allow(clippy::too_many_arguments)]
+pub fn overlay<'a>(
+    base: &'a Volume,
+    layers: &'a [Layer],
+    base_style: BaseStyle,
+    solo: Option<Solo>,
+    plane: Plane,
+    cursor: [usize; 3],
+    t: usize,
+    radiological: bool,
+    smooth: bool,
+) -> Option<Overlay<'a>> {
+    let (layers, base_style, solo) = match solo {
+        None if layers.is_empty() && base_style.is_plain() => return None,
+        None => (layers, base_style, false),
+        Some(Solo::Base) => return None,
+        Some(Solo::Layer(i)) => (std::slice::from_ref(layers.get(i)?), base_style, true),
+    };
+    Some(Overlay { base, layers, base_style, plane, cursor, t, radiological, smooth, solo })
+}
+
 /// One image to draw: where (cells), its canvas (pixels, exactly `rect` × font size), which slice region it shows,
 /// and the display state.
 pub struct Job<'a> {
@@ -339,6 +386,8 @@ pub struct Job<'a> {
     pub layers: &'a [Layer],
     pub layers_gen: u64,
     pub base_style: BaseStyle,
+    /// Show one image of the stack alone (`Solo`) instead of all of it.
+    pub solo: Option<Solo>,
 }
 
 impl Gfx {
@@ -444,6 +493,7 @@ impl Gfx {
             smooth: j.smooth,
             jump: j.jump.map(|m| (m.grid.region.bits(), m.labels)),
             layers: j.layers_gen,
+            solo: j.solo,
         }
     }
 
@@ -451,16 +501,7 @@ impl Gfx {
     fn render(j: &Job, font_w: u16) -> RgbImage {
         let s = slice::extract(j.vol, j.plane, j.cursor, j.t, j.radiological);
         let cur = j.crosshair.then(|| j.plane.cursor_xy(j.vol.canon.dims, j.cursor, j.radiological));
-        let overlay = (!j.layers.is_empty() || !j.base_style.is_plain()).then_some(Overlay {
-            base: j.vol,
-            layers: j.layers,
-            base_style: j.base_style,
-            plane: j.plane,
-            cursor: j.cursor,
-            t: j.t,
-            radiological: j.radiological,
-            smooth: j.smooth,
-        });
+        let overlay = overlay(j.vol, j.layers, j.base_style, j.solo, j.plane, j.cursor, j.t, j.radiological, j.smooth);
         let look = Look { window: j.window, cmap: j.cmap, smooth: j.smooth };
         let cross_colors = Some(j.cmap.cross_colors(j.plane, j.plane_colors));
         let marks = Marks { cursor: cur, cross_colors, overview: j.overview, jump: j.jump };

@@ -231,7 +231,7 @@ for the server (`cargo test -p voxbox-server`; `scripts/build-server.sh` for a b
 | `crates/voxbox-core/src/input.rs` | key and mouse events, as the app takes them (each host converts its own) |
 | `crates/voxbox-core/src/action.rs` | the global actions shared by keys and the menubar (`Action`, `Action::from_key`) and the menus' contents (`MENUS`) |
 | `crates/voxbox-core/src/app.rs` | app state and key / mouse handling (no drawing, no I/O); `App::act` carries out an `Action` |
-| `crates/voxbox-core/src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), file picker (`picker.rs`), menubar and menus (`menu.rs`), theme |
+| `crates/voxbox-core/src/ui/` | ratatui drawing: pane grid (`panes.rs`), zoom view (`zoom.rs`), metadata panel (`meta.rs`), time-series plot (`timeseries.rs`) and gradients strip (`gradients.rs`), layers panel (`layers.rs`), layer thumbnails strip (`strip.rs`), file picker (`picker.rs`), menubar and menus (`menu.rs`), theme |
 | `crates/voxbox-core/src/dump.rs`, `snapshot.rs` | `--dump` output (text and `--json`); snapshots as PNG images |
 | `crates/voxbox/src/main.rs` | the terminal app's main loop |
 | `crates/voxbox/src/cli.rs` | command-line options and their parsers (shared by `main.rs`, the tests and `peek`) |

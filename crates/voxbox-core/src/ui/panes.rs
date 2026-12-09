@@ -11,11 +11,10 @@ use crate::app::{App, ImageGeom, Jump};
 use crate::render::Plane;
 use crate::render::cmap;
 use crate::render::fit::Fit;
-use crate::render::gfx::{JUMP_SLOT, Job, place, slot};
+use crate::render::gfx::{JUMP_SLOT, Job, Solo, overlay, place, slot};
 use crate::render::glyphs;
 use crate::render::halfblock::SliceView;
 use crate::render::jump::{self, JumpGrid, JumpMark};
-use crate::render::layer::Overlay;
 use crate::render::slice;
 use crate::render::view::{Frame as ViewFrame, Region};
 use crate::vol::Volume;
@@ -36,6 +35,11 @@ fn score(vol: &Volume, p: Plane, r: Rect, cell_aspect: f64) -> usize {
     let c = &vol.canon;
     let i = inner(r);
     Fit::new(c.dims[ax], c.dims[ay], c.spacing[ax], c.spacing[ay], i.width, i.height, cell_aspect).area()
+}
+
+/// Displayed pixels of every pane of an arrangement (more is better).
+pub fn score_of(app: &App, vol: &Volume, arr: &Arrangement) -> usize {
+    arr.panes.iter().map(|(p, r)| score(vol, *p, *r, app.cell_aspect)).sum()
 }
 
 pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
@@ -191,7 +195,7 @@ pub fn draw_view<'a>(
     if i.width == 0 || i.height == 0 {
         return None;
     }
-    let img = Img { pos: app.cursor, crosshair: app.crosshair, letters: true, show, overview, slot };
+    let img = Img { pos: app.cursor, crosshair: app.crosshair, letters: true, show, overview, slot, solo: None };
     let drawn = draw_image(f, app, vol, p, i, img, jump, jobs)?;
     let gfx = view_gfx(f, app, i).is_some();
     letters(f, app, p, i);
@@ -285,6 +289,8 @@ pub struct Img {
     pub overview: Option<Region>,
     /// The terminal image's cache slot.
     pub slot: usize,
+    /// One image of the stack alone (the layer strip), instead of all of it.
+    pub solo: Option<Solo>,
 }
 
 /// Draw a slice into `i`: half blocks right away, or a protocol-image job, fitted or zoomed as `img.show` says.
@@ -363,6 +369,7 @@ pub fn draw_image<'a>(
             layers: app.layers.list(),
             layers_gen: app.layers.generation(),
             base_style: app.layers.base(),
+            solo: img.solo,
         });
     } else {
         let s = slice::extract(vol, p, img.pos, app.t, app.radiological);
@@ -377,16 +384,17 @@ pub fn draw_image<'a>(
             crosshair,
             cross_colors: app.cmap.cross_colors(p, app.plane_colors),
             overview: img.overview,
-            overlay: (!app.layers.is_empty() || !app.layers.base().is_plain()).then_some(Overlay {
-                base: vol,
-                layers: app.layers.list(),
-                base_style: app.layers.base(),
-                plane: p,
-                cursor: img.pos,
-                t: app.t,
-                radiological: app.radiological,
-                smooth: app.smooth,
-            }),
+            overlay: overlay(
+                vol,
+                app.layers.list(),
+                app.layers.base(),
+                img.solo,
+                p,
+                img.pos,
+                app.t,
+                app.radiological,
+                app.smooth,
+            ),
             jump,
         };
         f.render_widget(view, rect);

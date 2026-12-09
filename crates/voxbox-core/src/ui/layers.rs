@@ -226,7 +226,7 @@ fn highlight(spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
 }
 
 /// A file name without its image extension (`sub-01_T1w`), for the stack rows.
-fn stem(path: &std::path::Path) -> String {
+pub(super) fn stem(path: &std::path::Path) -> String {
     crate::vol::sidecar::stem(path)
         .or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_default()
@@ -243,7 +243,7 @@ fn folder_of(path: &std::path::Path) -> String {
 }
 
 /// `s` cut to `w` columns in the middle, keeping both ends (`sub-01_ses-1…run-1_dwi`: subject and suffix).
-fn middle(s: &str, w: usize) -> String {
+pub(super) fn middle(s: &str, w: usize) -> String {
     let n = s.chars().count();
     if n <= w {
         return s.to_string();

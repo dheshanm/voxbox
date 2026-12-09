@@ -582,6 +582,9 @@ pub struct Overlay<'a> {
     pub t: usize,
     pub radiological: bool,
     pub smooth: bool,
+    /// Draw `layers` alone over black, each at full opacity whether hidden or not (a layer's own thumbnail), instead
+    /// of over the base as the stack says.
+    pub solo: bool,
 }
 
 /// Base canonical (continuous, voxel centres at integers) → layer canonical, or None if not invertible.

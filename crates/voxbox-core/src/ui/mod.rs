@@ -9,6 +9,7 @@ pub mod menu;
 pub mod meta;
 pub mod panes;
 pub mod picker;
+pub mod strip;
 pub mod theme;
 pub mod timeseries;
 pub mod window;
@@ -68,6 +69,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         h.jump_mag = None;
         // set again when the lightbox is drawn
         h.tiles.clear();
+        // set again when the layer strip is drawn
+        h.strip.clear();
+        h.strip_labels.clear();
         h.picker_rows.clear();
         h.picker_crumbs.clear();
         h.layer_dots.clear();
@@ -91,7 +95,9 @@ pub fn draw(f: &mut Frame, app: &App) {
             if app.meta == Some(crate::app::Meta::Layers) && body.width >= 60 {
                 // the layers panel: a slim column only as tall as its content, beside the images; the time series
                 // runs under both
+                // the layer strip under the images and the panel, never between them
                 let top = plots_draw(f, app, v, body);
+                let top = strip::take(f, app, v, top, &[strip::Side::Bottom]);
                 // three planes in a 2×2 grid leave a cell spare: the panel takes it (instead of the info box), so the
                 // images keep the whole width. Taken whenever the grid would show beside a slim column too: across
                 // the whole width its cells are only bigger. Otherwise a slim column beside the images.
@@ -280,9 +286,11 @@ fn textwrap_words(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it.
+/// The image area: the zoom view, or the pane grid; for 4D files with the time-series plot under it, and with layers
+/// open the layer strip under or beside the panes where there is room.
 fn body_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
     let r = plots_draw(f, app, v, r);
+    let r = strip::take(f, app, v, r, &[strip::Side::Bottom, strip::Side::Right]);
     images_draw(f, app, v, r);
 }
 
@@ -744,7 +752,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("x  X", "hide this pane / show all"),
             ("#  P", "crosshair · plane colours"),
-            ("m", "lightbox: many slices at once"),
+            ("m  u", "lightbox · layer thumbnails"),
         ],
     ),
     (

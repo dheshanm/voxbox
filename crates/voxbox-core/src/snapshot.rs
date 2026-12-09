@@ -348,6 +348,7 @@ fn overlay<'a>(
         t: app.t,
         radiological,
         smooth: app.smooth,
+        solo: false,
     })
 }
 

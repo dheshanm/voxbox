@@ -57,7 +57,17 @@ fn overlay<'a>(
     rad: bool,
     smooth: bool,
 ) -> Overlay<'a> {
-    Overlay { base, layers, base_style: BaseStyle::default(), plane, cursor, t: 0, radiological: rad, smooth }
+    Overlay {
+        base,
+        layers,
+        base_style: BaseStyle::default(),
+        plane,
+        cursor,
+        t: 0,
+        radiological: rad,
+        smooth,
+        solo: false,
+    }
 }
 
 /// The base slice painted alone and with `layers` over it, over `region` on a `cw`×`ch` canvas.
@@ -456,6 +466,7 @@ fn footer_label_matches_what_is_drawn_under_the_cursor() {
             t: 0,
             radiological: false,
             smooth: false,
+            solo: false,
         };
         let (cx, cy) = plane.cursor_xy(base.canon.dims, c, false);
         let w = Window { lo: base.range.0, hi: base.range.1 };
@@ -577,6 +588,8 @@ fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
 fn toggling_a_layer_redraws_the_images() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
+    // the panes' images only (the layer strip has tests of its own)
+    a.show_strip = false;
     let mut picker = ratatui_image::picker::Picker::halfblocks();
     picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
     a.set_gfx(Some(voxbox::term::gfx(picker)), None);
@@ -789,8 +802,17 @@ fn styled(
     let s = slice::extract(base, Plane::Axial, cursor, 0, false);
     let win = Window { lo: base.range.0, hi: base.range.1 };
     let plain = paint(&s, canvas, region, win, Colormap::Gray, false, None, None, 10);
-    let o =
-        Overlay { base, layers, base_style: bs, plane: Plane::Axial, cursor, t: 0, radiological: false, smooth: false };
+    let o = Overlay {
+        base,
+        layers,
+        base_style: bs,
+        plane: Plane::Axial,
+        cursor,
+        t: 0,
+        radiological: false,
+        smooth: false,
+        solo: false,
+    };
     let look = Look { window: win, cmap: Colormap::Gray, smooth: false };
     (plain, paint_with(&s, canvas, region, look, Marks::default(), Some(&o), 10))
 }
@@ -1301,6 +1323,8 @@ fn the_key_grid_gives_way_on_a_short_terminal_and_messages_wrap() {
 fn the_layers_panel_takes_the_spare_grid_cell() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
+    // the grid as it is without the layer strip under it
+    a.show_strip = false;
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 6, 0.0, 0.0), Kind::Scalar), true);
     press(&mut a, "L");
     let text = draw(&a, 120, 60);
@@ -1395,4 +1419,214 @@ fn the_layers_panel_keys_and_dots_are_buttons() {
     click(&mut a, dot.x + 1, dot.y);
     assert_eq!(a.sel, 0);
     assert!(!a.layers.base().visible);
+}
+
+// The layer strip: each image of the stack on its own, beside the panes where there is room.
+
+/// Add a label layer on the base's grid, for the strip tests.
+fn add_seg(a: &mut App, dir: &Path) {
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let seg = synth::write(&dir.join("seg.nii"), &Spec::new([24, 28, 26, 1], DType::U8, aff), |i, j, _, _| {
+        ((i / 3 + j / 3) % 4) as f64
+    })
+    .unwrap();
+    load_layer(a, LayerSpec::new(seg, Kind::Labels), false);
+}
+
+/// The strip's thumbnails as last drawn: (layer selection, plane, cells).
+fn thumbs(a: &App) -> Vec<(usize, Plane, ratatui::layout::Rect)> {
+    a.hits.borrow().strip.iter().map(|(s, p, r, _)| (*s, *p, *r)).collect()
+}
+
+#[test]
+fn the_layer_strip_shows_each_image_where_there_is_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    // no layers: no strip, whatever the room
+    draw(&a, 200, 50);
+    assert!(thumbs(&a).is_empty());
+    add_seg(&mut a, dir.path());
+    let text = draw(&a, 200, 50);
+    let t = thumbs(&a);
+    // the base and the layer, each in every plane, in the panes' order
+    let want: Vec<(usize, Plane)> =
+        [0, 1].into_iter().flat_map(|s| Plane::ALL.into_iter().map(move |p| (s, p))).collect();
+    assert_eq!(t.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), want, "{text}");
+    assert!(text.contains("layer thumbnails") && text.contains("● 2 seg"), "{text}");
+    // clear of the panes, and every thumbnail big enough to read
+    let panes: Vec<_> = a.hits.borrow().panes.iter().map(|p| p.1).collect();
+    assert_eq!(panes.len(), 3);
+    for (_, _, r) in &t {
+        assert!(panes.iter().all(|p| !p.intersects(*r)), "{r:?} over a pane\n{text}");
+        assert!(r.width >= voxbox_core::ui::strip::MIN_THUMB_W && r.height >= voxbox_core::ui::strip::MIN_THUMB_H);
+    }
+    // a hidden layer keeps its thumbnail, marked hidden
+    press(&mut a, "V");
+    let text = draw(&a, 200, 50);
+    assert_eq!(thumbs(&a).len(), 6);
+    assert!(text.contains("○ 2 seg · hidden"), "{text}");
+    press(&mut a, "V");
+    // `u` takes it away, and the panes get the room back
+    let before = panes[0];
+    press(&mut a, "u");
+    draw(&a, 200, 50);
+    assert!(thumbs(&a).is_empty());
+    let after = a.hits.borrow().panes[0].1;
+    assert!(after.height > before.height, "{before:?} → {after:?}");
+    press(&mut a, "u");
+    draw(&a, 200, 50);
+    assert_eq!(thumbs(&a).len(), 6);
+    // not in the zoom view or the lightbox, and not where the panes would be left too small
+    for k in ["z", "m"] {
+        press(&mut a, k);
+        draw(&a, 200, 50);
+        assert!(thumbs(&a).is_empty(), "{k}");
+        press(&mut a, "Esc");
+    }
+    draw(&a, 80, 24);
+    assert!(thumbs(&a).is_empty());
+    // a hidden pane has no thumbnails either
+    press(&mut a, "x");
+    draw(&a, 200, 50);
+    assert_eq!(thumbs(&a).len(), 4);
+}
+
+#[test]
+fn the_layer_strip_goes_where_it_leaves_the_panes_most() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    add_seg(&mut a, dir.path());
+    let strip = |a: &App, cols: u16, rows: u16| {
+        let text = draw(a, cols, rows);
+        let t = thumbs(a);
+        assert!(!t.is_empty(), "{cols}×{rows}\n{text}");
+        let panes = a.hits.borrow().panes.iter().map(|p| p.1).reduce(|x, y| x.union(y)).unwrap();
+        (t.iter().map(|x| x.2).reduce(|x, y| x.union(y)).unwrap(), panes)
+    };
+    // wide and short: down the right side
+    let (s, p) = strip(&a, 240, 40);
+    assert!(s.x >= p.right(), "{s:?} right of {p:?}");
+    // tall enough: along the bottom
+    let (s, p) = strip(&a, 160, 60);
+    assert!(s.y >= p.bottom(), "{s:?} under {p:?}");
+    // with the layers panel open, only along the bottom (never between the panes and the panel)
+    press(&mut a, "L");
+    let text = draw(&a, 240, 60);
+    let t = thumbs(&a);
+    let panel = a.hits.borrow().panel.unwrap();
+    assert!(!t.is_empty(), "{text}");
+    assert!(t.iter().all(|x| x.2.y >= panel.bottom()), "{text}");
+}
+
+#[test]
+fn clicking_a_layer_thumbnail_selects_it_and_moves_the_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    add_seg(&mut a, dir.path());
+    press(&mut a, "2");
+    draw(&a, 200, 50);
+    assert_eq!(a.sel, 0);
+    let (_, _, r) = thumbs(&a).into_iter().find(|t| t.0 == 1 && t.1 == Plane::Axial).unwrap();
+    let start = a.cursor;
+    click(&mut a, r.x + 1, r.y + 1);
+    assert_eq!(a.sel, 1, "the layer is selected");
+    assert_eq!(a.active, Plane::Axial, "its plane is focused");
+    let n = Plane::Axial.normal();
+    assert_eq!(a.cursor[n], start[n], "the same slice");
+    assert_ne!(a.cursor, start, "the cursor moved to the click");
+}
+
+#[test]
+fn a_thumbnail_shows_its_layer_alone_at_full_strength() {
+    let dir = tempfile::tempdir().unwrap();
+    let aff = synth::diag([20, 20, 20], [2.0; 3]);
+    let base = write(dir.path(), "t1.nii", [20, 20, 20], DType::I16, aff, |i, j, k| (50 + i * 5 + j + k) as f64);
+    let lab =
+        |name: &str| write(dir.path(), name, [20, 20, 20], DType::U8, aff, |i, _, _| if i < 10 { 7.0 } else { 0.0 });
+    // in the panes: hidden and faded
+    let mut faint = Layer::labels(lab("a.nii"), Lut::default());
+    faint.style.set_opacity(0.3);
+    faint.visible = false;
+    // the same layer opaque, over a hidden base
+    let mut full = Layer::labels(lab("b.nii"), Lut::default());
+    full.style.set_opacity(1.0);
+    let hidden = BaseStyle { visible: false, ..BaseStyle::default() };
+    let region = Region { x0: 0.0, x1: 20.0, y0: 0.0, y1: 20.0 };
+    let (_, want) = styled(&base, std::slice::from_ref(&full), hidden, region, (60, 60));
+
+    use voxbox_core::render::gfx::{Solo, overlay};
+    let cursor = [10, 10, 10];
+    let layers = [faint];
+    let s = slice::extract(&base, Plane::Axial, cursor, 0, false);
+    let win = Window { lo: base.range.0, hi: base.range.1 };
+    let look = Look { window: win, cmap: Colormap::Gray, smooth: false };
+    let o = |solo| overlay(&base, &layers, BaseStyle::default(), solo, Plane::Axial, cursor, 0, false, false);
+    let got = paint_with(&s, (60, 60), region, look, Marks::default(), o(Some(Solo::Layer(0))).as_ref(), 10);
+    assert!(got == want, "the layer alone over black, opaque though hidden and faded");
+    // and the layer isn't the base: half of it is label 7, half black
+    assert_eq!(got.get_pixel(10, 30).0, Lut::default().color(7));
+    assert_eq!(got.get_pixel(50, 30).0, [0, 0, 0]);
+    // the base's thumbnail is the base as it is without layers; a layer that isn't there draws no overlay
+    assert!(o(Some(Solo::Base)).is_none());
+    assert!(o(Some(Solo::Layer(1))).is_none());
+    assert!(o(None).is_some_and(|o| !o.solo));
+}
+
+#[test]
+fn the_layer_strip_sends_an_image_per_thumbnail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
+    a.set_gfx(Some(voxbox::term::gfx(picker)), None);
+    add_seg(&mut a, dir.path());
+    let images = |a: &App| -> usize {
+        let mut term = Terminal::new(TestBackend::new(200, 50)).unwrap();
+        term.draw(|f| voxbox_core::ui::draw(f, a)).unwrap();
+        let buf = term.backend().buffer();
+        (0..50).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&p| buf[p].symbol().contains("]1337;File=")).count()
+    };
+    assert_eq!(images(&a), 3 + 6, "the panes, then two images in three planes");
+    press(&mut a, "u");
+    assert_eq!(images(&a), 3);
+}
+
+#[test]
+fn snapshot_layer_strip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    add_seg(&mut a, dir.path());
+    insta::assert_snapshot!(draw(&a, 160, 48));
+}
+
+#[test]
+fn the_layer_strip_labels_select_and_its_border_hides_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    add_seg(&mut a, dir.path());
+    press(&mut a, "2");
+    let text = draw(&a, 200, 50);
+    assert_eq!(a.sel, 0);
+    // a click on the layer's label selects it, and nothing else changes
+    let label = a.hits.borrow().strip_labels.iter().find(|l| l.0 == 1).unwrap().1;
+    assert!(text.lines().nth(label.y as usize).unwrap().contains("● 2 seg"), "{text}");
+    let (cursor, active) = (a.cursor, a.active);
+    click(&mut a, label.x + 2, label.y);
+    assert_eq!(a.sel, 1, "the label selects its image");
+    assert_eq!((a.cursor, a.active), (cursor, active), "the cursor and the focused pane stay");
+    // and back to the base, by its label
+    draw(&a, 200, 50);
+    let base = a.hits.borrow().strip_labels.iter().find(|l| l.0 == 0).unwrap().1;
+    click(&mut a, base.x + 2, base.y);
+    assert_eq!(a.sel, 0);
+    // `u hide` on the strip's bottom border, a button
+    let text = draw(&a, 200, 50);
+    let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("u hide")).expect(&text);
+    let bottom = thumbs(&a).iter().map(|t| t.2.bottom()).max().unwrap();
+    assert!(y as u16 >= bottom && line.starts_with('╰'), "on the strip's bottom edge\n{text}");
+    let x = line.chars().position(|c| c == 'u').unwrap() as u16;
+    click(&mut a, x, y as u16);
+    assert!(!a.show_strip, "the button hides the strip");
+    draw(&a, 200, 50);
+    assert!(thumbs(&a).is_empty() && a.hits.borrow().strip_labels.is_empty());
 }
