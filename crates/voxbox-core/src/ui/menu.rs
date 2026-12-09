@@ -33,7 +33,7 @@ pub fn title_rects(area: Rect) -> Vec<Rect> {
 /// The open menu's box (in the whole screen `area`), under its title, kept on screen; None when no menu is open.
 /// The panes ask for it before drawing, to keep terminal images out of it.
 pub fn drop_rect(app: &App, area: Rect) -> Option<Rect> {
-    let m = app.menu?;
+    let m = app.panels.menu?;
     let items = MENUS[m.top].1;
     let (lw, kw) = widths(items);
     // border, a blank, the tick, the label, a gap, the key, a blank, border
@@ -73,14 +73,17 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
     let rects = title_rects(r);
     let mut spans = vec![Span::styled(BRAND, theme::heading())];
     for (i, (name, _)) in MENUS.iter().enumerate() {
-        let st =
-            if app.menu.is_some_and(|m| m.top == i) { chosen().add_modifier(Modifier::BOLD) } else { Style::new() };
+        let st = if app.panels.menu.is_some_and(|m| m.top == i) {
+            chosen().add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
         spans.push(Span::styled(format!(" {name} "), st));
     }
     // on the right: how the terminal draws images (about the terminal, not the image), then the keys; the hint goes
     // first when there is no room for both
     let used: u16 = spans.iter().map(|s| s.width() as u16).sum();
-    let hint = if app.menu.is_some() { "↑↓←→ Enter · Esc close " } else { "F10 menu " };
+    let hint = if app.panels.menu.is_some() { "↑↓←→ Enter · Esc close " } else { "F10 menu " };
     let renderer = app.graphics().map_or("half-blocks", |g| g.name());
     let sep = Span::styled(" │ ", Style::new().fg(theme::faint()));
     let right = [
@@ -100,15 +103,15 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
         r,
     );
     // the titles are buttons, also over the picker (not over prompts and boxes that any click closes)
-    let modal = app.goto.is_some() || app.jump.is_some() || app.show_help || app.show_about;
+    let modal = app.modes.goto.is_some() || app.modes.jump.is_some() || app.panels.show_help || app.panels.show_about;
     if !modal {
-        app.hits.borrow_mut().menu_titles = rects.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
+        app.pointer.hits.borrow_mut().menu_titles = rects.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
     }
 }
 
 /// The open menu's box (in the whole screen `area`). While it is open nothing else is a button.
 pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
-    let (Some(m), Some(r)) = (app.menu, drop_rect(app, area)) else { return };
+    let (Some(m), Some(r)) = (app.panels.menu, drop_rect(app, area)) else { return };
     let items = MENUS[m.top].1;
     let (lw, _) = widths(items);
     f.render_widget(Clear, r);
@@ -143,8 +146,8 @@ pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
                     Action::FocusSagittal => Some(crate::render::Plane::Sagittal),
                     _ => None,
                 };
-                let key_st = match plane.filter(|_| app.plane_colors) {
-                    Some(p) => Style::new().fg(theme::axis(p.normal(), app.mode)).add_modifier(Modifier::BOLD),
+                let key_st = match plane.filter(|_| app.display.plane_colors) {
+                    Some(p) => Style::new().fg(theme::axis(p.normal(), app.display.mode)).add_modifier(Modifier::BOLD),
                     None => theme::key(),
                 };
                 let (base, kst) = match (i == m.item && on, on) {
@@ -164,7 +167,7 @@ pub fn dropdown(f: &mut Frame, app: &App, area: Rect) {
         };
         f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
     }
-    let mut h = app.hits.borrow_mut();
+    let mut h = app.pointer.hits.borrow_mut();
     h.keys.clear();
     h.menu_items = rows;
     h.menu_drop = Some(r);

@@ -138,7 +138,7 @@ fn run(args: Args) -> Result<()> {
     start_layers(&mut app);
     // directories for the picker's browser, read in the background
     let start_listing = |app: &mut App| {
-        if let Some((dir, id)) = app.want_listing.take() {
+        if let Some((dir, id)) = app.req.listing.take() {
             tracing::debug!("listing {}", dir.display());
             voxbox_core::load::start_listing(dir, id, tx.clone());
         }
@@ -166,15 +166,15 @@ fn run(args: Args) -> Result<()> {
             .then(|| "for full-resolution images, `voxbox --detect` suggests a terminal".to_string())
     });
     app.set_gfx(g, note);
-    app.smooth = args.smooth;
-    app.radiological = args.radiological;
-    app.cmap = args.cmap;
+    app.display.smooth = args.smooth;
+    app.display.radiological = args.radiological;
+    app.display.cmap = args.cmap;
     app.start = args.startup();
-    app.jump_timeout = Duration::from_millis(args.jump_timeout);
-    app.fps = args.fps;
-    app.show_menu = !args.no_menu;
-    app.show_strip = args.strip;
-    app.share = share;
+    app.modes.jump_timeout = Duration::from_millis(args.jump_timeout);
+    app.playback.fps = args.fps;
+    app.panels.show_menu = !args.no_menu;
+    app.panels.show_strip = args.strip;
+    app.host.share = share;
     if !args.no_mouse {
         execute!(std::io::stdout(), EnableMouseCapture)?;
         let prev = std::panic::take_hook();
@@ -200,13 +200,13 @@ fn run(args: Args) -> Result<()> {
         loop {
             // after a resize: no drawing until the size has been stable for a moment, then one full redraw
             if settle.settled(Instant::now()) {
-                app.clear = true;
+                app.req.clear = true;
             }
             if !settle.pending() {
-                tracing::debug!("frame (full redraw: {})", app.clear);
+                tracing::debug!("frame (full redraw: {})", app.req.clear);
                 voxbox_core::ui::frame(&mut terminal, &mut app)?;
             }
-            let ptick = if app.loading.is_some() || !app.layer_loads.is_empty() { &progress } else { &no_tick };
+            let ptick = if app.loading.is_some() || !app.stack.loads.is_empty() { &progress } else { &no_tick };
             let wake = settle.wait(Instant::now()).map_or_else(never, after);
             // jump mode ends by itself once no key has come for a while
             let jwake = app.jump_wait(Instant::now()).map_or_else(never, after);
@@ -228,17 +228,17 @@ fn run(args: Args) -> Result<()> {
                 handle(&mut app, &mut settle, ev);
             }
             app.tick(Instant::now());
-            if app.quit {
+            if app.req.quit {
                 return Ok(());
             }
             // `Y`: the link, to the terminal's clipboard
-            if let Some(text) = app.want_clipboard.take() {
+            if let Some(text) = app.req.clipboard.take() {
                 use std::io::Write;
                 let mut out = std::io::stdout();
                 let _ = out.write_all(term::osc52(&text).as_bytes()).and_then(|()| out.flush());
             }
             // a path / directory / glob typed in the file picker
-            if let Some(q) = app.expand.take() {
+            if let Some(q) = app.req.expand.take() {
                 let r = voxbox_core::files::expand(&q);
                 app.on_expanded(r);
             }
@@ -317,8 +317,8 @@ fn snapshot_file(args: &Args, f: &Path, printer: Option<&voxbox::print::Printer>
     let stem = snapshot::stem(&vol);
     let mut app = App::new(f.display().to_string(), args.color.mode(), args.cell_aspect.clamp(0.5, 4.0));
     app.start = args.startup();
-    app.cmap = args.cmap;
-    app.smooth = args.smooth;
+    app.display.cmap = args.cmap;
+    app.display.smooth = args.smooth;
     app.set_volume(Box::new(vol));
     for spec in args.overlay.iter().chain(&args.labels) {
         app.add_layer(spec.clone(), false);
@@ -333,9 +333,10 @@ fn snapshot_file(args: &Args, f: &Path, printer: Option<&voxbox::print::Printer>
         }
         let img = snapshot::render(&app, &view).map_err(|e| format!("{}: {e}", f.display()))?;
         match (&spec.out, printer) {
-            (Target::File(t), _) => {
-                snapshot::save(&img, Path::new(&snapshot::fill(t, &stem, spec.plane, view.slice_name(&app), app.t)))?
-            }
+            (Target::File(t), _) => snapshot::save(
+                &img,
+                Path::new(&snapshot::fill(t, &stem, spec.plane, view.slice_name(&app), app.nav.t)),
+            )?,
             (Target::Stdout, Some(p)) => p.print(&img).map_err(|e| e.to_string())?,
             (Target::Stdout, None) => {
                 let mut out = std::io::stdout().lock();

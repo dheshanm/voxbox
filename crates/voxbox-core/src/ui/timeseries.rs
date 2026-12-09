@@ -78,7 +78,7 @@ pub fn title(app: &App, s: &Series, stats: Option<&SeriesStats>) -> Line<'static
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
     let sep = || k(" · ");
     let mut spans = vec![Span::styled(" time series", theme::heading())];
-    if !app.layers.is_empty() {
+    if !app.stack.layers.is_empty() {
         spans.extend([sep(), Span::styled(s.vol.name(), theme::bold())]);
     }
     let Some(c) = s.voxel else {
@@ -168,7 +168,7 @@ pub fn draw(f: &mut Frame, app: &App, s: &Series, r: Rect) {
             }
         }
     }
-    app.hits.borrow_mut().ts = Some(TsHit { panel: r, graph, nt });
+    app.pointer.hits.borrow_mut().ts = Some(TsHit { panel: r, graph, nt });
 }
 
 /// The play button and `t hide`, right-aligned on the plot's bottom border (over whatever else is there, as a
@@ -178,9 +178,9 @@ fn controls(f: &mut Frame, app: &App, r: Rect) {
     if r.width < 4 || r.height < 2 {
         return;
     }
-    let arrow = super::play_arrow(app.fps);
-    let play = match app.play {
-        Some(_) => format!(" ‖ {arrow} {}", super::fps_label(app.fps)),
+    let arrow = super::play_arrow(app.playback.fps);
+    let play = match app.playback.run {
+        Some(_) => format!(" ‖ {arrow} {}", super::fps_label(app.playback.fps)),
         None => format!(" {arrow} play"),
     };
     let (space, t) = (keys::single("Space"), keys::single("t"));
@@ -197,7 +197,7 @@ fn controls(f: &mut Frame, app: &App, r: Rect) {
     let Some(mut x) = r.right().checked_sub(1 + w).filter(|&x| x > r.x) else { return };
     let y = r.bottom() - 1;
     let x0 = x;
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     let spans: Vec<Span> =
         parts.into_iter().map(|(s, st, k)| keys::label(s, st, k, &mut x, y, &mut hits.keys)).collect();
     f.buffer_mut().set_line(x0, y, &Line::from(spans), w);

@@ -51,10 +51,10 @@ fn every_real_image_loads_and_renders() {
                 }
                 let mut app = App::new(f.display().to_string(), ColorMode::TrueColor, 2.0);
                 app.set_volume(Box::new(v));
-                app.t = nt - 1;
+                app.nav.t = nt - 1;
                 let mut term = Terminal::new(TestBackend::new(160, 48)).unwrap();
                 for zoom in [false, true] {
-                    app.zoom = zoom.then_some(app.active);
+                    app.layout.zoom = zoom.then_some(app.nav.active);
                     term.draw(|fr| voxbox_core::ui::draw(fr, &app)).unwrap();
                 }
                 // zoom view: zoom in ×4, pan, step, and check the view stays on the slice
@@ -67,7 +67,7 @@ fn every_real_image_loads_and_renders() {
                 app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
                 app.handle_key(KeyEvent::from(KeyCode::Up));
                 term.draw(|fr| voxbox_core::ui::draw(fr, &app)).unwrap();
-                if let Some(v) = app.hits.borrow().zoom_main {
+                if let Some(v) = app.pointer.hits.borrow().zoom_main {
                     let r = v.region;
                     let (w, h) = (v.frame.w as f64, v.frame.h as f64);
                     let off_x = r.width() < w && (r.x0 < -1e-6 || r.x1 > w + 1e-6);
@@ -78,12 +78,12 @@ fn every_real_image_loads_and_renders() {
                 } else {
                     failures.push(format!("{}: no zoom view drawn", f.display()));
                 }
-                app.zoom = None;
+                app.layout.zoom = None;
                 // and through the image renderer (resample + encode every pane)
                 let mut picker = ratatui_image::picker::Picker::halfblocks();
                 picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
                 app.set_gfx(Some(voxbox::term::gfx(picker)), None);
-                app.zoom = None;
+                app.layout.zoom = None;
                 term.draw(|fr| voxbox_core::ui::draw(fr, &app)).unwrap();
                 let images = (0..48u16)
                     .flat_map(|y| (0..160u16).map(move |x| (x, y)))

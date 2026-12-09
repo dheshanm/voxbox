@@ -93,7 +93,7 @@ pub fn draw(f: &mut Frame, app: &App, v: &Volume, r: Rect) {
     if let Some(c) = app.sel_cmap() {
         block = block.title(Line::styled(format!(" {} ", c.name()), theme::dim()).right_aligned());
     }
-    if let Some(n) = &app.win_edit.note {
+    if let Some(n) = &app.winbox.edit.note {
         block = block.title_bottom(Line::styled(format!(" {n} "), Style::new().fg(theme::crit())));
     }
     let inner = block.inner(r);
@@ -103,7 +103,7 @@ pub fn draw(f: &mut Frame, app: &App, v: &Volume, r: Rect) {
     let Some(win) = app.sel_window() else {
         let msg = "a label map has no window (+ - in the list: opacity)";
         f.render_widget(Paragraph::new(Line::styled(msg, theme::dim())), text);
-        app.hits.borrow_mut().win = Some(hit);
+        app.pointer.hits.borrow_mut().win = Some(hit);
         return;
     };
     if text.height >= 4 && text.width >= 4 {
@@ -119,7 +119,7 @@ pub fn draw(f: &mut Frame, app: &App, v: &Volume, r: Rect) {
     let (line, fields) = fields(app, win, frow, focused);
     f.render_widget(Paragraph::new(line), frow);
     hit.fields = fields;
-    app.hits.borrow_mut().win = Some(hit);
+    app.pointer.hits.borrow_mut().win = Some(hit);
 }
 
 /// The histogram (two rows) and the ramp under it: each column in the colour that value is drawn in, the window's
@@ -147,7 +147,7 @@ fn draw_track(f: &mut Frame, app: &App, hist: Option<&Histogram>, track: &Track,
             Span::styled("·", Style::new().fg(theme::faint()))
         } else {
             let rgb = cmap.rgb(n);
-            let bg = cmap::color(n, cmap, app.mode);
+            let bg = cmap::color(n, cmap, app.display.mode);
             if handle {
                 // black or white, whichever stands out on that colour
                 let lum = 0.299 * rgb[0] as f32 + 0.587 * rgb[1] as f32 + 0.114 * rgb[2] as f32;
@@ -165,7 +165,7 @@ fn draw_track(f: &mut Frame, app: &App, hist: Option<&Histogram>, track: &Track,
 /// The fields row: `lo 120  hi 870  centre 495  width 750`, the selected field bracketed when the box has the
 /// focus (and a value being typed shown in it), and where each field is.
 fn fields(app: &App, win: Window, r: Rect, focused: bool) -> (Line<'static>, Vec<(WinField, Rect)>) {
-    let edit = &app.win_edit;
+    let edit = &app.winbox.edit;
     let value = |fl: WinField| match (&edit.typing, focused && fl == edit.field) {
         (Some(t), true) => format!("{t}▏"),
         _ => num(fl.of(win) as f64),

@@ -186,11 +186,11 @@ fn start() -> Result<(), JsValue> {
     let term = Terminal::new(Grid(backend)).map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     let mut app = App::new(String::new(), ColorMode::TrueColor, f64::from(ch / cw.max(1.0)).clamp(0.5, 4.0));
-    app.show_menu = true;
-    app.browse_dir = Some(PathBuf::from("/"));
-    // files come from the page: dropped, or through the browser's file chooser (`want_device`)
-    app.device_files = true;
-    app.snap_dir = PathBuf::from(SNAP_DIR);
+    app.panels.show_menu = true;
+    app.files.browse_dir = Some(PathBuf::from("/"));
+    // files come from the page: dropped, or through the browser's file chooser (`req.device`)
+    app.host.device_files = true;
+    app.host.snap_dir = PathBuf::from(SNAP_DIR);
     app.set_gfx(Some(Gfx::canvas((font.0.round() as u16, font.1.round() as u16))), None);
 
     let (tx, rx) = unbounded();
@@ -360,12 +360,12 @@ impl Host {
         self.drain();
         let now = Instant::now();
         self.app.tick(now);
-        if self.app.quit {
+        if self.app.req.quit {
             // a page can't quit itself
-            self.app.quit = false;
+            self.app.req.quit = false;
             self.app.notify("close the tab to leave voxbox", false);
         }
-        if let Some(q) = self.app.expand.take() {
+        if let Some(q) = self.app.req.expand.take() {
             match remote_search(&q) {
                 Some(dir) => self.list(vec![(dir, ANCESTORS, true)], Then::Expand(q)),
                 None => {
@@ -375,10 +375,10 @@ impl Host {
             }
         }
         self.start_loads();
-        if let Some(path) = self.app.want_read.take() {
+        if let Some(path) = self.app.req.read.take() {
             self.read_for_app(path);
         }
-        if let Some((dir, id)) = self.app.want_listing.take() {
+        if let Some((dir, id)) = self.app.req.listing.take() {
             if unlisted(&dir) {
                 self.list(vec![(dir.clone(), 0, false)], Then::Listing(dir, id));
             } else {
@@ -409,7 +409,7 @@ impl Host {
             return Some(Duration::from_millis(1));
         }
         let now = Instant::now();
-        let loading = self.app.loading.is_some() || !self.app.layer_loads.is_empty();
+        let loading = self.app.loading.is_some() || !self.app.stack.loads.is_empty();
         [
             loading.then_some(PROGRESS),
             self.settle.wait(now),
@@ -441,8 +441,8 @@ impl Host {
             let l = waiting(&path);
             let read = l.read.clone();
             // its `lut=`, or FreeSurfer's for a FreeSurfer label map (read with the image, as `build` will want it)
-            let fs = self.app.freesurfer_lut.as_deref();
-            let lut = self.app.layer_loads.iter().find(|l| l.id == id).and_then(|l| l.spec.table(fs));
+            let fs = self.app.host.freesurfer_lut.as_deref();
+            let lut = self.app.stack.loads.iter().find(|l| l.id == id).and_then(|l| l.spec.table(fs));
             self.app.layer_started(id, l);
             self.wait_for(true, path, id, read, lut);
         }
@@ -624,11 +624,11 @@ impl Host {
         }
         let (cw, ch) = b.cell_size_css_px();
         let font = b.cell_size_px();
-        self.app.cell_aspect = f64::from(ch / cw.max(1.0)).clamp(0.5, 4.0);
-        if let Some(g) = &self.app.gfx {
+        self.app.display.cell_aspect = f64::from(ch / cw.max(1.0)).clamp(0.5, 4.0);
+        if let Some(g) = &self.app.display.gfx {
             g.set_font((font.0.round() as u16, font.1.round() as u16));
         }
-        self.app.clear = true;
+        self.app.req.clear = true;
     }
 
     /// Keep the page's address in step with the view: its link (as `Y` copies it), once it has stayed the same for
@@ -636,7 +636,7 @@ impl Host {
     /// back to set it. A view that can't be linked to (a dropped file) leaves the bare address; with nothing shown
     /// yet (a link still loading), the address is left as it is, so a reload still opens it.
     fn sync_url(&mut self, now: Instant) -> Option<Duration> {
-        let share = self.app.share.as_ref()?;
+        let share = self.app.host.share.as_ref()?;
         let want = match Link::of_app(&self.app, |p| share.source(p)) {
             Ok(link) => link.encode(&share.base),
             Err(_) if self.app.vol.is_some() => share.base.clone(),
@@ -716,7 +716,7 @@ pub fn on_key(k: voxbox_core::input::KeyEvent) {
     let asked = with_host(|h| {
         h.app.tick(Instant::now());
         h.app.handle_key(k);
-        (h.app.want_device.take(), h.app.want_clipboard.take())
+        (h.app.req.device.take(), h.app.req.clipboard.take())
     });
     asked_for(asked);
 }
@@ -725,7 +725,7 @@ pub fn on_mouse(m: voxbox_core::input::MouseEvent) {
     let asked = with_host(|h| {
         h.app.tick(Instant::now());
         h.app.handle_mouse(m);
-        (h.app.want_device.take(), h.app.want_clipboard.take())
+        (h.app.req.device.take(), h.app.req.clipboard.take())
     });
     asked_for(asked);
 }

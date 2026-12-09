@@ -39,7 +39,7 @@ impl Overlays {
 
     /// Show the images the last frame placed (`buf`: that frame), and hide the rest. `cell`: a cell's size in CSS pixels.
     pub fn update(&mut self, app: &App, buf: &Buffer, cell: (f32, f32)) {
-        let placed = app.gfx.as_ref().map(|g| g.take_placed()).unwrap_or_default();
+        let placed = app.display.gfx.as_ref().map(|g| g.take_placed()).unwrap_or_default();
         // only what is in use now (the toggle `g` keeps the output but stops using it)
         let placed = if app.graphics().is_some() { placed } else { Vec::new() };
         let (cw, ch) = cell;

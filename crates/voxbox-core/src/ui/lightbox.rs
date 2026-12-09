@@ -31,13 +31,13 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
             let (fw, fh) = g.font();
             f64::from(fh) / f64::from(fw.max(1))
         }
-        None => app.cell_aspect,
+        None => app.display.cell_aspect,
     };
     let aspect = crate::snapshot::mm_aspect(vol, p) / cell_hw.max(0.1);
-    let cols = app.lightbox.and_then(|l| l.cols);
+    let cols = app.layout.lightbox.and_then(|l| l.cols);
     let g = lightbox::fit((inner.width, inner.height), aspect, LABEL, GAP, MIN_TILE_COLS, cols, hi - lo + 1);
     let slices = lightbox::spread(lo, hi, g.n);
-    let cur = app.cursor[n];
+    let cur = app.nav.cursor[n];
 
     let every = if slices.len() > 1 { (hi - lo) as f64 / (slices.len() - 1) as f64 } else { 0.0 };
     let mut title = format!("{} {} · lightbox · {}/{} · ", p.index() + 1, p.title(), cur + 1, dims[n]);
@@ -53,7 +53,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
             num((every * 10.0).round() / 10.0)
         )
     };
-    let active = !app.meta_focus;
+    let active = !app.panels.meta_focus;
     f.render_widget(super::panel_focus_line(super::panes::view_title(app, p, &title, active), active), body);
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -80,7 +80,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         let (x, y) = (x0 + c * (tw + GAP), y0 + r * (th + LABEL));
         let img_r = Rect::new(x, y, tw, th).intersection(inner);
         let on = sl == cur;
-        let mut pos = app.cursor;
+        let mut pos = app.nav.cursor;
         pos[n] = sl;
         if !on {
             // without a crosshair only the slice matters: a cursor move elsewhere need not redraw this tile
@@ -89,7 +89,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         }
         let img = Img {
             pos,
-            crosshair: on && app.crosshair,
+            crosshair: on && app.display.crosshair,
             letters: false,
             show: Show::Fit,
             overview: None,
@@ -114,7 +114,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         }
     }
     {
-        let mut h = app.hits.borrow_mut();
+        let mut h = app.pointer.hits.borrow_mut();
         h.panes = vec![(p, body, None)];
         h.shown.clear();
         h.zoom_main = None;

@@ -181,7 +181,7 @@ impl View {
 
     /// The canonical position the slice goes through.
     fn position(&self, app: &App) -> [usize; 3] {
-        let mut c = app.cursor;
+        let mut c = app.nav.cursor;
         if let Some(n) = self.slice {
             c[self.plane.normal()] = n;
         }
@@ -210,7 +210,7 @@ pub fn canvas(region: Region, sx: f64, sy: f64, scale: u32) -> ((usize, usize), 
 pub fn render(app: &App, v: &View) -> Result<RgbImage, String> {
     let vol = app.vol.as_deref().ok_or("no image loaded")?;
     if let Some(lb) = v.lightbox {
-        let (slices, cols) = lightbox_slices(vol, v.plane, app.t, lb, v.term);
+        let (slices, cols) = lightbox_slices(vol, v.plane, app.nav.t, lb, v.term);
         return lightbox_image(app, v.plane, &slices, cols, v.scale, v.radiological);
     }
     let n = v.plane.normal();
@@ -218,10 +218,10 @@ pub fn render(app: &App, v: &View) -> Result<RgbImage, String> {
     if pos[n] >= vol.canon.dims[n] {
         return Err(format!("slice={}: {} has {} slices", pos[n] + 1, v.plane.title(), vol.canon.dims[n]));
     }
-    let s = slice::extract(vol, v.plane, pos, app.t, v.radiological);
+    let s = slice::extract(vol, v.plane, pos, app.nav.t, v.radiological);
     let region = Region { x0: 0.0, x1: s.w as f64, y0: 0.0, y1: s.h as f64 };
     let ((cw, ch), scale) = canvas(region, s.sx, s.sy, v.scale);
-    let mut r = Raster::new(&s, region, cw, ch, app.window, app.cmap, app.smooth);
+    let mut r = Raster::new(&s, region, cw, ch, app.display.window, app.display.cmap, app.display.smooth);
     if let Some(o) = overlay(app, vol, v.plane, pos, v.radiological) {
         // label outlines about a voxel thick
         r.composite(&o, (scale.round() as i64).max(1));
@@ -316,10 +316,11 @@ pub fn lightbox_image(
     let region = Region { x0: 0.0, x1: w as f64, y0: 0.0, y1: h as f64 };
     let label_scale = (tw / 80).max(1);
     for (i, &sl) in slices.iter().enumerate() {
-        let mut pos = app.cursor;
+        let mut pos = app.nav.cursor;
         pos[n] = sl;
-        let s = slice::extract(vol, plane, pos, app.t, radiological);
-        let mut r = Raster::new(&s, region, tw as usize, th as usize, app.window, app.cmap, app.smooth);
+        let s = slice::extract(vol, plane, pos, app.nav.t, radiological);
+        let mut r =
+            Raster::new(&s, region, tw as usize, th as usize, app.display.window, app.display.cmap, app.display.smooth);
         if let Some(o) = overlay(app, vol, plane, pos, radiological) {
             r.composite(&o, (k.round() as i64).max(1));
         }
@@ -339,15 +340,15 @@ fn overlay<'a>(
     pos: [usize; 3],
     radiological: bool,
 ) -> Option<Overlay<'a>> {
-    (!app.layers.is_empty() || !app.layers.base().is_plain()).then(|| Overlay {
+    (!app.stack.layers.is_empty() || !app.stack.layers.base().is_plain()).then(|| Overlay {
         base: vol,
-        layers: app.layers.list(),
-        base_style: app.layers.base(),
+        layers: app.stack.layers.list(),
+        base_style: app.stack.layers.base(),
         plane,
         cursor: pos,
-        t: app.t,
+        t: app.nav.t,
         radiological,
-        smooth: app.smooth,
+        smooth: app.display.smooth,
         solo: false,
     })
 }
@@ -359,7 +360,7 @@ fn overlay<'a>(
 /// slice (where the pane's shape differs from it) is left out.
 pub fn pane_image(app: &App, plane: Plane, frame: Frame, region: Region) -> Result<RgbImage, String> {
     let vol = app.vol.as_deref().ok_or("no image loaded")?;
-    let s = slice::extract(vol, plane, app.cursor, app.t, app.radiological);
+    let s = slice::extract(vol, plane, app.nav.cursor, app.nav.t, app.display.radiological);
     let (w, h) = (s.w as f64, s.h as f64);
     let part = Region { x0: region.x0.max(0.0), x1: region.x1.min(w), y0: region.y0.max(0.0), y1: region.y1.min(h) };
     if part.width() <= 0.0 || part.height() <= 0.0 || region.width() <= 0.0 || region.height() <= 0.0 {
@@ -367,11 +368,12 @@ pub fn pane_image(app: &App, plane: Plane, frame: Frame, region: Region) -> Resu
     }
     let k = view_scale(frame, region, part, s.sx, s.sy);
     let ((cw, ch), _) = canvas(part, s.sx, s.sy, k);
-    let look = Look { window: app.window, cmap: app.cmap, smooth: app.smooth };
-    let cursor = app.crosshair.then(|| plane.cursor_xy(vol.canon.dims, app.cursor, app.radiological));
-    let cross_colors = Some(app.cmap.cross_colors(plane, app.plane_colors));
+    let look = Look { window: app.display.window, cmap: app.display.cmap, smooth: app.display.smooth };
+    let cursor =
+        app.display.crosshair.then(|| plane.cursor_xy(vol.canon.dims, app.nav.cursor, app.display.radiological));
+    let cross_colors = Some(app.display.cmap.cross_colors(plane, app.display.plane_colors));
     let marks = Marks { cursor, cross_colors, overview: None, jump: None };
-    let o = overlay(app, vol, plane, app.cursor, app.radiological);
+    let o = overlay(app, vol, plane, app.nav.cursor, app.display.radiological);
     // lines (crosshair, label outlines) as heavy for the picture's size as on a pane: ~1 px per 600
     let th = (cw.max(ch) as f64 / 600.0).round().max(1.0) as u16;
     Ok(gfx::paint_with(&s, (cw, ch), part, look, marks, o.as_ref(), th * 8))

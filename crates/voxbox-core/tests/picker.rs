@@ -53,14 +53,14 @@ fn frame(a: &App, cols: u16, rows: u16) -> String {
 
 /// Feed the browser the listing it asked for, as the main loop does (synchronously).
 fn list(a: &mut App) {
-    let (dir, id) = a.want_listing.take().expect("a listing was asked for");
+    let (dir, id) = a.req.listing.take().expect("a listing was asked for");
     let r = voxbox_core::files::list_dir(&dir);
     a.on_msg(Msg::Listed(id, dir, r));
 }
 
 /// Names of the browser's rows (directories end in `/`).
 fn rows(a: &App) -> Vec<String> {
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     let entries = p.browse.entries.as_deref().unwrap_or_default();
     a.browse_rows()
         .iter()
@@ -76,11 +76,11 @@ fn rows(a: &App) -> Vec<String> {
 
 fn select(a: &mut App, name: &str) {
     let i = rows(a).iter().position(|r| r == name).unwrap_or_else(|| panic!("{name} not in {:?}", rows(a)));
-    a.picker.as_mut().unwrap().sel = i;
+    a.files.picker.as_mut().unwrap().sel = i;
 }
 
 fn sel_name(a: &App) -> String {
-    rows(a)[a.picker.as_ref().unwrap().sel].clone()
+    rows(a)[a.files.picker.as_ref().unwrap().sel].clone()
 }
 
 fn touch(p: &Path) {
@@ -104,7 +104,7 @@ fn cold(dir: &Path) -> App {
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
     a.set_files(Vec::new());
     a.open_picker(Purpose::Open);
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Browse);
     list(&mut a);
     type_text(&mut a, &format!("{}/", dir.display()));
     press(&mut a, "Enter");
@@ -131,7 +131,7 @@ fn listing_is_one_level_directories_first() {
 fn cold_open_browses_and_opens_a_file() {
     let (_d, root) = study();
     let mut a = cold(&root);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root, "a typed directory is browsed");
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root, "a typed directory is browsed");
     // images and directories only, hidden ones left out
     assert_eq!(rows(&a), ["../", "sub-01/", "sub-02/", "A.mgz", "b.nii"]);
     assert!(!a.has_files_tab(), "nothing to list yet");
@@ -151,10 +151,10 @@ fn cold_open_browses_and_opens_a_file() {
     press(&mut a, "Enter");
     list(&mut a);
     press(&mut a, "Down Enter");
-    assert!(a.picker.is_none());
-    assert_eq!(a.files, [root.join("sub-01/anat/T1w.nii.gz")]);
-    assert_eq!(a.want, Some(0), "the first file opens even though file_idx is already 0");
-    assert_eq!(a.browse_dir.as_deref(), Some(root.join("sub-01/anat").as_path()));
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, [root.join("sub-01/anat/T1w.nii.gz")]);
+    assert_eq!(a.files.want, Some(0), "the first file opens even though file_idx is already 0");
+    assert_eq!(a.files.browse_dir.as_deref(), Some(root.join("sub-01/anat").as_path()));
 }
 
 #[test]
@@ -163,13 +163,13 @@ fn escape_from_a_cold_open_leaves_a_hint() {
     a.set_files(Vec::new());
     a.open_picker(Purpose::Open);
     press(&mut a, "Esc");
-    assert!(a.picker.is_none() && !a.quit);
+    assert!(a.files.picker.is_none() && !a.req.quit);
     let text = frame(&a, 100, 20);
     assert!(text.contains("NIfTI, Analyze and MGH viewer") && text.contains("open a file"), "{text}");
     press(&mut a, "o");
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Browse);
     press(&mut a, "Esc q");
-    assert!(a.quit);
+    assert!(a.req.quit);
 }
 
 #[test]
@@ -182,10 +182,10 @@ fn filtering_hidden_entries_and_backspace() {
     type_text(&mut a, ".ca");
     assert_eq!(rows(&a), [".cache/"], "a leading . lists hidden entries");
     press(&mut a, "Backspace Backspace Backspace");
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     // Backspace with nothing typed goes up
     press(&mut a, "Backspace");
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
     list(&mut a);
     assert_eq!(sel_name(&a), "study/");
 }
@@ -198,10 +198,10 @@ fn stale_listings_are_dropped_and_leave_loads_alone() {
     let (_, _id) = a.begin_load().unwrap();
     a.loading = Some(Loading { read: Arc::new(AtomicU64::new(0)), total: 1, started: std::time::Instant::now() });
     press(&mut a, "o");
-    let (dir, old) = a.want_listing.take().unwrap();
+    let (dir, old) = a.req.listing.take().unwrap();
     type_text(&mut a, &format!("{}/", root.display()));
     press(&mut a, "Enter");
-    let (_, new) = a.want_listing.clone().unwrap();
+    let (_, new) = a.req.listing.clone().unwrap();
     assert!(new > old);
     // the first directory's listing arrives late: dropped
     a.on_msg(Msg::Listed(
@@ -209,14 +209,14 @@ fn stale_listings_are_dropped_and_leave_loads_alone() {
         dir.clone(),
         Ok(vec![Entry { name: "zzz".into(), path: dir.join("zzz"), is_dir: true }]),
     ));
-    assert!(a.picker.as_ref().unwrap().browse.entries.is_none());
+    assert!(a.files.picker.as_ref().unwrap().browse.entries.is_none());
     list(&mut a);
     assert!(rows(&a).contains(&"b.nii".to_string()));
     assert!(a.loading.is_some(), "a listing is not the base file's load");
     // an unreadable directory says why
-    a.picker.as_mut().unwrap().query = root.join("sub-02").display().to_string();
+    a.files.picker.as_mut().unwrap().query = root.join("sub-02").display().to_string();
     press(&mut a, "Enter");
-    let (_, id) = a.want_listing.take().unwrap();
+    let (_, id) = a.req.listing.take().unwrap();
     a.on_msg(Msg::Listed(id, root.join("sub-02"), Err("sub-02: permission denied".into())));
     assert!(frame(&a, 100, 24).contains("permission denied"));
 }
@@ -229,25 +229,25 @@ fn a_browsed_file_is_appended_or_found_in_the_list() {
     a.begin_load();
     // several files: o lists them, Tab browses (where the current file is, with it selected)
     press(&mut a, "o");
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Files);
     press(&mut a, "Tab");
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Browse);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Browse);
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     assert_eq!(sel_name(&a), "A.mgz");
     // one already in the list: go to it
     select(&mut a, "b.nii");
     press(&mut a, "Enter");
-    assert_eq!((a.files.len(), a.want), (2, Some(1)));
+    assert_eq!((a.files.list.len(), a.files.want), (2, Some(1)));
     // a new one: appended
     press(&mut a, "o Tab");
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root, "the browser reopens where a file was last chosen");
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root, "the browser reopens where a file was last chosen");
     type_text(&mut a, "sub-01/anat/T1w.nii.gz");
     press(&mut a, "Enter");
-    assert_eq!(a.files.len(), 3);
-    assert_eq!(a.files[2], root.join("sub-01/anat/T1w.nii.gz"));
-    assert_eq!(a.want, Some(2));
+    assert_eq!(a.files.list.len(), 3);
+    assert_eq!(a.files.list[2], root.join("sub-01/anat/T1w.nii.gz"));
+    assert_eq!(a.files.want, Some(2));
 }
 
 #[test]
@@ -260,30 +260,30 @@ fn typed_directories_navigate_and_ctrl_o_finds_everything() {
     press(&mut a, "o");
     type_text(&mut a, &root.join("sub-01").display().to_string());
     press(&mut a, "Enter");
-    assert!(a.expand.is_none());
-    let p = a.picker.as_ref().unwrap();
+    assert!(a.req.expand.is_none());
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!((p.tab, p.browse.dir.clone()), (Tab::Browse, root.join("sub-01")));
     list(&mut a);
     // relative paths are taken from the directory browsed
     type_text(&mut a, "../sub-02");
     press(&mut a, "Enter");
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-02"));
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root.join("sub-02"));
     list(&mut a);
     type_text(&mut a, "../*.nii");
     press(&mut a, "Enter");
-    assert_eq!(a.expand.take(), Some(root.join("*.nii").display().to_string()), "a glob is expanded");
+    assert_eq!(a.req.expand.take(), Some(root.join("*.nii").display().to_string()), "a glob is expanded");
     // Ctrl-O: everything under the selected directory
     press(&mut a, "Left");
     list(&mut a);
     select(&mut a, "sub-01/");
     key(&mut a, KeyCode::Char('o'), KeyModifiers::CONTROL);
-    let q = a.expand.take().unwrap();
+    let q = a.req.expand.take().unwrap();
     assert_eq!(q, root.join("sub-01").display().to_string());
     a.on_expanded(voxbox_core::files::expand(&q));
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!(p.tab, Tab::Files, "the files found are listed");
-    assert_eq!(a.files, [root.join("sub-01/anat/T1w.nii.gz")]);
-    assert_eq!(a.want, Some(0));
+    assert_eq!(a.files.list, [root.join("sub-01/anat/T1w.nii.gz")]);
+    assert_eq!(a.files.want, Some(0));
 }
 
 #[test]
@@ -291,10 +291,10 @@ fn snapshot_browser() {
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
     a.set_files(Vec::new());
     a.open_picker(Purpose::Open);
-    let (_, id) = a.want_listing.take().unwrap();
+    let (_, id) = a.req.listing.take().unwrap();
     // a fixed directory, so the snapshot doesn't depend on where the tests run
     let dir = PathBuf::from("/data/study/sub-01");
-    a.picker.as_mut().unwrap().browse.dir = dir.clone();
+    a.files.picker.as_mut().unwrap().browse.dir = dir.clone();
     let e = |n: &str, d: bool| Entry { name: n.into(), path: dir.join(n), is_dir: d };
     let entries =
         vec![e("anat", true), e("func", true), e(".git", true), e("README.md", false), e("T1w.nii.gz", false)];
@@ -314,7 +314,7 @@ fn click(a: &mut App, col: u16, row: u16) {
 fn click_row(a: &mut App, name: &str, times: usize) {
     frame(a, 100, 30);
     let i = rows(a).iter().position(|r| r == name).unwrap_or_else(|| panic!("{name} not in {:?}", rows(a)));
-    let r = a.hits.borrow().picker_rows.iter().find(|r| r.0 == i).expect("the row is on screen").1;
+    let r = a.pointer.hits.borrow().picker_rows.iter().find(|r| r.0 == i).expect("the row is on screen").1;
     for _ in 0..times {
         click(a, r.x + 4, r.y);
     }
@@ -322,7 +322,7 @@ fn click_row(a: &mut App, name: &str, times: usize) {
 
 fn click_button(a: &mut App, code: KeyCode) {
     frame(a, 100, 30);
-    let r = a.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0);
+    let r = a.pointer.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0);
     let r = r.unwrap_or_else(|| panic!("no {code:?} button"));
     click(a, r.x, r.y);
 }
@@ -334,27 +334,27 @@ fn the_picker_works_with_the_mouse() {
     // one click selects, nothing more
     click_row(&mut a, "sub-02/", 1);
     assert_eq!(sel_name(&a), "sub-02/");
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     // two clicks far apart in time are two single clicks
-    a.last_click = a.last_click.map(|(t, c, r)| (t - voxbox_core::app::DOUBLE_CLICK * 2, c, r));
+    a.pointer.last_click = a.pointer.last_click.map(|(t, c, r)| (t - voxbox_core::app::DOUBLE_CLICK * 2, c, r));
     click_row(&mut a, "sub-02/", 1);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     // a double-click goes into a directory
     click_row(&mut a, "sub-01/", 2);
     list(&mut a);
     assert_eq!(rows(&a), ["../", "anat/"]);
     // the title's folders: back up to the study, the folder we came from selected
     frame(&a, 100, 30);
-    let crumb = a.hits.borrow().picker_crumbs.iter().find(|c| c.0 == root).map(|c| c.1).expect("a crumb");
+    let crumb = a.pointer.hits.borrow().picker_crumbs.iter().find(|c| c.0 == root).map(|c| c.1).expect("a crumb");
     click(&mut a, crumb.x, crumb.y);
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     assert_eq!(sel_name(&a), "sub-01/");
     // a double-click on a file opens it
     click_row(&mut a, "b.nii", 2);
-    assert!(a.picker.is_none());
-    assert_eq!(a.files, [root.join("b.nii")]);
-    assert_eq!(a.want, Some(0));
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, [root.join("b.nii")]);
+    assert_eq!(a.files.want, Some(0));
 }
 
 #[test]
@@ -363,17 +363,17 @@ fn the_pickers_keys_are_buttons_and_the_footer_under_it_is_not() {
     let mut a = cold(&root);
     frame(&a, 100, 30);
     // the footer row: the picker covers its buttons, so a click there types nothing
-    let footer_hit = a.hits.borrow().keys.iter().any(|k| k.0.y == 29);
+    let footer_hit = a.pointer.hits.borrow().keys.iter().any(|k| k.0.y == 29);
     assert!(!footer_hit, "no footer buttons while the picker is open");
     click(&mut a, 2, 29);
-    assert_eq!(a.picker.as_ref().unwrap().query, "");
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "");
     // ← up
     click_button(&mut a, KeyCode::Left);
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root.parent().unwrap());
     // Esc close
     click_button(&mut a, KeyCode::Esc);
-    assert!(a.picker.is_none());
+    assert!(a.files.picker.is_none());
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn crumbs_sit_on_their_folder_names_even_when_the_path_is_cut() {
     let mut a = cold(&root.join("sub-01/anat"));
     for cols in [100, 44] {
         let text = frame(&a, cols, 30);
-        let crumbs = a.hits.borrow().picker_crumbs.clone();
+        let crumbs = a.pointer.hits.borrow().picker_crumbs.clone();
         assert!(!crumbs.is_empty(), "{cols}");
         for (dir, r) in crumbs {
             let line = text.lines().nth(r.y as usize).unwrap();
@@ -392,20 +392,20 @@ fn crumbs_sit_on_their_folder_names_even_when_the_path_is_cut() {
                 None => "/".into(),
             };
             assert!(name.ends_with(&under) || under == "~", "{cols}: {under:?} for {dir:?}\n{text}");
-            assert!(dir != a.picker.as_ref().unwrap().browse.dir, "the folder shown is not a crumb");
+            assert!(dir != a.files.picker.as_ref().unwrap().browse.dir, "the folder shown is not a crumb");
         }
     }
     // a click on the cut path's last crumb goes up one
     frame(&a, 44, 30);
-    let last = a.hits.borrow().picker_crumbs.last().cloned().unwrap();
+    let last = a.pointer.hits.borrow().picker_crumbs.last().cloned().unwrap();
     click(&mut a, last.1.x, last.1.y);
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
     assert_eq!(sel_name(&a), "anat/");
 }
 
 fn marked(a: &App) -> Vec<PathBuf> {
-    a.picker.as_ref().unwrap().marked.clone()
+    a.files.picker.as_ref().unwrap().marked.clone()
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn space_marks_files_across_folders_and_enter_opens_them_all() {
     a.begin_load();
     press(&mut a, "o");
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root);
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root);
     // a folder isn't marked, only stepped over; a file is marked and the selection moves on
     select(&mut a, "sub-02/");
     press(&mut a, "Space");
@@ -446,10 +446,10 @@ fn space_marks_files_across_folders_and_enter_opens_them_all() {
     // Enter, wherever the selection is: all are opened; b.nii was already there, the others are appended
     select(&mut a, "../");
     press(&mut a, "Enter");
-    assert!(a.picker.is_none());
-    assert_eq!(a.files, [root.join("b.nii"), root.join("A.mgz"), t1]);
-    assert_eq!(a.want, Some(0), "the first marked one is shown (nothing is loaded here)");
-    assert_eq!(a.browse_dir.as_deref(), Some(root.as_path()));
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, [root.join("b.nii"), root.join("A.mgz"), t1]);
+    assert_eq!(a.files.want, Some(0), "the first marked one is shown (nothing is loaded here)");
+    assert_eq!(a.files.browse_dir.as_deref(), Some(root.as_path()));
 }
 
 #[test]
@@ -460,8 +460,8 @@ fn the_first_marked_file_is_shown() {
     press(&mut a, "Space");
     select(&mut a, "A.mgz");
     press(&mut a, "Space Enter");
-    assert_eq!(a.files, [root.join("b.nii"), root.join("A.mgz")]);
-    assert_eq!(a.want, Some(0));
+    assert_eq!(a.files.list, [root.join("b.nii"), root.join("A.mgz")]);
+    assert_eq!(a.files.want, Some(0));
 }
 
 #[test]
@@ -470,21 +470,21 @@ fn space_types_while_filtering_and_ctrl_space_marks() {
     let mut a = cold(&root);
     type_text(&mut a, "b");
     press(&mut a, "Space");
-    assert_eq!(a.picker.as_ref().unwrap().query, "b ", "Space separates filter words");
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "b ", "Space separates filter words");
     assert!(marked(&a).is_empty());
     key(&mut a, KeyCode::Backspace, KeyModifiers::NONE);
     assert_eq!(rows(&a), ["sub-01/", "sub-02/", "b.nii"]);
     select(&mut a, "b.nii");
     key(&mut a, KeyCode::Char(' '), KeyModifiers::CONTROL);
     assert_eq!(marked(&a), [root.join("b.nii")]);
-    assert_eq!(a.picker.as_ref().unwrap().query, "b");
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "b");
     // a typed path still goes there, marks or not
     press(&mut a, "Backspace");
     type_text(&mut a, "sub-01/");
     press(&mut a, "Enter");
-    assert!(a.picker.is_some());
+    assert!(a.files.picker.is_some());
     list(&mut a);
-    assert_eq!(a.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
+    assert_eq!(a.files.picker.as_ref().unwrap().browse.dir, root.join("sub-01"));
     assert_eq!(marked(&a), [root.join("b.nii")]);
 }
 
@@ -496,12 +496,12 @@ fn marked_files_in_the_files_tab_are_opened() {
     a.set_files(files.clone());
     a.begin_load();
     press(&mut a, "o");
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Files);
     press(&mut a, "Down Space");
     assert_eq!(marked(&a), [root.join("b.nii")]);
     press(&mut a, "Enter");
-    assert_eq!(a.files, files, "nothing is duplicated");
-    assert_eq!(a.want, Some(1));
+    assert_eq!(a.files.list, files, "nothing is duplicated");
+    assert_eq!(a.files.want, Some(1));
 }
 
 #[test]
@@ -513,8 +513,8 @@ fn marked_layers_are_all_added_the_last_selected() {
     list(&mut a);
     select(&mut a, "A.mgz");
     press(&mut a, "Space Space Enter");
-    assert!(a.picker.is_none());
-    let added: Vec<(PathBuf, bool)> = a.want_layers.iter().map(|(s, sel)| (s.path.clone(), *sel)).collect();
+    assert!(a.files.picker.is_none());
+    let added: Vec<(PathBuf, bool)> = a.stack.want.iter().map(|(s, sel)| (s.path.clone(), *sel)).collect();
     assert_eq!(added, [(root.join("A.mgz"), false), (root.join("b.nii"), true)]);
 }
 
@@ -526,7 +526,7 @@ fn a_colour_table_is_one_file_so_space_is_typed() {
     a.open_picker(Purpose::Lut(0));
     list(&mut a);
     press(&mut a, "Space");
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!((p.query.as_str(), p.marked.len()), (" ", 0));
     assert!(!frame(&a, 100, 16).contains("mark"));
 }
@@ -537,8 +537,8 @@ fn a_colour_table_is_one_file_so_space_is_typed() {
 fn the_browser_offers_the_computers_files_first() {
     let (_d, root) = study();
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
-    a.device_files = true;
-    a.browse_dir = Some(root.clone());
+    a.host.device_files = true;
+    a.files.browse_dir = Some(root.clone());
     a.open_picker(Purpose::Open);
     list(&mut a);
     let r = rows(&a);
@@ -549,13 +549,13 @@ fn the_browser_offers_the_computers_files_first() {
     // choosing one asks the host for its chooser; the picker stays for what comes back
     select(&mut a, "[folder]");
     press(&mut a, "Enter");
-    assert_eq!(a.want_device, Some(Device::Folder));
-    assert!(a.picker.is_some());
+    assert_eq!(a.req.device, Some(Device::Folder));
+    assert!(a.files.picker.is_some());
     // a colour table is one file: no folder row
-    a.picker.as_mut().unwrap().purpose = Purpose::Lut(0);
+    a.files.picker.as_mut().unwrap().purpose = Purpose::Lut(0);
     assert_eq!(rows(&a)[..2], ["[files]", "../"]);
     // the terminal has no such rows
-    a.device_files = false;
+    a.host.device_files = false;
     assert_eq!(rows(&a)[0], "../");
 }
 
@@ -568,16 +568,19 @@ fn files_from_the_computer_go_where_the_picker_would_put_them() {
     // nothing open, no picker: dropped files open, all of them in the session, the first one shown
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
     a.on_device_files(&[root.to_string_lossy()]);
-    assert_eq!(a.files, vec![root.join("a.nii"), root.join("sub/b.nii.gz")]);
-    assert_eq!(a.want, Some(0));
-    assert_eq!(a.browse_dir.as_deref(), Some(root));
+    assert_eq!(a.files.list, vec![root.join("a.nii"), root.join("sub/b.nii.gz")]);
+    assert_eq!(a.files.want, Some(0));
+    assert_eq!(a.files.browse_dir.as_deref(), Some(root));
     // opening more from the picker appends them (an image already there is not added twice)
     a.open_picker(Purpose::Open);
-    a.want = None;
+    a.files.want = None;
     a.on_device_files(&["/picker-device-test/sub/b.nii.gz", "/picker-device-test/c.nii"]);
-    assert!(a.picker.is_none(), "chosen: the picker closes");
-    assert_eq!(a.files.len(), 2, "c.nii isn't there, b.nii.gz is: {:?}", a.files);
-    assert!(a.flash.as_ref().is_some_and(|f| f.error && f.text.contains("c.nii")), "the missing one is reported");
+    assert!(a.files.picker.is_none(), "chosen: the picker closes");
+    assert_eq!(a.files.list.len(), 2, "c.nii isn't there, b.nii.gz is: {:?}", a.files.list);
+    assert!(
+        a.panels.flash.as_ref().is_some_and(|f| f.error && f.text.contains("c.nii")),
+        "the missing one is reported"
+    );
     // adding layers, they become layers
     a.open_picker(Purpose::AddLayer);
     a.on_device_files(&[root.join("a.nii").to_string_lossy(), root.join("sub").to_string_lossy()]);
@@ -586,12 +589,12 @@ fn files_from_the_computer_go_where_the_picker_would_put_them() {
     // a colour table among no tables: the picker says why and stays open
     a.open_picker(Purpose::Lut(0));
     a.on_device_files(&[root.join("a.nii").to_string_lossy()]);
-    let p = a.picker.as_ref().expect("still open");
+    let p = a.files.picker.as_ref().expect("still open");
     assert!(p.note.as_ref().is_some_and(|(t, err)| *err && t.contains("colour table")), "{:?}", p.note);
     // nothing usable, no picker: the footer says so
-    a.picker = None;
-    a.flash = None;
+    a.files.picker = None;
+    a.panels.flash = None;
     a.on_device_files(&[root.join("notes.txt").to_string_lossy()]);
-    assert!(a.flash.as_ref().is_some_and(|f| f.error), "an error message");
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.error), "an error message");
     voxbox_core::vfs::remove_under(root);
 }

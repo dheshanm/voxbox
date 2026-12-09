@@ -20,7 +20,7 @@ fn app(path: &str) -> App {
     let mut v = Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap();
     v.path = path.into();
     let mut a = App::new(path.into(), ColorMode::TrueColor, 2.0);
-    a.files = vec![PathBuf::from(path)];
+    a.files.list = vec![PathBuf::from(path)];
     a.set_volume(Box::new(v));
     a
 }
@@ -34,30 +34,33 @@ fn y_copies_a_link_to_this_view() {
     let mut a = app("/data/bids/sub-01/func/bold.nii.gz");
     // nowhere to link to: the command that opens it
     press(&mut a, 'Y');
-    let cmd = a.want_clipboard.take().expect("a command");
+    let cmd = a.req.clipboard.take().expect("a command");
     assert!(cmd.starts_with("voxbox /data/bids/sub-01/func/bold.nii.gz --at=vox:"), "{cmd}");
     assert!(cmd.ends_with(" --vol=0"), "{cmd}");
-    assert!(a.flash.as_ref().is_some_and(|f| !f.error && f.text == "command to open this view copied"));
+    assert!(a.panels.flash.as_ref().is_some_and(|f| !f.error && f.text == "command to open this view copied"));
 
     // a server with `--mount bids=/data/bids`, and a moved cursor, volume and colour map
-    a.share = Some(Share {
+    a.host.share = Some(Share {
         base: "https://voxbox.lab.org/".into(),
         mounts: Some(vec![(PathBuf::from("/data/bids"), "/bids".into())]),
     });
     a.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
     press(&mut a, 'c');
     press(&mut a, 'Y');
-    let url = a.want_clipboard.take().expect("a link");
+    let url = a.req.clipboard.take().expect("a link");
     assert!(url.starts_with("https://voxbox.lab.org/?open=/bids/sub-01/func/bold.nii.gz&at="), "{url}");
     let link = Link::decode(url.split_once('?').unwrap().1).unwrap();
     assert_eq!(link.vol, Some(1));
-    assert_eq!(link.cmap, Some(a.cmap));
-    assert_ne!(a.cmap, Colormap::Gray);
+    assert_eq!(link.cmap, Some(a.display.cmap));
+    assert_ne!(a.display.cmap, Colormap::Gray);
     // the cursor's voxel, in the file's own indices (as the status bar shows them): opening the link goes back there
     let v = a.vol.as_ref().unwrap();
-    assert_eq!(link.at, Some(At::Vox(v.canon.voxel(a.cursor))));
-    assert!(url.contains(&format!("&at=vox:{}&", v.canon.voxel(a.cursor).map(|i| i.to_string()).join(","))), "{url}");
-    assert_eq!(v.canon.from_voxel(v.canon.voxel(a.cursor)), a.cursor);
+    assert_eq!(link.at, Some(At::Vox(v.canon.voxel(a.nav.cursor))));
+    assert!(
+        url.contains(&format!("&at=vox:{}&", v.canon.voxel(a.nav.cursor).map(|i| i.to_string()).join(","))),
+        "{url}"
+    );
+    assert_eq!(v.canon.from_voxel(v.canon.voxel(a.nav.cursor)), a.nav.cursor);
 }
 
 #[test]
@@ -77,9 +80,9 @@ fn opening_a_link_sets_up_the_view() {
     link.apply(&mut a);
     assert_eq!(a.start.at, Some(At::Vox([1, 2, 3])));
     assert_eq!((a.start.vol, a.start.window), (Some(2), Some((0.0, 500.0))));
-    assert_eq!(a.cmap, Colormap::Hot);
+    assert_eq!(a.display.cmap, Colormap::Hot);
     let mut seg = LayerSpec::new(PathBuf::from("/d/seg.nii"), Kind::Labels);
     seg.outline = true;
-    assert_eq!(a.want_layers, vec![(seg, false)]);
+    assert_eq!(a.stack.want, vec![(seg, false)]);
     assert_eq!(link.open_paths(), vec![PathBuf::from("/d/x.nii")]);
 }

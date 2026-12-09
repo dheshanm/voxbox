@@ -65,11 +65,11 @@ fn main() {
     )
     .unwrap_or_else(|e| e.exit());
     app.start = args.startup();
-    app.cmap = args.cmap;
-    app.show_menu = !args.no_menu;
-    app.show_strip = args.strip;
-    app.smooth = args.smooth;
-    app.radiological = args.radiological;
+    app.display.cmap = args.cmap;
+    app.panels.show_menu = !args.no_menu;
+    app.panels.show_strip = args.strip;
+    app.display.smooth = args.smooth;
+    app.display.radiological = args.radiological;
     match Volume::open(std::path::Path::new(&file), &Arc::new(AtomicU64::new(0))) {
         Ok(v) => app.set_volume(Box::new(v)),
         Err(e) => app.error = Some(e),

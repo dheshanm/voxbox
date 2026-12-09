@@ -28,7 +28,7 @@ fn phantom() -> Box<Volume> {
 fn app() -> App {
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     a.set_volume(phantom());
-    a.show_menu = true;
+    a.panels.show_menu = true;
     a
 }
 
@@ -58,24 +58,24 @@ fn frame(a: &App, cols: u16, rows: u16) -> String {
 /// Where the title of menu `name` was drawn.
 fn title(a: &App, name: &str) -> (u16, u16) {
     let i = MENUS.iter().position(|(n, _)| *n == name).unwrap();
-    let h = a.hits.borrow();
+    let h = a.pointer.hits.borrow();
     let r = h.menu_titles.iter().find(|t| t.1 == i).unwrap().0;
     (r.x + 1, r.y)
 }
 
 /// Where the open menu's row labelled `label` was drawn.
 fn row(a: &App, label: &str) -> (u16, u16) {
-    let m = a.menu.expect("a menu is open");
+    let m = a.panels.menu.expect("a menu is open");
     let i =
         MENUS[m.top].1.iter().position(|it| matches!(it, voxbox_core::action::Item::Act(l, _) if *l == label)).unwrap();
-    let h = a.hits.borrow();
+    let h = a.pointer.hits.borrow();
     let r = h.menu_items.iter().find(|t| t.1 == i).unwrap().0;
     (r.x + 2, r.y)
 }
 
 /// The action of the open menu's highlighted row.
 fn highlighted(a: &App) -> Action {
-    let m = a.menu.unwrap();
+    let m = a.panels.menu.unwrap();
     MENUS[m.top].1[m.item].action().unwrap()
 }
 
@@ -95,7 +95,7 @@ fn snapshot_file_menu_open() {
 #[test]
 fn no_menu_leaves_the_layout_as_it_was() {
     let mut a = app();
-    a.show_menu = false;
+    a.panels.show_menu = false;
     let text = frame(&a, 100, 24);
     assert!(text.lines().next().unwrap().starts_with(" voxbox "), "{text}");
     assert!(!text.contains(" File "), "{text}");
@@ -104,8 +104,8 @@ fn no_menu_leaves_the_layout_as_it_was() {
     let text = frame(&a, 100, 24);
     assert!(text.lines().next().unwrap().contains(" File  View "), "{text}");
     key(&mut a, KeyCode::Esc);
-    assert!(a.menu.is_none());
-    assert!(!a.quit, "Esc closes the menu, not voxbox");
+    assert!(a.panels.menu.is_none());
+    assert!(!a.req.quit, "Esc closes the menu, not voxbox");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn keys_move_through_menus_and_skip_greyed_rows() {
     let mut a = app();
     frame(&a, 100, 24);
     key(&mut a, KeyCode::F(10));
-    assert_eq!(a.menu.unwrap().top, 0);
+    assert_eq!(a.panels.menu.unwrap().top, 0);
     assert_eq!(highlighted(&a), Action::Open);
     // one file: next / previous file are greyed out, so ↓ goes from Add layer to the snapshot
     key(&mut a, KeyCode::Down);
@@ -127,7 +127,7 @@ fn keys_move_through_menus_and_skip_greyed_rows() {
     assert_eq!(highlighted(&a), Action::Quit);
     // → View: zoom out / fit / centre are greyed outside the zoom view
     key(&mut a, KeyCode::Right);
-    assert_eq!(MENUS[a.menu.unwrap().top].0, "View");
+    assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "View");
     assert_eq!(highlighted(&a), Action::Zoom);
     key(&mut a, KeyCode::Down);
     assert_eq!(highlighted(&a), Action::Lightbox);
@@ -137,26 +137,26 @@ fn keys_move_through_menus_and_skip_greyed_rows() {
     // ← from File wraps to Help
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Left);
-    assert_eq!(MENUS[a.menu.unwrap().top].0, "Help");
+    assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "Help");
     // other keys do nothing while a menu is open
-    let cursor = a.cursor;
+    let cursor = a.nav.cursor;
     key(&mut a, KeyCode::Char('q'));
     key(&mut a, KeyCode::Char('k'));
-    assert!(!a.quit && a.cursor == cursor && a.menu.is_some());
+    assert!(!a.req.quit && a.nav.cursor == cursor && a.panels.menu.is_some());
 }
 
 #[test]
 fn enter_picks_the_row_and_closes_the_menu() {
     let mut a = app();
     frame(&a, 100, 24);
-    assert_eq!(a.cmap, Colormap::Gray);
+    assert_eq!(a.display.cmap, Colormap::Gray);
     key(&mut a, KeyCode::F(10));
     key(&mut a, KeyCode::Right);
     key(&mut a, KeyCode::Right);
     assert_eq!(highlighted(&a), Action::NextCmap);
     key(&mut a, KeyCode::Enter);
-    assert!(a.menu.is_none());
-    assert_eq!(a.cmap, Colormap::Gray.next());
+    assert!(a.panels.menu.is_none());
+    assert_eq!(a.display.cmap, Colormap::Gray.next());
 }
 
 #[test]
@@ -165,33 +165,33 @@ fn clicks_open_switch_pick_and_close() {
     frame(&a, 100, 24);
     let (x, y) = title(&a, "View");
     click(&mut a, x, y);
-    assert_eq!(MENUS[a.menu.unwrap().top].0, "View");
+    assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "View");
     // the pointer over another title opens that menu instead
     frame(&a, 100, 24);
     let (dx, dy) = title(&a, "Display");
     mouse(&mut a, K::Moved, dx, dy);
-    assert_eq!(MENUS[a.menu.unwrap().top].0, "Display");
+    assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "Display");
     mouse(&mut a, K::Moved, x, y);
-    assert_eq!(MENUS[a.menu.unwrap().top].0, "View");
+    assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "View");
     // a click on a row: its action, and the menu goes
     frame(&a, 100, 24);
-    let crosshair = a.crosshair;
+    let crosshair = a.display.crosshair;
     let (rx, ry) = row(&a, "Crosshair");
     mouse(&mut a, K::Moved, rx, ry);
     assert_eq!(highlighted(&a), Action::Crosshair);
     click(&mut a, rx, ry);
-    assert!(a.menu.is_none());
-    assert_eq!(a.crosshair, !crosshair);
+    assert!(a.panels.menu.is_none());
+    assert_eq!(a.display.crosshair, !crosshair);
     // a greyed-out row does nothing, and the menu stays
     frame(&a, 100, 24);
     click(&mut a, x, y);
     frame(&a, 100, 24);
     let (zx, zy) = row(&a, "Zoom out");
     click(&mut a, zx, zy);
-    assert!(a.menu.is_some() && a.zoom.is_none());
+    assert!(a.panels.menu.is_some() && a.layout.zoom.is_none());
     // its own title again closes it
     click(&mut a, x, y);
-    assert!(a.menu.is_none());
+    assert!(a.panels.menu.is_none());
 }
 
 #[test]
@@ -200,11 +200,11 @@ fn a_click_outside_closes_the_menu_and_does_nothing_else() {
     frame(&a, 100, 24);
     key(&mut a, KeyCode::F(10));
     frame(&a, 100, 24);
-    let cursor = a.cursor;
-    let drop = a.hits.borrow().menu_drop.unwrap();
+    let cursor = a.nav.cursor;
+    let drop = a.pointer.hits.borrow().menu_drop.unwrap();
     click(&mut a, drop.right() + 20, drop.bottom() + 2);
-    assert!(a.menu.is_none());
-    assert_eq!(a.cursor, cursor, "the click only closed the menu");
+    assert!(a.panels.menu.is_none());
+    assert_eq!(a.nav.cursor, cursor, "the click only closed the menu");
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_menu_row_works_whatever_has_the_focus() {
     frame(&a, 140, 40);
     let (wx, wy) = row(&a, "Window / level…");
     click(&mut a, wx, wy);
-    assert_eq!(a.meta, Some(Meta::Layers));
+    assert_eq!(a.panels.meta, Some(Meta::Layers));
     assert!(a.win_focused());
     frame(&a, 140, 40);
     let (x, y) = title(&a, "Display");
@@ -227,11 +227,11 @@ fn a_menu_row_works_whatever_has_the_focus() {
     frame(&a, 140, 40);
     let (cx, cy) = row(&a, "Next colormap");
     click(&mut a, cx, cy);
-    assert_eq!(a.cmap, Colormap::Gray.next());
+    assert_eq!(a.display.cmap, Colormap::Gray.next());
     assert!(a.win_focused(), "the focus stays where it was");
     // and F10 reaches the menus from there too
     key(&mut a, KeyCode::F(10));
-    assert!(a.menu.is_some());
+    assert!(a.panels.menu.is_some());
     key(&mut a, KeyCode::Esc);
     assert!(a.win_focused());
 }
@@ -242,22 +242,22 @@ fn a_ticked_panel_row_closes_the_panel_even_without_the_focus() {
     let mut a = app();
     key(&mut a, KeyCode::Char('L'));
     key(&mut a, KeyCode::Char('1'));
-    assert_eq!(a.meta, Some(Meta::Layers));
-    assert!(!a.meta_focus);
+    assert_eq!(a.panels.meta, Some(Meta::Layers));
+    assert!(!a.panels.meta_focus);
     frame(&a, 140, 40);
     let (x, y) = title(&a, "Panels");
     click(&mut a, x, y);
     frame(&a, 140, 40);
     let (lx, ly) = row(&a, "Layers");
     click(&mut a, lx, ly);
-    assert_eq!(a.meta, None);
-    assert!(!a.meta_focus);
+    assert_eq!(a.panels.meta, None);
+    assert!(!a.panels.meta_focus);
 }
 
 #[test]
 fn ticks_and_greyed_rows_follow_the_state() {
     let mut a = app();
-    assert_eq!(a.checked(Action::Crosshair), Some(a.crosshair));
+    assert_eq!(a.checked(Action::Crosshair), Some(a.display.crosshair));
     assert_eq!(a.checked(Action::Open), None);
     assert!(!a.enabled(Action::NextFile) && !a.enabled(Action::TimeSeries) && !a.enabled(Action::Sidecar));
     assert!(!a.enabled(Action::ZoomOut));
@@ -283,9 +283,9 @@ fn the_dropdown_keeps_terminal_images_out_of_its_box() {
     };
     let before = starts(&a);
     assert_eq!(before, 3, "one image per pane");
-    a.clear = false;
+    a.req.clear = false;
     key(&mut a, KeyCode::F(10));
-    assert!(a.clear, "opening a menu sends the images again");
+    assert!(a.req.clear, "opening a menu sends the images again");
     // the File menu covers the axial pane (top left): it shows half blocks while the menu is open, not an image
     assert_eq!(starts(&a), 2);
     let axial = frame(&a, 120, 40);
@@ -294,9 +294,9 @@ fn the_dropdown_keeps_terminal_images_out_of_its_box() {
     // and says why it looks coarse; the panes that keep their images say nothing
     assert_eq!(axial.matches("low res while menu is open").count(), 1, "{axial}");
     assert!(!axial.contains("half-blocks · low res"), "{axial}");
-    a.clear = false;
+    a.req.clear = false;
     key(&mut a, KeyCode::Esc);
-    assert!(a.clear, "closing it too");
+    assert!(a.req.clear, "closing it too");
     assert_eq!(starts(&a), 3);
     assert!(!frame(&a, 120, 40).contains("low res"), "full resolution again: no note");
 }
@@ -371,7 +371,7 @@ fn help_from_the_menu_is_not_covered_by_the_images_sent_again() {
     voxbox_core::ui::frame(&mut term, &mut a).unwrap();
     let (rx, ry) = row(&a, "Keyboard shortcuts");
     click(&mut a, rx, ry);
-    assert!(a.show_help && a.clear, "help is open, after a full redraw");
+    assert!(a.panels.show_help && a.req.clear, "help is open, after a full redraw");
     term.backend_mut().written.clear();
     voxbox_core::ui::frame(&mut term, &mut a).unwrap();
     let buf = term.backend().inner.buffer().clone();
@@ -399,7 +399,7 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     key(&mut a, KeyCode::Down);
     assert_eq!(highlighted(&a), Action::About);
     key(&mut a, KeyCode::Enter);
-    assert!(a.show_about && a.menu.is_none());
+    assert!(a.panels.show_about && a.panels.menu.is_none());
     let text = frame(&a, 100, 30);
     for want in [
         "╭ about ",
@@ -415,17 +415,17 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     let narrow = frame(&a, 70, 20);
     assert!(narrow.contains("│ voxbox") && !narrow.contains("▄▄        voxbox"), "{narrow}");
     // while it is open the menubar is not a button, and a key only closes it
-    assert!(a.hits.borrow().menu_titles.is_empty());
+    assert!(a.pointer.hits.borrow().menu_titles.is_empty());
     key(&mut a, KeyCode::Char('c'));
-    assert!(!a.show_about);
-    assert_eq!(a.cmap, Colormap::Gray, "the key only closed the box");
+    assert!(!a.panels.show_about);
+    assert_eq!(a.display.cmap, Colormap::Gray, "the key only closed the box");
     // a click closes it too (and does nothing else)
     a.act(Action::About);
     frame(&a, 100, 30);
-    let cursor = a.cursor;
+    let cursor = a.nav.cursor;
     click(&mut a, 10, 10);
-    assert!(!a.show_about);
-    assert_eq!(a.cursor, cursor);
+    assert!(!a.panels.show_about);
+    assert_eq!(a.nav.cursor, cursor);
 }
 
 // ---- menus over the picker ----
@@ -436,32 +436,32 @@ fn the_menus_open_over_the_picker() {
     a.open_picker(voxbox_core::app::Purpose::Open);
     // F10 opens the menus, and Esc goes back to the picker as it was
     key(&mut a, KeyCode::F(10));
-    assert!(a.menu.is_some() && a.picker.is_some());
+    assert!(a.panels.menu.is_some() && a.files.picker.is_some());
     let text = frame(&a, 120, 40);
     assert!(text.contains("Open…"), "the dropdown is drawn over the picker:\n{text}");
     key(&mut a, KeyCode::Esc);
-    assert!(a.menu.is_none() && a.picker.is_some());
+    assert!(a.panels.menu.is_none() && a.files.picker.is_some());
     // keys still go to the picker
     key(&mut a, KeyCode::Char('x'));
-    assert_eq!(a.picker.as_ref().unwrap().query, "x");
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "x");
     // a click on a title opens its menu; a row does what it does (Help → About, over the picker)
     frame(&a, 120, 40);
     let (x, y) = title(&a, "Help");
     click(&mut a, x, y);
-    assert!(a.menu.is_some(), "clicking the menubar works over the picker");
+    assert!(a.panels.menu.is_some(), "clicking the menubar works over the picker");
     frame(&a, 120, 40);
     let (x, y) = row(&a, "About voxbox");
     click(&mut a, x, y);
-    assert!(a.show_about && a.picker.is_some());
+    assert!(a.panels.show_about && a.files.picker.is_some());
     // closing About leaves the picker
     key(&mut a, KeyCode::Esc);
-    assert!(!a.show_about && a.picker.is_some());
+    assert!(!a.panels.show_about && a.files.picker.is_some());
 }
 
 #[test]
 fn the_welcome_screen_has_the_menus_and_its_keys_are_buttons() {
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
-    a.show_menu = true;
+    a.panels.show_menu = true;
     let text = frame(&a, 120, 40);
     // (the box's choices are spaced `key  words`; the footer's hints `key words`)
     assert!(text.contains("o  open a file") && text.contains("F10  menus") && text.contains("q  quit"), "{text}");
@@ -471,10 +471,10 @@ fn the_welcome_screen_has_the_menus_and_its_keys_are_buttons() {
     let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("F10  menus")).unwrap();
     let x = line[..line.find("F10  menus").unwrap()].chars().count() as u16;
     click(&mut a, x, y as u16);
-    assert!(a.menu.is_some(), "the F10 button opens the menus");
+    assert!(a.panels.menu.is_some(), "the F10 button opens the menus");
     key(&mut a, KeyCode::Esc);
     // the browser's: dropping, nothing uploaded, no quit
-    a.device_files = true;
+    a.host.device_files = true;
     let text = frame(&a, 120, 40);
     assert!(text.contains("open files or a folder") && text.contains("drop them anywhere"), "{text}");
     assert!(text.contains("nothing is uploaded") && !text.contains("q  quit"), "{text}");

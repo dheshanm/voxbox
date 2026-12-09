@@ -447,7 +447,7 @@ fn enlarged_voxels_are_crisp_by_default() {
     };
     // the default (App::smooth = false): only the two voxel values, every voxel a flat 30×30 square
     let app = voxbox_core::app::App::new("x".into(), ColorMode::TrueColor, 2.0);
-    assert!(!app.smooth);
+    assert!(!app.display.smooth);
     assert_eq!(colours(false), BTreeSet::from([[0, 0, 0], [255, 255, 255]]));
     let img = paint(&s, (90, 90), whole, win, Colormap::Gray, false, None, None, 10);
     for (x, y) in [(0, 0), (29, 29), (30, 0), (59, 29), (60, 60), (89, 89)] {

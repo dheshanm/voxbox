@@ -220,7 +220,7 @@ pub fn draw(f: &mut Frame, app: &App, s: &Series, r: Rect) {
         return;
     }
     let hit = TsHit { panel: r, graph, nt };
-    app.hits.borrow_mut().grad = Some(hit);
+    app.pointer.hits.borrow_mut().grad = Some(hit);
     if !g.has_bvals() {
         let (text, st) = if g.bvecs.is_some() {
             ("no b-values; directions are on each image's edge", theme::dim())

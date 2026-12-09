@@ -154,15 +154,15 @@ impl Host {
     /// `voxbox-server --freesurfer-home`), and the link it was opened with.
     pub(crate) fn start(&mut self, query: &str, base: String, start: String, freesurfer: String) {
         if !freesurfer.is_empty() {
-            self.app.freesurfer_lut = Some(PathBuf::from(freesurfer));
+            self.app.host.freesurfer_lut = Some(PathBuf::from(freesurfer));
         }
         if !start.is_empty() {
             // the server's files are remote, but for those dropped on the page (`/@device`)
             vfs::set_remote("/", true);
             vfs::set_remote("/@device", false);
-            self.app.browse_dir = Some(PathBuf::from(&start));
+            self.app.files.browse_dir = Some(PathBuf::from(&start));
         }
-        self.app.share = Some(Share { base, mounts: None });
+        self.app.host.share = Some(Share { base, mounts: None });
         // the address as opened: not set again until the view differs from it
         self.url_shown = crate::address();
         let link = match Link::decode(query) {
@@ -175,7 +175,7 @@ impl Host {
         let mut lists: Vec<(PathBuf, usize, bool)> =
             link.open_paths().into_iter().filter(|p| vfs::is_remote(p)).map(|p| (p, ANCESTORS, true)).collect();
         for l in link.layer_specs() {
-            let table = l.table(self.app.freesurfer_lut.as_deref());
+            let table = l.table(self.app.host.freesurfer_lut.as_deref());
             lists.extend(
                 [Some(l.path), table]
                     .into_iter()

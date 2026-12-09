@@ -364,17 +364,17 @@ fn a_panel_key_focuses_an_open_panel_before_closing_it() {
     let mut a = app_with(dir.path());
     for (k, m) in [("L", Meta::Layers), ("i", Meta::Header)] {
         press(&mut a, k);
-        assert_eq!(a.meta, Some(m), "{k} opens");
-        assert!(a.meta_focus, "{k} focuses what it opens");
+        assert_eq!(a.panels.meta, Some(m), "{k} opens");
+        assert!(a.panels.meta_focus, "{k} focuses what it opens");
         press(&mut a, "1");
-        assert_eq!(a.meta, Some(m), "a pane key leaves the panel open");
-        assert!(!a.meta_focus);
+        assert_eq!(a.panels.meta, Some(m), "a pane key leaves the panel open");
+        assert!(!a.panels.meta_focus);
         press(&mut a, k);
-        assert_eq!(a.meta, Some(m), "{k} with the focus elsewhere keeps the panel");
-        assert!(a.meta_focus, "{k} with the focus elsewhere focuses the panel");
+        assert_eq!(a.panels.meta, Some(m), "{k} with the focus elsewhere keeps the panel");
+        assert!(a.panels.meta_focus, "{k} with the focus elsewhere focuses the panel");
         press(&mut a, k);
-        assert_eq!(a.meta, None, "{k} with the focus on the panel closes it");
-        assert!(!a.meta_focus);
+        assert_eq!(a.panels.meta, None, "{k} with the focus on the panel closes it");
+        assert!(!a.panels.meta_focus);
     }
     // the window box counts as the layers panel's focus: `L` closes from there
     press(&mut a, "L");
@@ -382,7 +382,7 @@ fn a_panel_key_focuses_an_open_panel_before_closing_it() {
     key(&mut a, KeyCode::Tab, KeyModifiers::NONE);
     assert!(a.win_focused());
     press(&mut a, "L");
-    assert_eq!(a.meta, None, "L from the window box closes the panel");
+    assert_eq!(a.panels.meta, None, "L from the window box closes the panel");
 }
 
 #[test]
@@ -398,28 +398,28 @@ fn layer_loads_do_not_disturb_the_base_file_load() {
     // a base file is loading (n / p) while a layer finishes
     a.set_files(vec!["data/base.nii".into(), "data/other.nii".into()]);
     a.loading = Some(Loading { read: Default::default(), total: 1, started: std::time::Instant::now() });
-    a.want = Some(1);
+    a.files.want = Some(1);
     a.add_layer(LayerSpec::new(seg, Kind::Labels), false);
     let started = a.begin_layer_loads();
     assert_eq!(started.len(), 1);
     let (path, id) = &started[0];
     a.on_msg(Msg::LayerLoaded(*id, open(path)));
     assert!(a.loading.is_some(), "the base load is still running");
-    assert_eq!(a.want, Some(1), "the requested file is still waiting");
-    assert_eq!(a.layers.len(), 1);
-    assert_eq!(a.sel, 0, "command-line layers leave the base selected");
+    assert_eq!(a.files.want, Some(1), "the requested file is still waiting");
+    assert_eq!(a.stack.layers.len(), 1);
+    assert_eq!(a.stack.sel, 0, "command-line layers leave the base selected");
     // a failed layer is reported, not shown as the base's error
     a.add_layer(LayerSpec::new("missing.nii".into(), Kind::Scalar), false);
     let (_, id) = a.begin_layer_loads()[0].clone();
     a.on_msg(Msg::LayerFailed(id, "missing.nii: not found".into()));
-    assert!(a.error.is_none() && a.layer_error.is_some());
+    assert!(a.error.is_none() && a.stack.error.is_some());
     // switching files keeps the layers
     a.loading = None;
     let (_, base_id) = a.begin_load().unwrap();
     assert!(a.vol.is_none());
     a.on_msg(Msg::Loaded(base_id, phantom(dir.path(), "other.nii", 6.0)));
     assert!(a.vol.is_some());
-    assert_eq!(a.layers.len(), 1);
+    assert_eq!(a.stack.layers.len(), 1);
 }
 
 #[test]
@@ -437,12 +437,12 @@ fn footer_label_matches_what_is_drawn_under_the_cursor() {
     let mut spec = LayerSpec::new(seg, Kind::Labels);
     spec.lut = Some(lut_path);
     load_layer(&mut a, spec, false);
-    assert!(a.layer_error.is_none(), "{:?}", a.layer_error);
+    assert!(a.stack.error.is_none(), "{:?}", a.stack.error);
     let base = a.vol.as_ref().unwrap();
-    let l = &a.layers.list()[0];
+    let l = &a.stack.layers.list()[0];
     let mut seen = std::collections::BTreeSet::new();
     for c in [[2, 3, 4], [11, 14, 13], [20, 5, 9], [5, 20, 20], [23, 27, 25]] {
-        a.cursor = c;
+        a.nav.cursor = c;
         let v = sample_at(base, l, c, 0);
         let footer = draw(&a, 200, 40).lines().last().unwrap().to_string();
         let want = match label_id(v) {
@@ -459,8 +459,8 @@ fn footer_label_matches_what_is_drawn_under_the_cursor() {
         let s = slice::extract(base, plane, c, 0, false);
         let o = Overlay {
             base,
-            layers: a.layers.list(),
-            base_style: a.layers.base(),
+            layers: a.stack.layers.list(),
+            base_style: a.stack.layers.base(),
             plane,
             cursor: c,
             t: 0,
@@ -496,51 +496,51 @@ fn display_keys_act_on_the_selected_layer() {
     .unwrap();
     load_layer(&mut a, LayerSpec::parse(&format!("{}:lo=2,hi=10", z.display()), Kind::Scalar).unwrap(), false);
     load_layer(&mut a, LayerSpec::new(seg, Kind::Auto), false);
-    assert!(a.layers.list()[1].style.is_labels(), "integer image named seg: labels");
-    let base_win = a.window;
+    assert!(a.stack.layers.list()[1].style.is_labels(), "integer image named seg: labels");
+    let base_win = a.display.window;
     // base selected: w changes the base
     press(&mut a, "w");
-    assert_ne!(a.window, base_win);
-    let base_win = a.window;
+    assert_ne!(a.display.window, base_win);
+    let base_win = a.display.window;
     // L opens the panel focused; ↓ selects the overlay; w and c now change it, not the base
     press(&mut a, "L");
-    assert_eq!(a.meta, Some(Meta::Layers));
+    assert_eq!(a.panels.meta, Some(Meta::Layers));
     press(&mut a, "Down");
-    assert_eq!(a.sel, 1);
-    let generation = a.layers.generation();
+    assert_eq!(a.stack.sel, 1);
+    let generation = a.stack.layers.generation();
     press(&mut a, "w c");
-    assert_eq!(a.window, base_win);
-    assert_eq!(a.cmap, Colormap::Gray);
-    let Style::Scalar { window, cmap, .. } = a.layers.list()[0].style else { panic!() };
+    assert_eq!(a.display.window, base_win);
+    assert_eq!(a.display.cmap, Colormap::Gray);
+    let Style::Scalar { window, cmap, .. } = a.stack.layers.list()[0].style else { panic!() };
     assert!(window.width() < 8.0 && cmap != Colormap::Hot, "{window:?} {cmap:?}");
-    assert!(a.layers.generation() > generation, "changes redraw");
+    assert!(a.stack.layers.generation() > generation, "changes redraw");
     assert!(draw(&a, 200, 40).lines().next().unwrap().contains("‹zstat.nii›"));
     press(&mut a, "r");
-    let Style::Scalar { window, .. } = a.layers.list()[0].style else { panic!() };
-    assert_eq!((window.lo, window.hi), a.layers.list()[0].vol.overlay_range(0));
+    let Style::Scalar { window, .. } = a.stack.layers.list()[0].style else { panic!() };
+    assert_eq!((window.lo, window.hi), a.stack.layers.list()[0].vol.overlay_range(0));
     // a label layer: w / c do nothing; e toggles the outline; + - opacity
     press(&mut a, "Down");
-    assert_eq!(a.sel, 2);
+    assert_eq!(a.stack.sel, 2);
     press(&mut a, "w c e -");
-    let Style::Labels { outline, opacity, .. } = a.layers.list()[1].style else { panic!() };
+    let Style::Labels { outline, opacity, .. } = a.stack.layers.list()[1].style else { panic!() };
     assert!(outline);
     assert!((opacity - 0.5).abs() < 1e-6);
     // Space and v hide it; V shows/hides all
     press(&mut a, "Space");
-    assert!(!a.layers.list()[1].visible);
+    assert!(!a.stack.layers.list()[1].visible);
     press(&mut a, "v");
-    assert!(a.layers.list()[1].visible);
+    assert!(a.stack.layers.list()[1].visible);
     press(&mut a, "V");
-    assert!(a.layers.list().iter().all(|l| !l.visible));
+    assert!(a.stack.layers.list().iter().all(|l| !l.visible));
     press(&mut a, "V");
-    assert!(a.layers.list().iter().all(|l| l.visible));
+    assert!(a.stack.layers.list().iter().all(|l| l.visible));
     // ⇧↑ moves it under the scalar layer; d removes it
     key(&mut a, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_eq!(a.sel, 1);
-    assert!(a.layers.list()[0].style.is_labels());
+    assert_eq!(a.stack.sel, 1);
+    assert!(a.stack.layers.list()[0].style.is_labels());
     press(&mut a, "d");
-    assert_eq!(a.layers.len(), 1);
-    assert!(!a.layers.list()[0].style.is_labels());
+    assert_eq!(a.stack.layers.len(), 1);
+    assert!(!a.stack.layers.list()[0].style.is_labels());
     // the panel lists base and layers
     let text = draw(&a, 200, 40);
     assert!(text.contains("base") && text.contains("zstat.nii"), "{text}");
@@ -557,31 +557,31 @@ fn adding_a_layer_from_the_picker_never_changes_the_file_list() {
         synth::write(&dir.path().join("masks").join(n), &spec, |i, _, _, _| (i > 10) as u8 as f64).unwrap();
     }
     a.set_files(vec!["data/base.nii".into(), "data/b.nii".into()]);
-    a.want = None;
-    let files = a.files.clone();
+    a.files.want = None;
+    let files = a.files.list.clone();
     press(&mut a, "L a");
-    assert_eq!(a.picker.as_ref().unwrap().purpose, Purpose::AddLayer);
+    assert_eq!(a.files.picker.as_ref().unwrap().purpose, Purpose::AddLayer);
     // a glob: what it finds is listed in the picker only
     for c in dir.path().join("masks/*.nii").display().to_string().chars() {
         key(&mut a, KeyCode::Char(c), KeyModifiers::NONE);
     }
     press(&mut a, "Enter");
-    let q = a.expand.take().unwrap();
+    let q = a.req.expand.take().unwrap();
     a.on_expanded(voxbox_core::files::expand(&q));
-    assert_eq!(a.files, files);
-    assert_eq!((a.file_idx, a.want), (0, None));
+    assert_eq!(a.files.list, files);
+    assert_eq!((a.files.idx, a.files.want), (0, None));
     assert_eq!(a.picker_files().len(), 2);
-    assert_eq!(a.picker.as_ref().unwrap().tab, Tab::Files);
+    assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Files);
     // Enter adds the selected one as a layer (and selects it once loaded)
     press(&mut a, "Enter");
-    assert!(a.picker.is_none());
-    assert_eq!(a.files, files);
-    assert_eq!(a.want, None);
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, files);
+    assert_eq!(a.files.want, None);
     for (path, id) in a.begin_layer_loads() {
         a.on_msg(Msg::LayerLoaded(id, open(&path)));
     }
-    assert_eq!(a.layers.len(), 1);
-    assert_eq!(a.sel, 1);
+    assert_eq!(a.stack.layers.len(), 1);
+    assert_eq!(a.stack.sel, 1);
 }
 
 #[test]
@@ -625,7 +625,7 @@ fn toggling_a_layer_redraws_the_images() {
     assert_eq!(images(&a), with, "shown again");
     // v with the base selected hides the base itself (the layer stays)
     press(&mut a, "v");
-    assert!(!a.layers.base().visible);
+    assert!(!a.stack.layers.base().visible);
     let base_hidden = images(&a);
     assert_ne!(base_hidden, with);
     assert_ne!(base_hidden, hidden);
@@ -908,19 +908,19 @@ fn base_row_keys_in_the_layers_panel() {
     .unwrap();
     load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
     press(&mut a, "L");
-    assert_eq!(a.sel, 0);
+    assert_eq!(a.stack.sel, 0);
     // Space hides the base, + - fade it (10% steps)
     press(&mut a, "Space");
-    assert!(!a.layers.base().visible);
+    assert!(!a.stack.layers.base().visible);
     assert!(draw(&a, 200, 40).lines().next().unwrap().contains("base hidden"));
     press(&mut a, "Space - - -");
-    assert!(a.layers.base().visible);
-    assert!((a.layers.base().opacity - 0.7).abs() < 1e-6);
+    assert!(a.stack.layers.base().visible);
+    assert!((a.stack.layers.base().opacity - 0.7).abs() < 1e-6);
     // ⇧↓ moves the base above the label layer; the rows follow, and ↑ from the base reaches the layer
     key(&mut a, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!((a.sel, a.layers.base().below), (0, 1));
+    assert_eq!((a.stack.sel, a.stack.layers.base().below), (0, 1));
     press(&mut a, "Up");
-    assert_eq!(a.sel, 1);
+    assert_eq!(a.stack.sel, 1);
     let text = draw(&a, 200, 40);
     let row = |name: &str| text.lines().skip(1).position(|l| l.contains(name) && l.contains('●')).unwrap();
     // rows show names without the extension
@@ -928,17 +928,17 @@ fn base_row_keys_in_the_layers_panel() {
     assert!(seg_line < base_line, "the label layer is listed first (under the base):\n{text}");
     // d removes the layer; the base can't be removed
     press(&mut a, "d");
-    assert_eq!((a.layers.len(), a.sel, a.layers.base().below), (0, 0, 0));
+    assert_eq!((a.stack.layers.len(), a.stack.sel, a.stack.layers.base().below), (0, 0, 0));
     press(&mut a, "d");
     assert!(a.vol.is_some());
     // v outside the panel works on the base too
     press(&mut a, "Esc v");
-    assert!(!a.layers.base().visible);
+    assert!(!a.stack.layers.base().visible);
 }
 
 /// Feed the browser the listing it asked for, as the main loop does.
 fn list(a: &mut App) {
-    let (dir, id) = a.want_listing.take().expect("a listing was asked for");
+    let (dir, id) = a.req.listing.take().expect("a listing was asked for");
     let r = voxbox_core::files::list_dir(&dir);
     a.on_msg(Msg::Listed(id, dir, r));
 }
@@ -947,13 +947,13 @@ fn list(a: &mut App) {
 fn select(a: &mut App, name: &str) {
     let text = draw(a, 120, 40);
     let rows = a.browse_rows();
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     let entries = p.browse.entries.as_ref().unwrap();
     let i = rows
         .iter()
         .position(|r| matches!(r, voxbox_core::app::Row::Entry(i) if entries[*i].name == name))
         .unwrap_or_else(|| panic!("{name} not listed:\n{text}"));
-    a.picker.as_mut().unwrap().sel = i;
+    a.files.picker.as_mut().unwrap().sel = i;
 }
 
 #[test]
@@ -962,13 +962,13 @@ fn adding_a_layer_by_browsing_starts_beside_the_base() {
     let mut a = app_with(dir.path());
     let base = dir.path().join("base.nii");
     a.set_files(vec![base.clone()]);
-    a.want = None;
+    a.files.want = None;
     let aff = a.vol.as_ref().unwrap().canon.affine;
     let spec = Spec::new([24, 28, 26, 1], DType::U8, aff);
     synth::write(&dir.path().join("mask.nii"), &spec, |i, _, _, _| (i > 10) as u8 as f64).unwrap();
     std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
     press(&mut a, "L a");
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!((p.purpose, p.tab), (Purpose::AddLayer, Tab::Browse));
     assert_eq!(p.browse.dir, voxbox_core::app::absolute(dir.path()));
     list(&mut a);
@@ -976,12 +976,12 @@ fn adding_a_layer_by_browsing_starts_beside_the_base() {
     assert!(text.contains("mask.nii") && !text.contains("notes.txt"), "images only:\n{text}");
     select(&mut a, "mask.nii");
     press(&mut a, "Enter");
-    assert!(a.picker.is_none());
-    assert_eq!(a.files, [base], "adding a layer leaves the files alone");
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, [base], "adding a layer leaves the files alone");
     let loads = a.begin_layer_loads();
     assert_eq!(loads.len(), 1);
     assert_eq!(loads[0].0.file_name().unwrap(), "mask.nii");
-    assert_eq!(a.browse_dir.as_deref(), Some(voxbox_core::app::absolute(dir.path()).as_path()));
+    assert_eq!(a.files.browse_dir.as_deref(), Some(voxbox_core::app::absolute(dir.path()).as_path()));
 }
 
 #[test]
@@ -990,9 +990,9 @@ fn t_picks_a_colour_table_for_a_labels_layer() {
     let mut a = app_with(dir.path());
     let aff = a.vol.as_ref().unwrap().canon.affine;
     let seg = write(dir.path(), "seg.nii", [24, 28, 26], DType::I16, aff, block_label);
-    a.layers.push(Layer::labels(seg, Lut::default()));
+    a.stack.layers.push(Layer::labels(seg, Lut::default()));
     let stat = write(dir.path(), "stat.nii", [24, 28, 26], DType::F32, aff, |i, _, _| i as f64 * 0.37);
-    a.layers.push(Layer::scalar(stat));
+    a.stack.layers.push(Layer::scalar(stat));
     std::fs::create_dir(dir.path().join("tables")).unwrap();
     std::fs::write(dir.path().join("tables/good.txt"), "0 Unknown 0 0 0 0\n1 Left-Thing 255 0 0 0\n").unwrap();
     std::fs::write(dir.path().join("tables/bad.lut"), "not a table\n").unwrap();
@@ -1000,13 +1000,13 @@ fn t_picks_a_colour_table_for_a_labels_layer() {
 
     // the scalar layer has no table
     press(&mut a, "L");
-    a.sel = 2;
+    a.stack.sel = 2;
     press(&mut a, "T");
-    assert!(a.picker.is_none());
+    assert!(a.files.picker.is_none());
     // the labels layer: the browser opens beside its image, listing tables
-    a.sel = 1;
+    a.stack.sel = 1;
     press(&mut a, "T");
-    let p = a.picker.as_ref().unwrap();
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!((p.purpose, p.tab), (Purpose::Lut(0), Tab::Browse));
     assert!(!a.has_files_tab(), "a table is only browsed for");
     list(&mut a);
@@ -1018,12 +1018,12 @@ fn t_picks_a_colour_table_for_a_labels_layer() {
     // a file that isn't a table: the error is shown and the picker stays
     select(&mut a, "bad.lut");
     press(&mut a, "Enter");
-    let p = a.picker.as_ref().expect("still open");
+    let p = a.files.picker.as_ref().expect("still open");
     assert!(p.note.as_ref().is_some_and(|(e, err)| *err && e.contains("bad.lut")), "{:?}", p.note);
     select(&mut a, "good.txt");
     press(&mut a, "Enter");
-    assert!(a.picker.is_none());
-    let Style::Labels { lut, .. } = &a.layers.list()[0].style else { panic!("labels") };
+    assert!(a.files.picker.is_none());
+    let Style::Labels { lut, .. } = &a.stack.layers.list()[0].style else { panic!("labels") };
     assert_eq!(lut.source.as_deref(), Some(dir.path().join("tables/good.txt").as_path()));
     assert_eq!(lut.name(1), Some("Left-Thing"));
 }
@@ -1043,7 +1043,7 @@ fn series(dir: &Path, name: &str, nt: usize, dx: f64, offset: f64) -> std::path:
 fn app_on(path: &Path) -> App {
     let mut a = App::new(path.display().to_string(), ColorMode::TrueColor, 2.0);
     a.set_files(vec![path.to_path_buf()]);
-    a.want = None;
+    a.files.want = None;
     a.set_volume(open(path));
     a
 }
@@ -1057,36 +1057,36 @@ fn arrows_step_the_selected_layers_volume_and_pin_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 5, 0.0, 10_000.0), Kind::Scalar), true);
-    assert_eq!(a.sel, 1);
-    let value = |a: &App| sample_at(a.vol.as_ref().unwrap(), a.layers.get(0).unwrap(), a.cursor, a.t);
+    assert_eq!(a.stack.sel, 1);
+    let value = |a: &App| sample_at(a.vol.as_ref().unwrap(), a.stack.layers.get(0).unwrap(), a.nav.cursor, a.nav.t);
     let v0 = value(&a);
     // the overlay steps on its own, pinned there; the base stays
     arrow(&mut a, true);
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(1)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (0, LayerT::Fixed(1)));
     assert_eq!(value(&a), v0 + 100.0, "the value shown comes from the overlay's volume 1");
     assert!(draw(&a, 200, 40).lines().next().unwrap().contains("vol 1 of 0–4"), "the header gives the layer's volume");
     // ] clamps to the layer's last volume
     press(&mut a, "]");
-    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(4));
+    assert_eq!(a.stack.layers.get(0).unwrap().t, LayerT::Fixed(4));
     arrow(&mut a, false);
-    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(3));
+    assert_eq!(a.stack.layers.get(0).unwrap().t, LayerT::Fixed(3));
     // with the base selected, the base steps alone
-    a.sel = 0;
+    a.stack.sel = 0;
     arrow(&mut a, true);
     arrow(&mut a, true);
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (2, LayerT::Fixed(3)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (2, LayerT::Fixed(3)));
     assert_eq!(value(&a), v0 + 300.0);
     // the wheel over the time-series plot steps what the plot shows: the selected 4D layer
-    a.sel = 1;
+    a.stack.sel = 1;
     draw(&a, 200, 40);
-    let ts = a.hits.borrow().ts.expect("the plot is drawn").graph;
+    let ts = a.pointer.hits.borrow().ts.expect("the plot is drawn").graph;
     a.handle_mouse(MouseEvent {
         kind: MouseEventKind::ScrollUp,
         column: ts.x + 1,
         row: ts.y + 1,
         modifiers: KeyModifiers::NONE,
     });
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (2, LayerT::Fixed(4)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (2, LayerT::Fixed(4)));
 }
 
 #[test]
@@ -1096,30 +1096,30 @@ fn the_time_series_plot_follows_the_selected_4d_image() {
     // one voxel along x from the base: base voxel i is the layer's voxel i − 1
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 8, 1.0, 10_000.0), Kind::Scalar), false);
     let plot = |a: &App| draw(a, 200, 40).lines().find(|l| l.contains("time series")).unwrap().to_string();
-    let vox = a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    let vox = a.vol.as_ref().unwrap().canon.voxel(a.nav.cursor);
     // the base selected: its own series, named (layers are open, so which image is plotted is said)
     let title = plot(&a);
     assert!(title.contains("time series · dwi1.nii"), "{title}");
     assert!(title.contains(&format!("vox {} {} {}", vox[0], vox[1], vox[2])), "{title}");
-    assert_eq!(a.hits.borrow().ts.unwrap().nt, 5);
+    assert_eq!(a.pointer.hits.borrow().ts.unwrap().nt, 5);
     // the layer selected: its series, at its own voxel under the cursor
-    a.sel = 1;
+    a.stack.sel = 1;
     let title = plot(&a);
     assert!(title.contains("time series · dwi2.nii"), "{title}");
     assert!(title.contains(&format!("vox {} {} {}", vox[0] - 1, vox[1], vox[2])), "{title}");
-    let ts = a.hits.borrow().ts.unwrap();
+    let ts = a.pointer.hits.borrow().ts.unwrap();
     assert_eq!(ts.nt, 8);
     // a click on the plot pins the layer at that volume; the base stays
     let col = (ts.graph.x..ts.graph.right()).find(|&c| ts.volume_at(c) == 6).unwrap();
     click(&mut a, col, ts.graph.y + 1);
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
     // the cursor off the layer's edge: said so, the plot still drawn
-    a.cursor = a.vol.as_ref().unwrap().canon.from_voxel([0, vox[1], vox[2]]);
+    a.nav.cursor = a.vol.as_ref().unwrap().canon.from_voxel([0, vox[1], vox[2]]);
     assert!(plot(&a).contains("cursor outside this image"));
     // the base again
-    a.sel = 0;
+    a.stack.sel = 0;
     assert!(plot(&a).contains("time series · dwi1.nii"));
-    assert_eq!(a.hits.borrow().ts.unwrap().nt, 5);
+    assert_eq!(a.pointer.hits.borrow().ts.unwrap().nt, 5);
 }
 
 #[test]
@@ -1127,12 +1127,12 @@ fn a_3d_base_has_a_plot_while_its_4d_layer_is_selected() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "t1.nii", 1, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi.nii", 6, 0.0, 0.0), Kind::Scalar), true);
-    assert_eq!(a.sel, 1);
+    assert_eq!(a.stack.sel, 1);
     draw(&a, 200, 40);
-    assert_eq!(a.hits.borrow().ts.map(|h| h.nt), Some(6));
-    a.sel = 0;
+    assert_eq!(a.pointer.hits.borrow().ts.map(|h| h.nt), Some(6));
+    a.stack.sel = 0;
     draw(&a, 200, 40);
-    assert!(a.hits.borrow().ts.is_none(), "a 3D base has no series");
+    assert!(a.pointer.hits.borrow().ts.is_none(), "a 3D base has no series");
 }
 
 #[test]
@@ -1140,27 +1140,27 @@ fn playback_steps_the_selected_4d_layer_and_loops_within_its_own_volumes() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 3, 0.0, 10_000.0), Kind::Scalar), true);
-    assert_eq!(a.sel, 1);
+    assert_eq!(a.stack.sel, 1);
     press(&mut a, "Space");
-    assert!(a.play.is_some());
+    assert!(a.playback.run.is_some());
     let mut seen = Vec::new();
     for _ in 0..4 {
-        let due = a.play.unwrap().next;
+        let due = a.playback.run.unwrap().next;
         a.tick(due);
-        seen.push(a.layers.get(0).unwrap().t);
+        seen.push(a.stack.layers.get(0).unwrap().t);
     }
     assert_eq!(seen, [LayerT::Fixed(1), LayerT::Fixed(2), LayerT::Fixed(0), LayerT::Fixed(1)]);
-    assert_eq!(a.t, 0, "the base stays where it was");
+    assert_eq!(a.nav.t, 0, "the base stays where it was");
     // and backward, wrapping round within the layer's own three volumes
-    a.fps = -a.fps;
+    a.playback.fps = -a.playback.fps;
     let mut back = Vec::new();
     for _ in 0..3 {
-        let due = a.play.unwrap().next;
+        let due = a.playback.run.unwrap().next;
         a.tick(due);
-        back.push(a.layers.get(0).unwrap().t);
+        back.push(a.stack.layers.get(0).unwrap().t);
     }
     assert_eq!(back, [LayerT::Fixed(0), LayerT::Fixed(2), LayerT::Fixed(1)]);
-    assert_eq!(a.t, 0);
+    assert_eq!(a.nav.t, 0);
 }
 
 #[test]
@@ -1168,17 +1168,17 @@ fn a_volume_typed_in_the_go_to_prompt_goes_to_the_selected_4d_layer() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 8, 0.0, 10_000.0), Kind::Scalar), true);
-    assert_eq!(a.sel, 1);
-    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    assert_eq!(a.stack.sel, 1);
+    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.nav.cursor);
     // the layer is selected: it is pinned at the typed volume (within its own 8), the base stays
     press(&mut a, ": 1 , 2 , 3 , 6 Enter");
     assert_eq!(vox(&a), [1, 2, 3]);
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (0, LayerT::Fixed(6)));
     // the base is selected: its volume moves (clamped to its own 5), the layer stays pinned
-    a.sel = 0;
+    a.stack.sel = 0;
     press(&mut a, ": 4 , 5 , 6 , 9 Enter");
     assert_eq!(vox(&a), [4, 5, 6]);
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (4, LayerT::Fixed(6)));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (4, LayerT::Fixed(6)));
 }
 
 #[test]
@@ -1187,16 +1187,16 @@ fn layers_with_other_volume_counts_step_within_their_own() {
     // a 4D layer over a 3D base: following, it is stuck on its first volume
     let mut a = app_on(&series(dir.path(), "t1.nii", 1, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "bold.nii", 3, 0.0, 0.0), Kind::Scalar), true);
-    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 1), 0);
+    assert_eq!(a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 1), 0);
     arrow(&mut a, true);
     press(&mut a, "]");
-    assert_eq!((a.t, a.layers.get(0).unwrap().t), (0, LayerT::Fixed(2)));
-    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 1), 2);
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().t), (0, LayerT::Fixed(2)));
+    assert_eq!(a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 1), 2);
     // a 4D layer of 3 volumes over a base of 5
     let mut a = app_on(&series(dir.path(), "dwi.nii", 5, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "bold.nii", 3, 0.0, 0.0), Kind::Scalar), true);
     press(&mut a, "]");
-    assert_eq!((a.t, a.layers.get(0).unwrap().volume_index(a.t, 5)), (0, 2));
+    assert_eq!((a.nav.t, a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 5)), (0, 2));
 }
 
 #[test]
@@ -1204,27 +1204,27 @@ fn f_pins_or_follows_and_is_left_alone_for_3d_layers() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_on(&series(dir.path(), "dwi1.nii", 5, 0.0, 0.0));
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "dwi2.nii", 5, 0.0, 0.0), Kind::Scalar), true);
-    a.t = 2;
+    a.nav.t = 2;
     press(&mut a, "L");
-    assert_eq!(a.meta, Some(Meta::Layers));
+    assert_eq!(a.panels.meta, Some(Meta::Layers));
     press(&mut a, "f");
-    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(2), "pinned where it was");
-    a.sel = 0;
+    assert_eq!(a.stack.layers.get(0).unwrap().t, LayerT::Fixed(2), "pinned where it was");
+    a.stack.sel = 0;
     arrow(&mut a, true);
-    a.sel = 1;
-    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 2);
+    a.stack.sel = 1;
+    assert_eq!(a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 5), 2);
     press(&mut a, "f");
-    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Follow);
-    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 3, "follows the base again");
+    assert_eq!(a.stack.layers.get(0).unwrap().t, LayerT::Follow);
+    assert_eq!(a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 5), 3, "follows the base again");
     // a 3D layer: arrows step the base, and f stays the zoom view's "centre on the cursor"
     load_layer(&mut a, LayerSpec::new(series(dir.path(), "mask.nii", 1, 0.0, 0.0), Kind::Scalar), true);
-    assert_eq!(a.sel, 2);
+    assert_eq!(a.stack.sel, 2);
     arrow(&mut a, true);
-    assert_eq!(a.t, 4);
+    assert_eq!(a.nav.t, 4);
     press(&mut a, "z");
-    assert!(a.zoom.is_some());
+    assert!(a.layout.zoom.is_some());
     press(&mut a, "f");
-    assert!(a.zooms[a.zoom.unwrap() as usize].center.is_some(), "f centred the zoom view");
+    assert!(a.layout.zooms[a.layout.zoom.unwrap() as usize].center.is_some(), "f centred the zoom view");
 }
 
 #[test]
@@ -1243,42 +1243,42 @@ fn m_makes_a_layer_the_base() {
     )
     .unwrap();
     load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
-    a.t = 2;
-    a.cursor = [8, 9, 10];
-    let mm = a.vol.as_ref().unwrap().canon.world(a.cursor);
-    let shown: Vec<usize> = a.layers.list().iter().map(|l| l.volume_index(2, 5)).collect();
+    a.nav.t = 2;
+    a.nav.cursor = [8, 9, 10];
+    let mm = a.vol.as_ref().unwrap().canon.world(a.nav.cursor);
+    let shown: Vec<usize> = a.stack.layers.list().iter().map(|l| l.volume_index(2, 5)).collect();
     assert_eq!(shown, [0, 2, 0], "dwi2 has another volume count, so it shows its first");
     press(&mut a, "L");
     // a label layer can't be the base
-    a.sel = 3;
+    a.stack.sel = 3;
     press(&mut a, "m");
     assert_eq!(a.vol.as_ref().unwrap().path, base_path);
     // dwi2 and the base trade places
-    a.sel = 1;
-    let g = a.layers.generation();
+    a.stack.sel = 1;
+    let g = a.stack.layers.generation();
     press(&mut a, "m");
     let v = a.vol.as_ref().unwrap();
     assert_eq!(v.path, other);
-    assert_eq!(a.layers.get(0).unwrap().vol.path, base_path);
-    assert_eq!(a.sel, 0, "the new base is selected");
-    assert!(a.layers.generation() > g);
-    assert_eq!(v.canon.world(a.cursor), mm, "the cursor keeps its world position");
-    assert_eq!((a.window.lo, a.window.hi), v.range);
-    assert_eq!(a.files[a.file_idx], other);
+    assert_eq!(a.stack.layers.get(0).unwrap().vol.path, base_path);
+    assert_eq!(a.stack.sel, 0, "the new base is selected");
+    assert!(a.stack.layers.generation() > g);
+    assert_eq!(v.canon.world(a.nav.cursor), mm, "the cursor keeps its world position");
+    assert_eq!((a.display.window.lo, a.display.window.hi), v.range);
+    assert_eq!(a.files.list[a.files.idx], other);
     // every image keeps showing the volume it showed
-    assert_eq!(a.t, 0);
-    assert_eq!(a.layers.get(0).unwrap().t, LayerT::Fixed(2));
-    assert_eq!(a.layers.get(1).unwrap().t, LayerT::Fixed(2), "dwi3 no longer matches the base, so it is pinned");
-    let now: Vec<usize> = a.layers.list().iter().map(|l| l.volume_index(a.t, v.nt)).collect();
+    assert_eq!(a.nav.t, 0);
+    assert_eq!(a.stack.layers.get(0).unwrap().t, LayerT::Fixed(2));
+    assert_eq!(a.stack.layers.get(1).unwrap().t, LayerT::Fixed(2), "dwi3 no longer matches the base, so it is pinned");
+    let now: Vec<usize> = a.stack.layers.list().iter().map(|l| l.volume_index(a.nav.t, v.nt)).collect();
     assert_eq!(now, [2, 2, 0]);
     // the old base, now a layer, keeps the layer slot's colour map
-    assert!(matches!(a.layers.get(0).unwrap().style, Style::Scalar { cmap: Colormap::Hot, .. }));
+    assert!(matches!(a.stack.layers.get(0).unwrap().style, Style::Scalar { cmap: Colormap::Hot, .. }));
     // and it can come back
-    a.sel = 1;
+    a.stack.sel = 1;
     press(&mut a, "m");
     assert_eq!(a.vol.as_ref().unwrap().path, base_path);
-    assert_eq!(a.t, 2);
-    assert_eq!(a.layers.get(0).unwrap().volume_index(a.t, 5), 0);
+    assert_eq!(a.nav.t, 2);
+    assert_eq!(a.stack.layers.get(0).unwrap().volume_index(a.nav.t, 5), 0);
 }
 
 fn click(a: &mut App, col: u16, row: u16) {
@@ -1299,7 +1299,7 @@ fn the_layers_panel_is_a_slim_column_as_tall_as_its_content() {
     press(&mut a, "L");
     let text = draw(&a, 240, 60);
     let (panel, ts) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         (h.panel.unwrap(), h.ts.unwrap().panel)
     };
     assert_eq!(panel.width, 60, "slim, whatever the terminal width");
@@ -1315,12 +1315,12 @@ fn the_layers_panel_is_a_slim_column_as_tall_as_its_content() {
             press(&mut a, k);
         }
         draw(&a, 240, 60);
-        assert_eq!(a.hits.borrow().panel, Some(panel), "after {k}");
+        assert_eq!(a.pointer.hits.borrow().panel, Some(panel), "after {k}");
     }
     // the header tab keeps its wide, full-height column beside the images and the plot
     press(&mut a, "i");
     draw(&a, 240, 60);
-    let h = a.hits.borrow();
+    let h = a.pointer.hits.borrow();
     assert_eq!(h.panel.unwrap().width, 90);
     assert!(h.ts.unwrap().panel.width < 240);
 }
@@ -1331,17 +1331,17 @@ fn either_line_of_a_layer_row_selects_it() {
     let mut a = app_with(dir.path());
     load_layer(&mut a, LayerSpec::new(phantom(dir.path(), "two.nii", -6.0).path.clone(), Kind::Scalar), false);
     press(&mut a, "L");
-    assert_eq!(a.sel, 0);
+    assert_eq!(a.stack.sel, 0);
     draw(&a, 160, 40);
     let (x, ys) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         let ys: Vec<u16> = h.layer_rows.iter().filter(|(s, _)| *s == 1).map(|r| r.1).collect();
         (h.panel.unwrap().x + 3, ys)
     };
     assert_eq!(ys.len(), 2, "two lines a row");
     assert_eq!(ys[1], ys[0] + 1);
     click(&mut a, x, ys[1]);
-    assert_eq!(a.sel, 1);
+    assert_eq!(a.stack.sel, 1);
 }
 
 #[test]
@@ -1371,24 +1371,24 @@ fn the_layers_panel_takes_the_spare_grid_cell() {
     press(&mut a, "L");
     let text = draw(&a, 120, 60);
     let (panel, cell, ts) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         let at = |p: Plane| h.panes.iter().find(|x| x.0 == p).unwrap().1;
         let (c, s) = (at(Plane::Coronal), at(Plane::Sagittal));
         (h.panel.unwrap(), ratatui::layout::Rect { x: c.x, y: s.y, width: c.width, height: s.height }, h.ts.unwrap())
     };
     // in place of the info box, with the window box at its bottom
-    let win = a.hits.borrow().win.as_ref().unwrap().area;
+    let win = a.pointer.hits.borrow().win.as_ref().unwrap().area;
     assert_eq!((panel.x, panel.y, panel.width), (cell.x, cell.y, cell.width), "{text}");
     assert_eq!((win.x, win.width, win.y, win.bottom()), (cell.x, cell.width, panel.bottom(), cell.bottom()), "{text}");
     assert!(!text.contains("info"), "{text}");
     assert_eq!(ts.panel.width, 120, "the time series runs the whole width");
     press(&mut a, "Down");
     draw(&a, 120, 60);
-    assert_eq!(a.hits.borrow().panel, Some(panel));
+    assert_eq!(a.pointer.hits.borrow().panel, Some(panel));
     // no spare cell in the zoom view: a slim column again
-    a.zoom = Some(Plane::Axial);
+    a.layout.zoom = Some(Plane::Axial);
     draw(&a, 120, 60);
-    let p = a.hits.borrow().panel.unwrap();
+    let p = a.pointer.hits.borrow().panel.unwrap();
     assert!(p.width <= 60 && p.x + p.width == 120, "{p:?}");
 }
 
@@ -1421,29 +1421,29 @@ fn the_gradients_strip_follows_the_selected_4d_image() {
     let text = draw(&a, 240, 60);
     assert!(text.contains("gradients · 3 shells · b0×1 · 1000×2 · 2000×2"), "{text}");
     let (ts, g) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         (h.ts.unwrap(), h.grad.unwrap())
     };
     // under the plot, across the images and the panel
     assert_eq!((g.panel.x, g.panel.width, g.panel.y), (0, 240, ts.panel.bottom()));
     assert_eq!(g.nt, 5);
     // the layer selected: its own table, at its own volume
-    a.sel = 1;
+    a.stack.sel = 1;
     press(&mut a, "]");
     let text = draw(&a, 240, 60);
     assert!(text.contains("gradients · 2 shells · b0×1 · 700×3"), "{text}");
     assert!(text.contains("vol 3 · b=700"), "{text}");
-    assert_eq!(a.hits.borrow().grad.unwrap().nt, 4);
+    assert_eq!(a.pointer.hits.borrow().grad.unwrap().nt, 4);
     // the base selected again: back to its table
-    a.sel = 0;
+    a.stack.sel = 0;
     let text = draw(&a, 240, 60);
     assert!(text.contains("gradients · 3 shells · b0×1 · 1000×2 · 2000×2"), "{text}");
     // the layer's table comes along when it becomes the base
-    a.sel = 1;
+    a.stack.sel = 1;
     press(&mut a, "m");
     let text = draw(&a, 240, 60);
     assert!(text.contains("gradients · 2 shells · b0×1 · 700×3"), "{text}");
-    assert_eq!(a.hits.borrow().grad.unwrap().nt, 4);
+    assert_eq!(a.pointer.hits.borrow().grad.unwrap().nt, 4);
 }
 
 #[test]
@@ -1453,25 +1453,25 @@ fn the_layers_panel_keys_and_dots_are_buttons() {
     load_layer(&mut a, LayerSpec::new(phantom(dir.path(), "two.nii", -6.0).path.clone(), Kind::Scalar), true);
     press(&mut a, "L");
     // focus on the panes: a click on the grid must still reach the panel
-    a.meta_focus = false;
+    a.panels.meta_focus = false;
     draw(&a, 160, 40);
     let (panel, space) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         let space = h.keys.iter().find(|k| k.1.code == KeyCode::Char(' ')).map(|k| k.0).expect("a Space button");
         (h.panel.unwrap(), space)
     };
     assert!(panel.contains((space.x, space.y).into()), "in the panel's key grid");
     // Space in the grid: the panel takes the focus and the selected layer hides
-    assert!(a.layers.get(0).unwrap().visible);
+    assert!(a.stack.layers.get(0).unwrap().visible);
     click(&mut a, space.x, space.y);
-    assert!(a.meta_focus);
-    assert!(!a.layers.get(0).unwrap().visible);
+    assert!(a.panels.meta_focus);
+    assert!(!a.stack.layers.get(0).unwrap().visible);
     // the base row's dot: selects it and hides the base
     draw(&a, 160, 40);
-    let dot = a.hits.borrow().layer_dots.iter().find(|d| d.0 == 0).unwrap().1;
+    let dot = a.pointer.hits.borrow().layer_dots.iter().find(|d| d.0 == 0).unwrap().1;
     click(&mut a, dot.x + 1, dot.y);
-    assert_eq!(a.sel, 0);
-    assert!(!a.layers.base().visible);
+    assert_eq!(a.stack.sel, 0);
+    assert!(!a.stack.layers.base().visible);
 }
 
 // The layer strip: each image of the stack on its own, beside the panes where there is room.
@@ -1488,7 +1488,7 @@ fn add_seg(a: &mut App, dir: &Path) {
 
 /// The strip's thumbnails as last drawn: (layer selection, plane, cells).
 fn thumbs(a: &App) -> Vec<(usize, Plane, ratatui::layout::Rect)> {
-    a.hits.borrow().strip.iter().map(|(s, p, r, _)| (*s, *p, *r)).collect()
+    a.pointer.hits.borrow().strip.iter().map(|(s, p, r, _)| (*s, *p, *r)).collect()
 }
 
 #[test]
@@ -1496,14 +1496,14 @@ fn the_layer_strip_shows_each_image_where_there_is_room() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
     // off until asked for, layers or not
-    assert!(!a.show_strip);
+    assert!(!a.panels.show_strip);
     add_seg(&mut a, dir.path());
     draw(&a, 200, 50);
     assert!(thumbs(&a).is_empty(), "off by default");
     press(&mut a, "u");
     // no layers: no strip, whatever the room
     let mut bare = app_with(dir.path());
-    bare.show_strip = true;
+    bare.panels.show_strip = true;
     draw(&bare, 200, 50);
     assert!(thumbs(&bare).is_empty());
     let text = draw(&a, 200, 50);
@@ -1514,7 +1514,7 @@ fn the_layer_strip_shows_each_image_where_there_is_room() {
     assert_eq!(t.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), want, "{text}");
     assert!(text.contains("layer thumbnails") && text.contains("● 2 seg"), "{text}");
     // clear of the panes, and every thumbnail big enough to read
-    let panes: Vec<_> = a.hits.borrow().panes.iter().map(|p| p.1).collect();
+    let panes: Vec<_> = a.pointer.hits.borrow().panes.iter().map(|p| p.1).collect();
     assert_eq!(panes.len(), 3);
     for (_, _, r) in &t {
         assert!(panes.iter().all(|p| !p.intersects(*r)), "{r:?} over a pane\n{text}");
@@ -1531,7 +1531,7 @@ fn the_layer_strip_shows_each_image_where_there_is_room() {
     press(&mut a, "u");
     draw(&a, 200, 50);
     assert!(thumbs(&a).is_empty());
-    let after = a.hits.borrow().panes[0].1;
+    let after = a.pointer.hits.borrow().panes[0].1;
     assert!(after.height > before.height, "{before:?} → {after:?}");
     press(&mut a, "u");
     draw(&a, 200, 50);
@@ -1555,13 +1555,13 @@ fn the_layer_strip_shows_each_image_where_there_is_room() {
 fn the_layer_strip_goes_where_it_leaves_the_panes_most() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    a.show_strip = true;
+    a.panels.show_strip = true;
     add_seg(&mut a, dir.path());
     let strip = |a: &App, cols: u16, rows: u16| {
         let text = draw(a, cols, rows);
         let t = thumbs(a);
         assert!(!t.is_empty(), "{cols}×{rows}\n{text}");
-        let panes = a.hits.borrow().panes.iter().map(|p| p.1).reduce(|x, y| x.union(y)).unwrap();
+        let panes = a.pointer.hits.borrow().panes.iter().map(|p| p.1).reduce(|x, y| x.union(y)).unwrap();
         (t.iter().map(|x| x.2).reduce(|x, y| x.union(y)).unwrap(), panes)
     };
     // wide and short: down the right side
@@ -1574,7 +1574,7 @@ fn the_layer_strip_goes_where_it_leaves_the_panes_most() {
     press(&mut a, "L");
     let text = draw(&a, 240, 60);
     let t = thumbs(&a);
-    let panel = a.hits.borrow().panel.unwrap();
+    let panel = a.pointer.hits.borrow().panel.unwrap();
     assert!(!t.is_empty(), "{text}");
     assert!(t.iter().all(|x| x.2.y >= panel.bottom()), "{text}");
 }
@@ -1588,51 +1588,51 @@ fn a_thumbnail_click_selects_first_then_moves_the_cursor() {
     use voxbox_core::input::MouseButton::Left;
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    a.show_strip = true;
+    a.panels.show_strip = true;
     add_seg(&mut a, dir.path());
     press(&mut a, "2");
     draw(&a, 200, 50);
-    assert_eq!((a.sel, a.active), (0, Plane::Coronal));
+    assert_eq!((a.stack.sel, a.nav.active), (0, Plane::Coronal));
     let thumb = |a: &App, sel: usize, p: Plane| thumbs(a).into_iter().find(|t| t.0 == sel && t.1 == p).unwrap().2;
     let r = thumb(&a, 1, Plane::Axial);
-    let start = a.cursor;
+    let start = a.nav.cursor;
     let n = Plane::Axial.normal();
     // the first click (off the crosshair) selects the layer and its pane; neither it nor a drag from it moves the
     // cursor
     click(&mut a, r.x + 1, r.y + 1);
-    assert_eq!((a.sel, a.active), (1, Plane::Axial), "the layer and its pane are selected");
+    assert_eq!((a.stack.sel, a.nav.active), (1, Plane::Axial), "the layer and its pane are selected");
     mouse(&mut a, MouseEventKind::Drag(Left), r.x + 3, r.y + 2);
-    assert_eq!(a.cursor, start, "the selecting click leaves the cursor");
+    assert_eq!(a.nav.cursor, start, "the selecting click leaves the cursor");
     mouse(&mut a, MouseEventKind::Up(Left), r.x + 3, r.y + 2);
     // now current: a click there moves the cursor, on the same slice
     draw(&a, 200, 50);
     click(&mut a, r.x + 1, r.y + 1);
-    let first = a.cursor;
+    let first = a.nav.cursor;
     assert_ne!(first, start, "a further click moves the cursor");
     assert_eq!(first[n], start[n], "on the same slice");
     // and a drag carries it with the pointer, until the button is let go
     mouse(&mut a, MouseEventKind::Drag(Left), r.right() - 2, r.bottom() - 2);
-    let dragged = a.cursor;
+    let dragged = a.nav.cursor;
     assert_ne!(dragged, first, "the drag moves the cursor");
     assert_eq!(dragged[n], start[n]);
     mouse(&mut a, MouseEventKind::Up(Left), r.right() - 2, r.bottom() - 2);
     mouse(&mut a, MouseEventKind::Drag(Left), r.x + 1, r.y + 1);
-    assert_eq!(a.cursor, dragged, "no drag after the release");
+    assert_eq!(a.nav.cursor, dragged, "no drag after the release");
     // another image and plane: the first click only selects them again
     draw(&a, 200, 50);
     let r = thumb(&a, 0, Plane::Sagittal);
     click(&mut a, r.x + 1, r.y + 1);
-    assert_eq!((a.sel, a.active, a.cursor), (0, Plane::Sagittal, dragged));
+    assert_eq!((a.stack.sel, a.nav.active, a.nav.cursor), (0, Plane::Sagittal, dragged));
     // with the layers panel focused, the first click focuses the pane, even on the current image and plane
     press(&mut a, "L");
-    assert!(a.meta_focus);
+    assert!(a.panels.meta_focus);
     draw(&a, 200, 50);
     let r = thumb(&a, 0, Plane::Sagittal);
     click(&mut a, r.x + 1, r.y + 1);
-    assert!(!a.meta_focus, "the pane has the focus");
-    assert_eq!((a.sel, a.active, a.cursor), (0, Plane::Sagittal, dragged), "the cursor stays");
+    assert!(!a.panels.meta_focus, "the pane has the focus");
+    assert_eq!((a.stack.sel, a.nav.active, a.nav.cursor), (0, Plane::Sagittal, dragged), "the cursor stays");
     click(&mut a, r.x + 1, r.y + 1);
-    assert_ne!(a.cursor, dragged, "then clicks point");
+    assert_ne!(a.nav.cursor, dragged, "then clicks point");
 }
 
 #[test]
@@ -1696,7 +1696,7 @@ fn the_layer_strip_sends_an_image_per_thumbnail() {
 fn snapshot_layer_strip() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    a.show_strip = true;
+    a.panels.show_strip = true;
     add_seg(&mut a, dir.path());
     insta::assert_snapshot!(draw(&a, 160, 48));
 }
@@ -1705,23 +1705,23 @@ fn snapshot_layer_strip() {
 fn the_layer_strip_labels_select_and_its_border_hides_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
-    a.show_strip = true;
+    a.panels.show_strip = true;
     add_seg(&mut a, dir.path());
     press(&mut a, "2");
     let text = draw(&a, 200, 50);
-    assert_eq!(a.sel, 0);
+    assert_eq!(a.stack.sel, 0);
     // a click on the layer's label selects it, and nothing else changes
-    let label = a.hits.borrow().strip_labels.iter().find(|l| l.0 == 1).unwrap().1;
+    let label = a.pointer.hits.borrow().strip_labels.iter().find(|l| l.0 == 1).unwrap().1;
     assert!(text.lines().nth(label.y as usize).unwrap().contains("● 2 seg"), "{text}");
-    let (cursor, active) = (a.cursor, a.active);
+    let (cursor, active) = (a.nav.cursor, a.nav.active);
     click(&mut a, label.x + 2, label.y);
-    assert_eq!(a.sel, 1, "the label selects its image");
-    assert_eq!((a.cursor, a.active), (cursor, active), "the cursor and the focused pane stay");
+    assert_eq!(a.stack.sel, 1, "the label selects its image");
+    assert_eq!((a.nav.cursor, a.nav.active), (cursor, active), "the cursor and the focused pane stay");
     // and back to the base, by its label
     draw(&a, 200, 50);
-    let base = a.hits.borrow().strip_labels.iter().find(|l| l.0 == 0).unwrap().1;
+    let base = a.pointer.hits.borrow().strip_labels.iter().find(|l| l.0 == 0).unwrap().1;
     click(&mut a, base.x + 2, base.y);
-    assert_eq!(a.sel, 0);
+    assert_eq!(a.stack.sel, 0);
     // `u hide` on the strip's bottom border, a button
     let text = draw(&a, 200, 50);
     let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("u hide")).expect(&text);
@@ -1729,9 +1729,9 @@ fn the_layer_strip_labels_select_and_its_border_hides_it() {
     assert!(y as u16 >= bottom && line.starts_with('╰'), "on the strip's bottom edge\n{text}");
     let x = line.chars().position(|c| c == 'u').unwrap() as u16;
     click(&mut a, x, y as u16);
-    assert!(!a.show_strip, "the button hides the strip");
+    assert!(!a.panels.show_strip, "the button hides the strip");
     draw(&a, 200, 50);
-    assert!(thumbs(&a).is_empty() && a.hits.borrow().strip_labels.is_empty());
+    assert!(thumbs(&a).is_empty() && a.pointer.hits.borrow().strip_labels.is_empty());
 }
 
 /// The base and two layers (`two`, then `three`), the layers panel open and drawn.
@@ -1747,17 +1747,17 @@ fn stack_of_three(dir: &Path) -> App {
 
 /// The stack, bottom first, by file name (`base` for the base).
 fn stack_names(a: &App) -> Vec<String> {
-    (0..a.layers.rows())
-        .map(|r| match a.layers.sel_at(r) {
+    (0..a.stack.layers.rows())
+        .map(|r| match a.stack.layers.sel_at(r) {
             0 => "base".to_string(),
-            s => a.layers.get(s - 1).unwrap().vol.path.file_stem().unwrap().to_string_lossy().to_string(),
+            s => a.stack.layers.get(s - 1).unwrap().vol.path.file_stem().unwrap().to_string_lossy().to_string(),
         })
         .collect()
 }
 
 /// The screen row of stack row `r`'s second line, and a column inside the panel's rows (past the dot).
 fn stack_row(a: &App, r: usize) -> (u16, u16) {
-    let h = a.hits.borrow();
+    let h = a.pointer.hits.borrow();
     let ys: Vec<u16> = h.layer_stack.iter().filter(|s| s.0 == r).map(|s| s.1).collect();
     (h.panel.unwrap().x + 4, ys[1])
 }
@@ -1770,7 +1770,7 @@ fn dragging_a_row_moves_it_through_the_stack_as_shift_arrows_do() {
     assert_eq!(stack_names(&a), ["base", "two", "three"]);
     // the keyboard's answer, for comparison
     let mut k = stack_of_three(dir.path());
-    k.sel = 2;
+    k.stack.sel = 2;
     key(&mut k, KeyCode::Up, KeyModifiers::SHIFT);
     key(&mut k, KeyCode::Up, KeyModifiers::SHIFT);
     assert_eq!(stack_names(&k), ["three", "base", "two"]);
@@ -1780,15 +1780,15 @@ fn dragging_a_row_moves_it_through_the_stack_as_shift_arrows_do() {
     let (_, y1) = stack_row(&a, 1);
     let (_, y0) = stack_row(&a, 0);
     click(&mut a, x, y2);
-    assert_eq!(a.sel, 2);
+    assert_eq!(a.stack.sel, 2);
     mouse(&mut a, MouseEventKind::Drag(Left), x, y1);
     assert_eq!(stack_names(&a), ["base", "three", "two"]);
     mouse(&mut a, MouseEventKind::Drag(Left), x, y0);
     mouse(&mut a, MouseEventKind::Up(Left), x, y0);
     assert_eq!(stack_names(&a), stack_names(&k));
-    assert_eq!(a.layers.base().below, k.layers.base().below);
-    assert_eq!(a.layers.base().below, 1, "one layer is now under the base");
-    assert_eq!(stack_names(&a)[a.layers.row_of(a.sel)], "three", "the moved image stays selected");
+    assert_eq!(a.stack.layers.base().below, k.stack.layers.base().below);
+    assert_eq!(a.stack.layers.base().below, 1, "one layer is now under the base");
+    assert_eq!(stack_names(&a)[a.stack.layers.row_of(a.stack.sel)], "three", "the moved image stays selected");
     // released: a further drag moves nothing
     draw(&a, 160, 40);
     mouse(&mut a, MouseEventKind::Drag(Left), x, y2);
@@ -1804,16 +1804,16 @@ fn a_dragged_row_past_the_stack_stops_at_its_end_and_a_click_only_selects() {
     let (x, y1) = stack_row(&a, 1);
     click(&mut a, x, y1);
     mouse(&mut a, MouseEventKind::Up(Left), x, y1);
-    assert_eq!((a.sel, stack_names(&a)), (1, vec!["base".into(), "two".into(), "three".into()]));
+    assert_eq!((a.stack.sel, stack_names(&a)), (1, vec!["base".into(), "two".into(), "three".into()]));
     // the base, dragged down into the details, goes to the top of the stack (the last row)
     let (_, y0) = stack_row(&a, 0);
     click(&mut a, x, y0);
-    assert_eq!(a.sel, 0);
-    let bottom = a.hits.borrow().panel.unwrap().bottom() - 2;
+    assert_eq!(a.stack.sel, 0);
+    let bottom = a.pointer.hits.borrow().panel.unwrap().bottom() - 2;
     mouse(&mut a, MouseEventKind::Drag(Left), x, bottom);
     mouse(&mut a, MouseEventKind::Up(Left), x, bottom);
     assert_eq!(stack_names(&a), ["two", "three", "base"]);
-    assert_eq!((a.sel, a.layers.base().below), (0, 2));
+    assert_eq!((a.stack.sel, a.stack.layers.base().below), (0, 2));
     // and dragged up past the panel, back to the bottom
     draw(&a, 160, 40);
     let (_, y2) = stack_row(&a, 2);

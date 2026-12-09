@@ -41,7 +41,7 @@ use crate::render::layer::Style as LStyle;
 /// again in the same frame (its corner outside the overlay) would show through every one of them.
 /// The frame drawn comes back (its buffer: what each cell ended up holding).
 pub fn frame<'a, B: Backend>(term: &'a mut Terminal<B>, app: &mut App) -> Result<CompletedFrame<'a>, B::Error> {
-    if std::mem::take(&mut app.clear) {
+    if std::mem::take(&mut app.req.clear) {
         term.backend_mut().clear_region(ClearType::All)?;
         // swap_buffers resets the buffer it leaves: the first makes the last frame current (blank), to be marked;
         // the second leaves it as the previous frame, which no real cell equals, so every cell is written again
@@ -55,12 +55,12 @@ pub fn frame<'a, B: Backend>(term: &'a mut Terminal<B>, app: &mut App) -> Result
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let bar = u16::from(app.show_menu);
+    let bar = u16::from(app.panels.show_menu);
     let [menu_row, head, body, foot] =
         Layout::vertical([Constraint::Length(bar), Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)])
             .areas(f.area());
     {
-        let mut h = app.hits.borrow_mut();
+        let mut h = app.pointer.hits.borrow_mut();
         h.keys.clear();
         h.menu_titles.clear();
         h.menu_items.clear();
@@ -78,14 +78,14 @@ pub fn draw(f: &mut Frame, app: &App) {
         h.win = None;
         h.header_window = None;
     }
-    if app.show_menu {
+    if app.panels.show_menu {
         menu::bar(f, app, menu_row);
     }
     header(f, app, head);
     match (&app.vol, &app.error, &app.loading) {
         (Some(v), _, _) => {
             {
-                let mut h = app.hits.borrow_mut();
+                let mut h = app.pointer.hits.borrow_mut();
                 h.panel = None;
                 h.panel_tabs.clear();
                 h.layer_rows.clear();
@@ -93,7 +93,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 h.ts = None;
                 h.grad = None;
             }
-            if app.meta == Some(crate::app::Meta::Layers) && body.width >= 60 {
+            if app.panels.meta == Some(crate::app::Meta::Layers) && body.width >= 60 {
                 // the layers panel: a slim column only as tall as its content, beside the images; the time series
                 // runs under both
                 // the layer strip under the images and the panel, never between them
@@ -104,7 +104,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 // the whole width its cells are only bigger. Otherwise a slim column beside the images.
                 let pw = (body.width / 4).clamp(46, 60).min(body.width - 24);
                 let [left, col] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(top);
-                let arr = match app.zoom {
+                let arr = match app.layout.zoom {
                     Some(_) => None,
                     None => {
                         let full = panes::arrange(app, v, top);
@@ -137,14 +137,14 @@ pub fn draw(f: &mut Frame, app: &App) {
                 if let Some(w) = win {
                     window::draw(f, app, v, w);
                 }
-            } else if app.meta.is_some() && body.width >= 60 {
+            } else if app.panels.meta.is_some() && body.width >= 60 {
                 let pw = (body.width * 2 / 5).clamp(40, 90).min(body.width - 24);
                 let [left, right] = Layout::horizontal([Constraint::Min(24), Constraint::Length(pw)]).areas(body);
                 body_draw(f, app, v, left);
                 meta::draw(f, app, v, right);
-            } else if app.meta.is_some() {
-                app.hits.borrow_mut().panes.clear();
-                if app.meta == Some(crate::app::Meta::Layers) {
+            } else if app.panels.meta.is_some() {
+                app.pointer.hits.borrow_mut().panes.clear();
+                if app.panels.meta == Some(crate::app::Meta::Layers) {
                     let (panel, win) = window::split_fill(app, v, body);
                     meta::draw(f, app, v, panel);
                     if let Some(w) = win {
@@ -164,7 +164,7 @@ pub fn draw(f: &mut Frame, app: &App) {
                 Line::styled(e.clone(), Style::new().fg(theme::crit())),
             ];
             let hint =
-                if app.files.len() > 1 { "n / p: next / previous file · o: pick one" } else { "o: pick a file" };
+                if app.files.list.len() > 1 { "n / p: next / previous file · o: pick one" } else { "o: pick a file" };
             lines.extend([Line::from(""), Line::styled(hint, theme::dim())]);
             let r = centered(body, 80, lines.len() as u16 + 3);
             let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel("error"));
@@ -182,29 +182,29 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
         // nothing to show (started without files, or waiting for the first one); not under the picker, which is
         // smaller and would leave the box's edges showing round it
-        (None, None, None) if app.want.is_none() && app.picker.is_none() => welcome(f, app, body),
+        (None, None, None) if app.files.want.is_none() && app.files.picker.is_none() => welcome(f, app, body),
         (None, None, None) => {}
     }
     footer(f, app, foot);
-    if app.picker.is_some() {
+    if app.files.picker.is_some() {
         picker::draw(f, app, f.area());
     }
-    if app.show_help {
+    if app.panels.show_help {
         help(f, app, f.area());
     }
-    if app.show_about {
+    if app.panels.show_about {
         about(f, app, f.area());
     }
-    if app.menu.is_some() {
+    if app.panels.menu.is_some() {
         // without the menubar row (`--no-menu`), F10 shows the bar over the header while a menu is open
-        if !app.show_menu {
+        if !app.panels.show_menu {
             menu::bar(f, app, head);
         }
         menu::dropdown(f, app, f.area());
     }
     // what a click would press, under the pointer
-    if let Some((x, y)) = app.hover
-        && let Some(r) = app.hits.borrow().hover_at(x, y)
+    if let Some((x, y)) = app.pointer.hover
+        && let Some(r) = app.pointer.hits.borrow().hover_at(x, y)
     {
         let area = f.area();
         f.buffer_mut().set_style(r.intersection(area), Style::new().add_modifier(Modifier::REVERSED));
@@ -214,7 +214,7 @@ pub fn draw(f: &mut Frame, app: &App) {
 /// The welcome screen, while no file is open: what voxbox is, how to open something, and where the keys and menus
 /// are. The same in a terminal and in a browser, which adds dropping files on the page (`App::device_files`).
 fn welcome(f: &mut Frame, app: &App, body: Rect) {
-    let browser = app.device_files;
+    let browser = app.host.device_files;
     let types = ".nii .nii.gz .hdr/.img .mgh .mgz, with the .json, .bval and .bvec beside them";
     // (key text, what it does) per choice row; several choices on a row are spaced apart
     let mut rows: Vec<Vec<(&str, &str)>> = Vec::new();
@@ -237,7 +237,7 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
     let with_logo = !theme::plain() && body.width >= width + pad && body.height >= height.max(logo::H + 2);
     let pad = if with_logo { pad } else { 0 };
     let r = centered(body, width + pad, if with_logo { height.max(logo::H + 2) } else { height });
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     let mut lines =
         vec![Line::from(vec![Span::styled(title, theme::bold()), Span::styled(tagline, theme::dim())]), Line::from("")];
     for (i, row) in rows.iter().enumerate() {
@@ -268,7 +268,7 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
     f.render_widget(block, r);
     f.render_widget(Paragraph::new(lines), Rect { x: inner.x + pad, width: inner.width.saturating_sub(pad), ..inner });
     if with_logo {
-        logo::draw(Rect { x: inner.x + 1, ..inner }, f.buffer_mut(), app.mode, app.graphics());
+        logo::draw(Rect { x: inner.x + 1, ..inner }, f.buffer_mut(), app.display.mode, app.graphics());
     }
 }
 
@@ -316,9 +316,9 @@ fn plots_draw(f: &mut Frame, app: &App, r: Rect) -> Rect {
 
 /// The zoom view, the lightbox, or the pane grid.
 fn images_draw(f: &mut Frame, app: &App, v: &crate::vol::Volume, r: Rect) {
-    match app.zoom {
+    match app.layout.zoom {
         Some(p) => zoom::draw(f, app, v, r, p),
-        None if app.lightbox.is_some() => lightbox::draw(f, app, v, r, app.active),
+        None if app.layout.lightbox.is_some() => lightbox::draw(f, app, v, r, app.nav.active),
         None => panes::draw(f, app, v, r),
     }
 }
@@ -366,11 +366,12 @@ pub(crate) fn centered(r: Rect, w: u16, h: u16) -> Rect {
 fn header(f: &mut Frame, app: &App, r: Rect) {
     let sep = || Span::styled(" │ ", Style::new().fg(theme::faint()));
     // with the menubar, the app's name and the renderer are on it, and this line is only about the open image
-    let mut spans = if app.show_menu { vec![Span::raw(" ")] } else { vec![Span::styled(" voxbox ", theme::heading())] };
+    let mut spans =
+        if app.panels.show_menu { vec![Span::raw(" ")] } else { vec![Span::styled(" voxbox ", theme::heading())] };
     // where the window's text is (start column, first and end span) and its `…` that may become a colour bar
     let mut window_at = None;
-    if app.files.len() > 1 {
-        let n = format!("[{}/{}] ", app.file_idx + 1, app.files.len());
+    if app.files.list.len() > 1 {
+        let n = format!("[{}/{}] ", app.files.idx + 1, app.files.list.len());
         spans.push(Span::styled(n, Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD)));
     }
     match &app.vol {
@@ -381,11 +382,14 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             if v.nt > 1 {
                 spans.push(sep());
                 let st = Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD);
-                if app.play.is_some() {
-                    spans.push(Span::styled(format!("{} {}", play_arrow(app.fps), vol_of(app.t, v.nt)), st));
-                    spans.push(Span::styled(format!(" · {}", fps_label(app.fps)), theme::dim()));
+                if app.playback.run.is_some() {
+                    spans.push(Span::styled(
+                        format!("{} {}", play_arrow(app.playback.fps), vol_of(app.nav.t, v.nt)),
+                        st,
+                    ));
+                    spans.push(Span::styled(format!(" · {}", fps_label(app.playback.fps)), theme::dim()));
                 } else {
-                    spans.push(Span::styled(vol_of(app.t, v.nt), st));
+                    spans.push(Span::styled(vol_of(app.nav.t, v.nt), st));
                 }
             }
             spans.push(sep());
@@ -417,13 +421,15 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         let n0 = spans.len();
         // `gray 0 … 919`: the `…` becomes a colour bar of the map when the line has room for it (below)
         let scalar = match app.selected() {
-            None => Some((app.cmap, app.window, String::new())),
+            None => Some((app.display.cmap, app.display.window, String::new())),
             Some(l) => {
                 spans.push(Span::styled(format!("‹{}› ", l.name()), Style::new().fg(theme::accent())));
                 match &l.style {
-                    LStyle::Scalar { window, cmap, .. } => Some((*cmap, *window, layers::style_rest(l, app.t, v.nt))),
+                    LStyle::Scalar { window, cmap, .. } => {
+                        Some((*cmap, *window, layers::style_rest(l, app.nav.t, v.nt)))
+                    }
                     LStyle::Labels { .. } => {
-                        spans.push(Span::raw(layers::style_summary(l, app.t, v.nt)));
+                        spans.push(Span::raw(layers::style_summary(l, app.nav.t, v.nt)));
                         None
                     }
                 }
@@ -438,36 +444,36 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
         }
         window_at = Some((x0, n0, spans.len(), bar));
         // say plainly when the display is interpolated rather than the raw voxels
-        if app.smooth {
+        if app.display.smooth {
             spans.push(Span::styled(" bilinear", Style::new().fg(theme::warn())));
         } else {
             spans.push(Span::styled(" nearest", theme::dim()));
         }
-        if app.radiological {
+        if app.display.radiological {
             spans.push(Span::styled(" radiological", Style::new().fg(theme::warn())));
         }
         if let Some(sc) = &v.sidecar {
             spans.push(sep());
             spans.push(Span::raw(format!("json {}", sc.fields.len())));
         }
-        if !app.layers.is_empty() || !app.layer_loads.is_empty() {
+        if !app.stack.layers.is_empty() || !app.stack.loads.is_empty() {
             spans.push(sep());
-            let shown = app.layers.list().iter().filter(|l| l.visible).count();
-            let n = app.layers.len();
+            let shown = app.stack.layers.list().iter().filter(|l| l.visible).count();
+            let n = app.stack.layers.len();
             let mut t = format!("layers {shown}/{n}");
-            if !app.layer_loads.is_empty() {
-                t.push_str(&format!(" +{} loading", app.layer_loads.len()));
+            if !app.stack.loads.is_empty() {
+                t.push_str(&format!(" +{} loading", app.stack.loads.len()));
             }
             spans.push(Span::raw(t));
         }
-        if !app.layers.base().visible {
+        if !app.stack.layers.base().visible {
             spans.push(Span::styled(" base hidden (v)", Style::new().fg(theme::warn())));
         }
-        if app.layer_error.is_some() {
+        if app.stack.error.is_some() {
             spans.push(Span::styled(" layer error (L)", Style::new().fg(theme::crit())));
         }
     }
-    if app.vol.is_some() && !app.show_menu {
+    if app.vol.is_some() && !app.panels.show_menu {
         spans.push(sep());
         spans.push(Span::styled(app.graphics().map_or("half-blocks", |g| g.name()), theme::dim()));
     }
@@ -480,14 +486,14 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             && used + COLOR_BAR + 2 <= r.width as usize + 3
         {
             let mut cells = vec![Span::raw(" ")];
-            cells.extend(color_bar(cmap, app.mode));
+            cells.extend(color_bar(cmap, app.display.mode));
             cells.push(Span::raw(" "));
             n1 += cells.len() - 1;
             spans.splice(i..=i, cells);
         }
         let w: u16 = spans[n0..n1].iter().map(|s| s.width() as u16).sum();
         let hr = Rect::new(x0, r.y, w, 1).intersection(r);
-        app.hits.borrow_mut().header_window = (!hr.is_empty()).then_some(hr);
+        app.pointer.hits.borrow_mut().header_window = (!hr.is_empty()).then_some(hr);
     }
     f.render_widget(
         Paragraph::new(Line::from(spans)).style(Style::new().bg(theme::header_bg()).fg(theme::header_fg())),
@@ -536,7 +542,7 @@ fn goto_line(app: &App, g: &crate::app::Goto, r: Rect) -> Line<'static> {
     }
     spans.push(Span::styled(hint + " · ", theme::dim()));
     let mut x = r.x + spans.iter().map(|s| s.width()).sum::<usize>() as u16;
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     hits.keys.clear();
     for (i, (k, d)) in [("Enter", "go"), ("Esc", "cancel")].into_iter().enumerate() {
         if i > 0 {
@@ -570,7 +576,7 @@ fn play_hints(app: &App, h: &mut Vec<(&'static str, &'static str)>) {
     if !app.can_play() {
         return;
     }
-    if app.play.is_some() {
+    if app.playback.run.is_some() {
         h.extend([("Space", "pause"), ("< >", "speed / reverse")]);
     } else {
         h.push(("Space", "play"));
@@ -578,7 +584,7 @@ fn play_hints(app: &App, h: &mut Vec<(&'static str, &'static str)>) {
 }
 
 fn footer(f: &mut Frame, app: &App, r: Rect) {
-    if let Some(g) = &app.goto {
+    if let Some(g) = &app.modes.goto {
         f.render_widget(Paragraph::new(goto_line(app, g, r)), r);
         return;
     }
@@ -587,7 +593,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         None => vec![],
     };
     // a message (a snapshot saved) takes the hints' place for a moment
-    if let Some(fl) = app.flash.as_ref().filter(|_| app.jump.is_none()) {
+    if let Some(fl) = app.panels.flash.as_ref().filter(|_| app.modes.jump.is_none()) {
         let st = Style::new().fg(if fl.error { theme::crit() } else { theme::accent() });
         let msg = Span::styled(format!(" {} ", fl.text), st);
         let (lw, mw) = (left.iter().map(|s| s.width()).sum::<usize>(), msg.width());
@@ -602,16 +608,16 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     }
     // in priority order: hints are dropped from the end until the line fits ("? help" always stays, except in jump
     // mode, where every letter is a label)
-    let jumping = app.jump.is_some();
+    let jumping = app.modes.jump.is_some();
     let tail: &[(&str, &str)] = if jumping { &[] } else { &[("?", "help"), ("q", "quit")] };
     let mut hints: Vec<(&str, &str)> = if jumping {
         let mut h = vec![("a–z 0–9", "pick")];
-        if app.jump.as_ref().is_some_and(|j| !j.history.is_empty()) {
+        if app.modes.jump.as_ref().is_some_and(|j| !j.history.is_empty()) {
             h.push(("Backspace", "back"));
         }
         h.extend([("Enter '", "done"), ("Esc", "cancel")]);
         h
-    } else if app.win_focused() && app.win_edit.typing.is_some() {
+    } else if app.win_focused() && app.winbox.edit.typing.is_some() {
         vec![("0–9 . -", "type"), ("Backspace", "erase"), ("Enter", "set"), ("Esc", "cancel")]
     } else if app.win_focused() {
         if app.sel_window().is_some() {
@@ -628,23 +634,23 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         } else {
             vec![("Esc", "layers"), ("Tab", "panes")]
         }
-    } else if app.meta_focus && app.meta == Some(crate::app::Meta::Layers) {
+    } else if app.panels.meta_focus && app.panels.meta == Some(crate::app::Meta::Layers) {
         let mut h = vec![("↑↓", "select"), ("Space", "show"), ("+ -", "opacity")];
         if app.selected().is_some_and(|l| l.style.is_labels()) {
             h.extend([("e", "outline"), ("T", "table")]);
         }
-        let win = app.hits.borrow().win.is_some();
+        let win = app.pointer.hits.borrow().win.is_some();
         h.extend([("a", "add"), ("d", "remove"), ("Tab", if win { "window" } else { "panes" }), ("Esc", "close")]);
         h
-    } else if app.meta_focus && app.meta.is_some() {
+    } else if app.panels.meta_focus && app.panels.meta.is_some() {
         vec![("↑↓", "scroll"), ("Tab", "panes"), ("i J", "header / sidecar"), ("Esc", "close")]
-    } else if app.lightbox.is_some() {
+    } else if app.layout.lightbox.is_some() {
         let mut h = vec![("↑↓ hjkl", "tile"), ("+ -", "size"), ("0", "auto"), ("Tab", "plane"), ("z", "inspect")];
         h.extend([("Esc", app.back_label()), ("←→", "volume")]);
         play_hints(app, &mut h);
         h.extend([("c w b", "display"), ("S", "save")]);
         h
-    } else if app.zoom.is_some() {
+    } else if app.layout.zoom.is_some() {
         let mut h = vec![("+ -", "zoom"), ("drag ⇧←→", "pan"), ("↑↓", "slice")];
         if app.can_play() {
             h.push(("←→", "volume"));
@@ -653,7 +659,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         h.extend([("0", "fit"), ("f", "centre"), ("Tab", "plane"), ("Esc", app.back_label()), ("c w b", "display")]);
         h
     } else if app.vol.is_none() {
-        vec![if app.files.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
+        vec![if app.files.list.len() > 1 { ("n p o", "file") } else { ("o", "open") }]
     } else {
         // in priority order, since the end goes first on a narrow screen: the everyday keys (step, files, zoom,
         // colours, contrast) before the power ones (go to, jump)
@@ -664,23 +670,23 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         }
         play_hints(app, &mut h);
         // many files are opened to step through them (QC): stepping comes first
-        if app.files.len() > 1 {
+        if app.files.list.len() > 1 {
             h.push(("n p o", "file"));
         }
         h.extend([("z +", "zoom"), ("c", "colors"), ("w b", "contrast")]);
         if base_4d {
             h.push(("t", "time series"));
         }
-        if !app.layers.is_empty() {
+        if !app.stack.layers.is_empty() {
             h.push(("L v", "layers"));
         }
         h.extend([("i", "header"), ("J", "sidecar")]);
-        if app.files.len() < 2 {
+        if app.files.list.len() < 2 {
             h.push(("o", "open"));
         }
         h.extend([(":", "go to"), ("'", "jump"), ("x", "hide")]);
-        if app.gfx.is_some() {
-            h.push(("g", if app.use_gfx { "half-blocks" } else { "images" }));
+        if app.display.gfx.is_some() {
+            h.push(("g", if app.display.use_gfx { "half-blocks" } else { "images" }));
         }
         // last, so the first to go when the footer is narrow (the help lists it)
         h.push(("h j k l", "cursor"));
@@ -705,7 +711,7 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
     // the hints that fit, drawn again as buttons where they land: each key presses that key, and the words do too
     // when the hint has one key
     let buttons = |x0: u16| {
-        let mut hits = app.hits.borrow_mut();
+        let mut hits = app.pointer.hits.borrow_mut();
         let mut x = x0;
         let mut v: Vec<Span> = Vec::new();
         for (k, d) in hints.iter().chain(tail) {
@@ -813,7 +819,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
 
 /// How the panes are drawn right now (help and About say it).
 fn renderer(app: &App) -> String {
-    match (&app.gfx, app.use_gfx) {
+    match (&app.display.gfx, app.display.use_gfx) {
         (Some(g), true) => format!("drawing with {} images", g.name()),
         (Some(g), false) => format!("drawing with half blocks ({} images available: g)", g.name()),
         (None, _) => "drawing with half blocks (no terminal image support detected)".into(),
@@ -831,7 +837,7 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
         Line::from(""),
         row("display", renderer(app)),
     ];
-    if let Some(n) = &app.gfx_note {
+    if let Some(n) = &app.display.gfx_note {
         lines
             .push(Line::from(vec![Span::raw(" ".repeat(11)), Span::styled(n.clone(), Style::new().fg(theme::warn()))]));
     }
@@ -845,7 +851,7 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
         Line::styled("any key or click closes", theme::dim()),
     ]);
     // a click anywhere closes it: nothing under it is a button
-    app.hits.borrow_mut().keys.clear();
+    app.pointer.hits.borrow_mut().keys.clear();
     let w = lines.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
     let h = lines.len() as u16;
     // the mark to the left of the text, where there is room for both (and colour to draw it in)
@@ -857,7 +863,7 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
     let mut inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
     f.render_widget(block, r);
     if with_logo {
-        logo::draw(inner, f.buffer_mut(), app.mode, app.graphics());
+        logo::draw(inner, f.buffer_mut(), app.display.mode, app.graphics());
         inner.x += mark;
         inner.width -= mark;
     }
@@ -877,10 +883,10 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
         for (k, d) in items {
             let mut spans = vec![Span::styled(format!("{k:>13}  "), theme::key())];
             // `1 2 3`: each pane's key in its plane's colour (axial z, coronal y, sagittal x), as the pane titles
-            if *k == "1 2 3" && app.plane_colors {
+            if *k == "1 2 3" && app.display.plane_colors {
                 spans = vec![Span::raw(" ".repeat(13 - k.len()))];
                 for (j, axis) in [2, 1, 0].into_iter().enumerate() {
-                    let st = Style::new().fg(theme::axis(axis, app.mode)).add_modifier(Modifier::BOLD);
+                    let st = Style::new().fg(theme::axis(axis, app.display.mode)).add_modifier(Modifier::BOLD);
                     spans.push(Span::styled(format!("{}", j + 1), st));
                     spans.push(Span::raw(if j < 2 { " " } else { "  " }));
                 }
@@ -905,7 +911,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
     }
     // status lines span both columns at the bottom
     let mut bottom = vec![Line::styled(renderer(app), theme::dim())];
-    if let Some(n) = &app.gfx_note {
+    if let Some(n) = &app.display.gfx_note {
         bottom.push(Line::styled(n.clone(), Style::new().fg(theme::warn())));
     }
     bottom.push(Line::styled(
@@ -913,7 +919,7 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
         theme::dim(),
     ));
     // a click anywhere closes help: nothing under it is a button
-    app.hits.borrow_mut().keys.clear();
+    app.pointer.hits.borrow_mut().keys.clear();
     let colw = |c: &[Line]| c.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
     let (lw, rw, bw) = (colw(&left), colw(&right), colw(&bottom));
     let two = area.width >= lw + rw + 7;

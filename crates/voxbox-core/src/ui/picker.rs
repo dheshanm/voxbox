@@ -84,7 +84,7 @@ fn row<'a>(text: String, style: Style, current: bool, marked: bool, selected: bo
 }
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
-    let Some(p) = &app.picker else { return };
+    let Some(p) = &app.files.picker else { return };
     let browse = p.tab == Tab::Browse;
     let n_rows = if browse { app.browse_rows().len() } else { app.picker_matches().len() };
     let w = area.width.saturating_sub(4).min(110);
@@ -92,7 +92,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let h = (n_rows.max(1) as u16 + 7).clamp(10, area.height.saturating_sub(2).max(10));
     let r = centered(area, w, h);
     f.render_widget(Clear, r);
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     // modal: only the picker's own buttons (a click on the footer under it must not type into the query)
     hits.keys.clear();
     let inner_w = r.width.saturating_sub(2) as usize;
@@ -156,7 +156,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         let b = &p.browse;
         let entries = b.entries.as_deref().unwrap_or_default();
         let shown = (p.purpose == Purpose::Open && app.vol.is_some())
-            .then(|| app.files.get(app.file_idx).map(|f| crate::app::absolute(f)))
+            .then(|| app.files.list.get(app.files.idx).map(|f| crate::app::absolute(f)))
             .flatten();
         let empty = match (&b.entries, &b.error) {
             (None, _) => Some(("reading…".to_string(), theme::dim())),
@@ -200,7 +200,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         }
         let matches = app.picker_matches();
         for (i, &j) in matches.iter().enumerate().skip(first).take(rows) {
-            let current = p.purpose == Purpose::Open && p.list.is_none() && j == app.file_idx;
+            let current = p.purpose == Purpose::Open && p.list.is_none() && j == app.files.idx;
             let name = tail(&list[j].to_string_lossy(), name_w);
             let mark = n_marked > 0 && marked.contains(crate::app::absolute(&list[j]).as_path());
             hits.picker_rows.push((i, row_rect(line_y(&lines))));

@@ -54,7 +54,7 @@ fn colours_mean_one_thing_and_no_color_drops_them() {
     // headings are not in the accent (which means "this responds")
     assert_eq!(theme::heading().fg, None);
     let mut a = app();
-    a.show_menu = true;
+    a.panels.show_menu = true;
     let buf = draw(&a, 100, 30);
     // the menubar (row 0) and header (row 1) set their own text colour on their own background
     for y in [0, 1] {
@@ -74,7 +74,7 @@ fn colours_mean_one_thing_and_no_color_drops_them() {
     // the mark (welcome screen, About box) is left out: in one colour it would only be a hexagon
     let mut welcome = App::new(String::new(), ColorMode::TrueColor, 2.0);
     for about in [false, true] {
-        welcome.show_about = about;
+        welcome.panels.show_about = about;
         let buf = draw(&welcome, 100, 30);
         assert!(!buf.content.iter().any(|c| matches!(c.symbol(), "▀" | "▄")), "about: {about}");
     }
@@ -132,11 +132,11 @@ fn pane_names_take_their_plane_colour_only_with_plane_colours() {
         let x = row.chars().position(|c| c == 'A').unwrap() as u16;
         (buf[(x - 2, 1)].fg, buf[(x, 1)].fg, buf[(x + 6, 1)].fg)
     };
-    assert!(a.plane_colors, "on by default");
+    assert!(a.display.plane_colors, "on by default");
     let (digit, name, rest) = name_fg(&a);
     assert_eq!((digit, name), (axial, axial), "`1 Axial` in the axial (z) colour");
     assert_ne!(rest, axial, "the rest of the title in the title style");
-    a.plane_colors = false;
+    a.display.plane_colors = false;
     let (digit, name, _) = name_fg(&a);
     assert!(digit != axial && name != axial);
 }

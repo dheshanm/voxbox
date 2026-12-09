@@ -28,7 +28,7 @@ fn app_with_labels(dir: &Path) -> App {
     let mut a = App::new("base.nii".into(), ColorMode::TrueColor, 2.0);
     a.set_volume(open(&synth::write_phantom(&dir.join("base.nii"), &s).unwrap()));
     let seg = open(&synth::write(&dir.join("seg.nii"), &s, |i, _, _, _| (i % 3) as f64).unwrap());
-    a.layers.push(Layer::labels(seg, Lut::default()));
+    a.stack.layers.push(Layer::labels(seg, Lut::default()));
     a
 }
 
@@ -41,12 +41,12 @@ fn submit(a: &mut App, path: &str) {
 }
 
 fn lut_name(a: &App, id: u32) -> Option<String> {
-    let Style::Labels { lut, .. } = &a.layers.list()[0].style else { panic!("labels") };
+    let Style::Labels { lut, .. } = &a.stack.layers.list()[0].style else { panic!("labels") };
     lut.name(id).map(String::from)
 }
 
 fn note(a: &App) -> (String, bool) {
-    a.picker.as_ref().expect("picker open").note.clone().expect("a note")
+    a.files.picker.as_ref().expect("picker open").note.clone().expect("a note")
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_remote_colour_table_is_read_before_it_is_used() {
     // chosen: not read here ("not read yet"), but asked of the host, the picker staying open meanwhile
     a.open_picker(Purpose::Lut(0));
     submit(&mut a, "/remote-lut-test/tables/good.txt");
-    assert_eq!(a.want_read.take().as_deref(), Some(good.as_path()));
+    assert_eq!(a.req.read.take().as_deref(), Some(good.as_path()));
     let (text, err) = note(&a);
     assert!(!err && text.contains("reading good.txt"), "{text}");
     assert_eq!(lut_name(&a, 1), None);
@@ -72,7 +72,7 @@ fn a_remote_colour_table_is_read_before_it_is_used() {
     // the host has read it: used, and the picker closes
     vfs::insert(&good, TABLE.to_vec());
     a.on_read(&good, Ok(()));
-    assert!(a.picker.is_none());
+    assert!(a.files.picker.is_none());
     assert_eq!(lut_name(&a, 1).as_deref(), Some("Left-Thing"));
     // (the host lets go of the bytes again; the table is kept)
     vfs::unload(&good, TABLE.len() as u64);
@@ -82,7 +82,7 @@ fn a_remote_colour_table_is_read_before_it_is_used() {
     a.open_picker(Purpose::Lut(0));
     let other = root.join("elsewhere/other.lut");
     submit(&mut a, "/remote-lut-test/elsewhere/other.lut");
-    assert_eq!(a.want_read.take().as_deref(), Some(other.as_path()));
+    assert_eq!(a.req.read.take().as_deref(), Some(other.as_path()));
     // it wasn't there after all: the picker says why and stays
     a.on_read(&other, Err("no such file".into()));
     let (text, err) = note(&a);
@@ -90,11 +90,11 @@ fn a_remote_colour_table_is_read_before_it_is_used() {
 
     // an answer the picker no longer waits for (closed, or another table chosen since) is dropped
     submit(&mut a, "/remote-lut-test/tables/good.txt");
-    a.want_read = None;
+    a.req.read = None;
     a.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     a.open_picker(Purpose::Lut(0));
     a.on_read(&good, Err("late".into()));
-    assert!(a.picker.as_ref().unwrap().note.is_none(), "{:?}", a.picker.as_ref().unwrap().note);
+    assert!(a.files.picker.as_ref().unwrap().note.is_none(), "{:?}", a.files.picker.as_ref().unwrap().note);
 
     vfs::remove_under(root);
 }
@@ -107,8 +107,8 @@ fn a_local_colour_table_is_used_at_once() {
     std::fs::write(&t, TABLE).unwrap();
     a.open_picker(Purpose::Lut(0));
     submit(&mut a, &t.to_string_lossy());
-    assert!(a.want_read.is_none(), "nothing for the host to read");
-    assert!(a.picker.is_none());
+    assert!(a.req.read.is_none(), "nothing for the host to read");
+    assert!(a.files.picker.is_none());
     assert_eq!(lut_name(&a, 1).as_deref(), Some("Left-Thing"));
 }
 

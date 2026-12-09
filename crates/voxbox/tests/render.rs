@@ -67,27 +67,27 @@ fn frame(a: &App, cols: u16, rows: u16) -> String {
 #[test]
 fn pane_focus_hide_and_maximise() {
     let mut a = app(1);
-    assert_eq!(a.active, Plane::Axial);
+    assert_eq!(a.nav.active, Plane::Axial);
     press(&mut a, "Tab");
-    assert_eq!(a.active, Plane::Coronal);
+    assert_eq!(a.nav.active, Plane::Coronal);
     press(&mut a, "BackTab BackTab");
-    assert_eq!(a.active, Plane::Sagittal);
+    assert_eq!(a.nav.active, Plane::Sagittal);
 
     // hide sagittal: focus moves on, sagittal is skipped by Tab
     press(&mut a, "x");
-    assert_eq!(a.visible, [true, true, false]);
-    assert_eq!(a.active, Plane::Axial);
+    assert_eq!(a.nav.visible, [true, true, false]);
+    assert_eq!(a.nav.active, Plane::Axial);
     press(&mut a, "Tab Tab");
-    assert_eq!(a.active, Plane::Axial);
+    assert_eq!(a.nav.active, Plane::Axial);
     // the last visible pane can't be hidden
     press(&mut a, "x x x");
-    assert_eq!(a.visible.iter().filter(|v| **v).count(), 1);
+    assert_eq!(a.nav.visible.iter().filter(|v| **v).count(), 1);
     // focusing a hidden pane by number shows it
     press(&mut a, "3");
-    assert!(a.visible[2]);
-    assert_eq!(a.active, Plane::Sagittal);
+    assert!(a.nav.visible[2]);
+    assert_eq!(a.nav.active, Plane::Sagittal);
     press(&mut a, "X");
-    assert_eq!(a.visible, [true; 3]);
+    assert_eq!(a.nav.visible, [true; 3]);
 
     // maximise follows focus; Tab cycles all planes while maximised
     press(&mut a, "1 z");
@@ -101,72 +101,72 @@ fn pane_focus_hide_and_maximise() {
 #[test]
 fn stepping_moves_the_shared_cursor_and_clamps() {
     let mut a = app(5);
-    assert_eq!(a.cursor, [12, 14, 13]);
+    assert_eq!(a.nav.cursor, [12, 14, 13]);
     press(&mut a, "Up Up Up");
-    assert_eq!(a.cursor, [12, 14, 16]); // axial steps S
+    assert_eq!(a.nav.cursor, [12, 14, 16]); // axial steps S
     press(&mut a, "2 Down");
-    assert_eq!(a.cursor, [12, 13, 16]); // coronal steps A
+    assert_eq!(a.nav.cursor, [12, 13, 16]); // coronal steps A
     press(&mut a, "3 PgUp PgUp PgUp");
-    assert_eq!(a.cursor[0], 23); // sagittal steps R, clamped
+    assert_eq!(a.nav.cursor[0], 23); // sagittal steps R, clamped
     press(&mut a, "Home");
-    assert_eq!(a.cursor[0], 0);
+    assert_eq!(a.nav.cursor[0], 0);
     press(&mut a, "End");
-    assert_eq!(a.cursor[0], 23);
+    assert_eq!(a.nav.cursor[0], 23);
     press(&mut a, "Right Right Right");
-    assert_eq!(a.t, 3);
+    assert_eq!(a.nav.t, 3);
     press(&mut a, "]");
-    assert_eq!(a.t, 4);
+    assert_eq!(a.nav.t, 4);
     press(&mut a, "[ Left");
-    assert_eq!(a.t, 0);
+    assert_eq!(a.nav.t, 0);
 }
 
 #[test]
 fn hjkl_moves_the_cursor_in_the_active_pane_as_drawn() {
     let mut a = app(5);
-    assert_eq!(a.cursor, [12, 14, 13]);
+    assert_eq!(a.nav.cursor, [12, 14, 13]);
     // axial: screen x is canonical x (L→R), screen y runs down from A to P
     press(&mut a, "l l");
-    assert_eq!(a.cursor, [14, 14, 13]);
+    assert_eq!(a.nav.cursor, [14, 14, 13]);
     press(&mut a, "h");
-    assert_eq!(a.cursor, [13, 14, 13]);
+    assert_eq!(a.nav.cursor, [13, 14, 13]);
     press(&mut a, "j j j");
-    assert_eq!(a.cursor, [13, 11, 13], "j moves down the screen: posterior");
+    assert_eq!(a.nav.cursor, [13, 11, 13], "j moves down the screen: posterior");
     press(&mut a, "k");
-    assert_eq!(a.cursor, [13, 12, 13]);
+    assert_eq!(a.nav.cursor, [13, 12, 13]);
     // coronal: up the screen is superior
     press(&mut a, "2 k k");
-    assert_eq!(a.cursor, [13, 12, 15]);
+    assert_eq!(a.nav.cursor, [13, 12, 15]);
     // sagittal: right on the screen is anterior
     press(&mut a, "3 l j");
-    assert_eq!(a.cursor, [13, 13, 14]);
+    assert_eq!(a.nav.cursor, [13, 13, 14]);
     // clamped at the slice edges; the slice itself never moves
     for _ in 0..40 {
         press(&mut a, "l k");
     }
-    assert_eq!(a.cursor, [13, 27, 25]);
+    assert_eq!(a.nav.cursor, [13, 27, 25]);
     for _ in 0..40 {
         press(&mut a, "h j");
     }
-    assert_eq!(a.cursor, [13, 0, 0]);
+    assert_eq!(a.nav.cursor, [13, 0, 0]);
     // radiological: the axial image is mirrored, so l (still right on screen) is towards the patient's left
     press(&mut a, "1 R");
-    let x = a.cursor[0];
+    let x = a.nav.cursor[0];
     press(&mut a, "l");
-    assert_eq!(a.cursor[0], x - 1);
+    assert_eq!(a.nav.cursor[0], x - 1);
     press(&mut a, "h h");
-    assert_eq!(a.cursor[0], x + 1);
+    assert_eq!(a.nav.cursor[0], x + 1);
     // h and l no longer step volumes; the arrows still do
-    assert_eq!(a.t, 0);
+    assert_eq!(a.nav.t, 0);
     press(&mut a, "Right");
-    assert_eq!(a.t, 1);
+    assert_eq!(a.nav.t, 1);
     // Ctrl/Alt chords are not cursor keys
-    let k = a.cursor;
+    let k = a.nav.cursor;
     a.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT));
     a.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
-    assert_eq!(a.cursor, k);
+    assert_eq!(a.nav.cursor, k);
     // J is the sidecar panel now
     press(&mut a, "J");
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Sidecar));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Sidecar));
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn hjkl_in_the_zoom_view_pans_to_keep_the_crosshair_on_screen() {
     let start = main_view(&a).region;
     assert!(start.width() < 24.0 && start.height() < 28.0, "zoomed in on both axes: {start:?}");
     let cur = |a: &App| {
-        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological);
+        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.nav.cursor, a.display.radiological);
         (x as f64 + 0.5, y as f64 + 0.5)
     };
     let inside = |r: voxbox_core::app::ViewHit, (x, y): (f64, f64)| {
@@ -209,12 +209,12 @@ fn hjkl_in_the_zoom_view_pans_to_keep_the_crosshair_on_screen() {
 fn help_closes_on_any_key_and_q_quits() {
     let mut a = app(1);
     press(&mut a, "?");
-    assert!(a.show_help);
+    assert!(a.panels.show_help);
     press(&mut a, "Up");
-    assert!(!a.show_help);
-    assert_eq!(a.cursor[2], 13, "key that closes help is not applied");
+    assert!(!a.panels.show_help);
+    assert_eq!(a.nav.cursor[2], 13, "key that closes help is not applied");
     press(&mut a, "q");
-    assert!(a.quit);
+    assert!(a.req.quit);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn snapshot_help() {
 #[test]
 fn snapshot_about() {
     let mut a = app(1);
-    a.show_about = true;
+    a.panels.show_about = true;
     // the version (with its build number) changes with every build: keep the box's edge where it is without it
     let name = format!("voxbox {}", voxbox_core::VERSION);
     let text = frame(&a, 100, 30)
@@ -316,17 +316,17 @@ fn graphics_mode_sends_one_image_per_pane_and_toggles() {
     // g switches to half blocks (and asks for a full redraw so the images are cleared)
     press(&mut a, "g");
     assert!(a.graphics().is_none());
-    assert!(std::mem::take(&mut a.clear));
+    assert!(std::mem::take(&mut a.req.clear));
     assert!(images(&a, 120, 40).is_empty());
     press(&mut a, "g");
     assert_eq!(images(&a, 120, 40).len(), 3);
 
     // closing help over images asks for a full redraw; crisp voxels by default, s toggles bilinear
     press(&mut a, "? Esc");
-    assert!(a.clear && !a.quit);
-    assert!(!a.smooth);
+    assert!(a.req.clear && !a.req.quit);
+    assert!(!a.display.smooth);
     press(&mut a, "s");
-    assert!(a.smooth);
+    assert!(a.display.smooth);
     assert!(frame(&a, 200, 40).lines().next().unwrap().contains("919 bilinear"));
     press(&mut a, "s");
     // zoom view: the big view and the overview thumbnail
@@ -338,7 +338,7 @@ fn graphics_mode_sends_one_image_per_pane_and_toggles() {
 fn without_graphics_g_does_nothing() {
     let mut a = app(1);
     press(&mut a, "g");
-    assert!(a.graphics().is_none() && !a.clear);
+    assert!(a.graphics().is_none() && !a.req.clear);
 }
 
 /// The symbol of every cell that starts an image (iTerm2 or sixel) in a completed frame, in reading order.
@@ -391,59 +391,59 @@ fn draw_once(a: &App, cols: u16, rows: u16) -> String {
 fn metadata_panel_focus_scroll_and_close() {
     let mut a = app(1);
     press(&mut a, "i");
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Header));
-    assert!(a.meta_focus);
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Header));
+    assert!(a.panels.meta_focus);
     let text = draw_once(&a, 140, 30);
     assert!(text.contains("Orientation") && text.contains("LAS → RAS from the sform"), "{text}");
     // focused panel: arrows scroll it (not the slices), clamped to the content
-    let k = a.cursor;
+    let k = a.nav.cursor;
     press(&mut a, "Down Down Down");
-    assert_eq!(a.cursor, k);
-    assert_eq!(a.meta_scroll[0], 3);
+    assert_eq!(a.nav.cursor, k);
+    assert_eq!(a.panels.meta_scroll[0], 3);
     press(&mut a, "End");
-    let max = a.hits.borrow().panel_max;
-    assert!(max > 3 && a.meta_scroll[0] == max, "{max} {:?}", a.meta_scroll);
+    let max = a.pointer.hits.borrow().panel_max;
+    assert!(max > 3 && a.panels.meta_scroll[0] == max, "{max} {:?}", a.panels.meta_scroll);
     press(&mut a, "Home");
-    assert_eq!(a.meta_scroll[0], 0);
+    assert_eq!(a.panels.meta_scroll[0], 0);
     // Tab: panes, then back to the panel
     press(&mut a, "Tab");
-    assert!(!a.meta_focus);
+    assert!(!a.panels.meta_focus);
     press(&mut a, "Up");
-    assert_ne!(a.cursor, k, "arrows step slices again");
+    assert_ne!(a.nav.cursor, k, "arrows step slices again");
     press(&mut a, "Tab Tab Tab");
-    assert!(a.meta_focus);
+    assert!(a.panels.meta_focus);
     // J switches the panel to the sidecar tab (the phantom has none)
     press(&mut a, "J");
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Sidecar));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Sidecar));
     assert!(draw_once(&a, 140, 30).contains("No JSON sidecar"));
     // clicking a tab on the panel's top border switches to it, and focuses the panel
     use voxbox_core::input::{MouseButton, MouseEventKind as K};
     press(&mut a, "Tab");
-    assert!(!a.meta_focus);
-    let tabs = a.hits.borrow().panel_tabs.clone();
+    assert!(!a.panels.meta_focus);
+    let tabs = a.pointer.hits.borrow().panel_tabs.clone();
     let at = |m| tabs.iter().find(|t| t.0 == m).unwrap().1;
     let h = at(voxbox_core::app::Meta::Header);
     mouse(&mut a, K::Down(MouseButton::Left), h.x + 1, h.y);
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Header));
-    assert!(a.meta_focus);
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Header));
+    assert!(a.panels.meta_focus);
     let text = draw_once(&a, 140, 30);
     assert!(text.contains("Orientation"), "{text}");
     let s = at(voxbox_core::app::Meta::Sidecar);
     mouse(&mut a, K::Down(MouseButton::Left), s.x + s.width - 1, s.y);
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Sidecar));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Sidecar));
     // a click on the border past the tabs leaves the tab alone
     let last = at(voxbox_core::app::Meta::Layers);
     mouse(&mut a, K::Down(MouseButton::Left), last.x + last.width + 3, last.y);
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Sidecar));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Sidecar));
     // Esc closes the panel instead of quitting
     press(&mut a, "Esc");
-    assert!(a.meta.is_none() && !a.quit);
+    assert!(a.panels.meta.is_none() && !a.req.quit);
     // with nothing left to close, Esc says how to quit instead of quitting
     press(&mut a, "Esc");
-    assert!(!a.quit);
-    assert!(a.flash.as_ref().is_some_and(|f| f.text.contains("q quits")));
+    assert!(!a.req.quit);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.text.contains("q quits")));
     press(&mut a, "q");
-    assert!(a.quit);
+    assert!(a.req.quit);
 }
 
 #[test]
@@ -472,27 +472,30 @@ fn sidecar_panel_shows_key_fields() {
 fn window_level_colormap_and_radiological_keys() {
     use voxbox_core::render::cmap::Colormap;
     let mut a = app(1);
-    let w0 = a.window;
+    let w0 = a.display.window;
     press(&mut a, "w");
-    assert!((a.window.width() - w0.width() * 0.85).abs() < 1e-3 && (a.window.center() - w0.center()).abs() < 1e-3);
+    assert!(
+        (a.display.window.width() - w0.width() * 0.85).abs() < 1e-3
+            && (a.display.window.center() - w0.center()).abs() < 1e-3
+    );
     press(&mut a, "W");
-    assert!((a.window.width() - w0.width()).abs() < 1e-2);
+    assert!((a.display.window.width() - w0.width()).abs() < 1e-2);
     press(&mut a, "b");
-    assert!(a.window.center() < w0.center(), "brighter = lower centre");
+    assert!(a.display.window.center() < w0.center(), "brighter = lower centre");
     press(&mut a, "B B");
-    assert!(a.window.center() > w0.center());
+    assert!(a.display.window.center() > w0.center());
     for _ in 0..200 {
         press(&mut a, "w");
     }
-    assert!(a.window.width() > 0.0, "width never collapses");
+    assert!(a.display.window.width() > 0.0, "width never collapses");
     press(&mut a, "r");
-    assert_eq!(a.window, w0);
+    assert_eq!(a.display.window, w0);
 
-    assert_eq!(a.cmap, Colormap::Gray);
+    assert_eq!(a.display.cmap, Colormap::Gray);
     press(&mut a, "c c");
-    assert_eq!(a.cmap, Colormap::Inferno);
+    assert_eq!(a.display.cmap, Colormap::Inferno);
     press(&mut a, "C");
-    assert_eq!(a.cmap, Colormap::Hot);
+    assert_eq!(a.display.cmap, Colormap::Hot);
     assert!(draw_once(&a, 100, 30).lines().next().unwrap().contains("hot "));
 
     // radiological: axial shows R on the left; header says so
@@ -520,7 +523,7 @@ fn mouse_click_wheel_and_window_drag() {
         }
         draw_once(&a, 120, 40);
         let (coronal_rect, g) = {
-            let h = a.hits.borrow();
+            let h = a.pointer.hits.borrow();
             let (_, r, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Coronal).copied().unwrap();
             (r, g.unwrap())
         };
@@ -528,35 +531,35 @@ fn mouse_click_wheel_and_window_drag() {
         // (the cell containing the image's top-left corner)
         let (c, r) = (g.x0.floor() as u16, g.y0.floor() as u16);
         mouse(&mut a, K::Down(MouseButton::Left), c, r);
-        assert_eq!(a.active, Plane::Coronal, "graphics={graphics}");
-        assert_eq!(a.cursor[0], 0, "graphics={graphics} {g:?}");
-        assert_eq!(a.cursor[2], 25, "graphics={graphics} {g:?}");
-        let j = a.cursor[1];
+        assert_eq!(a.nav.active, Plane::Coronal, "graphics={graphics}");
+        assert_eq!(a.nav.cursor[0], 0, "graphics={graphics} {g:?}");
+        assert_eq!(a.nav.cursor[2], 25, "graphics={graphics} {g:?}");
+        let j = a.nav.cursor[1];
         assert_eq!(j, 14, "the coronal slice itself is unchanged");
         // drag to the bottom-right corner (clamped to the image)
         mouse(&mut a, K::Drag(MouseButton::Left), coronal_rect.right() - 1, coronal_rect.bottom() - 1);
-        assert_eq!((a.cursor[0], a.cursor[2]), (23, 0), "graphics={graphics}");
+        assert_eq!((a.nav.cursor[0], a.nav.cursor[2]), (23, 0), "graphics={graphics}");
         mouse(&mut a, K::Up(MouseButton::Left), 0, 0);
         // wheel over the axial pane steps axial slices and focuses it
         draw_once(&a, 120, 40);
-        let axial = a.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap().1;
+        let axial = a.pointer.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap().1;
         mouse(&mut a, K::ScrollUp, axial.x + 3, axial.y + 3);
-        assert_eq!((a.active, a.cursor[2]), (Plane::Axial, 1));
+        assert_eq!((a.nav.active, a.nav.cursor[2]), (Plane::Axial, 1));
         // right-drag: right = wider window, down = darker (higher centre)
-        let w0 = a.window;
+        let w0 = a.display.window;
         mouse(&mut a, K::Down(MouseButton::Right), axial.x + 5, axial.y + 5);
         mouse(&mut a, K::Drag(MouseButton::Right), axial.x + 15, axial.y + 10);
-        assert!(a.window.width() > w0.width() && a.window.center() > w0.center());
+        assert!(a.display.window.width() > w0.width() && a.display.window.center() > w0.center());
         mouse(&mut a, K::Up(MouseButton::Right), 0, 0);
         // panel: click focuses, wheel scrolls
         press(&mut a, "i Tab");
-        assert!(!a.meta_focus);
+        assert!(!a.panels.meta_focus);
         draw_once(&a, 160, 30);
-        let panel = a.hits.borrow().panel.unwrap();
+        let panel = a.pointer.hits.borrow().panel.unwrap();
         mouse(&mut a, K::Down(MouseButton::Left), panel.x + 2, panel.y + 2);
-        assert!(a.meta_focus);
+        assert!(a.panels.meta_focus);
         mouse(&mut a, K::ScrollDown, panel.x + 2, panel.y + 2);
-        assert_eq!(a.meta_scroll[0], 3);
+        assert_eq!(a.panels.meta_scroll[0], 3);
     }
 }
 
@@ -575,18 +578,18 @@ fn drawn(a: &App) {
 }
 
 fn main_view(a: &App) -> voxbox_core::app::ViewHit {
-    a.hits.borrow().zoom_main.expect("zoom view drawn")
+    a.pointer.hits.borrow().zoom_main.expect("zoom view drawn")
 }
 
 #[test]
 fn zoom_keys_limits_and_per_plane_memory() {
     let mut a = app(1);
     press(&mut a, "z");
-    assert_eq!(a.zoom, Some(Plane::Axial));
+    assert_eq!(a.layout.zoom, Some(Plane::Axial));
     drawn(&a);
-    assert_eq!(a.zooms[0].factor, 1.0);
+    assert_eq!(a.layout.zooms[0].factor, 1.0);
     press(&mut a, "+ +");
-    assert!((a.zooms[0].factor - 1.5625).abs() < 1e-9);
+    assert!((a.layout.zooms[0].factor - 1.5625).abs() < 1e-9);
     drawn(&a);
     let r = main_view(&a).region;
     // ×1.5625 shows 1/1.5625 of the ×1 extent
@@ -596,44 +599,44 @@ fn zoom_keys_limits_and_per_plane_memory() {
     assert!((r1.width() / r.width() - 1.5625).abs() < 1e-6);
     // zoom limits: never below ×1, never past max_zoom (≥ 4 voxels across)
     press(&mut a, "- - -");
-    assert_eq!(a.zooms[0].factor, 1.0);
+    assert_eq!(a.layout.zooms[0].factor, 1.0);
     for _ in 0..60 {
         press(&mut a, "+");
         drawn(&a);
     }
     let v = main_view(&a);
-    assert!((a.zooms[0].factor - v.frame.max_zoom()).abs() < 1e-9);
+    assert!((a.layout.zooms[0].factor - v.frame.max_zoom()).abs() < 1e-9);
     assert!(v.region.width().min(v.region.height()) >= 4.0 - 1e-9);
     // another plane keeps its own zoom; coming back restores the axial one
-    let z_ax = a.zooms[0];
+    let z_ax = a.layout.zooms[0];
     press(&mut a, "2");
-    assert_eq!(a.zoom, Some(Plane::Coronal));
-    assert_eq!(a.zooms[1].factor, 1.0);
+    assert_eq!(a.layout.zoom, Some(Plane::Coronal));
+    assert_eq!(a.layout.zooms[1].factor, 1.0);
     press(&mut a, "1");
-    assert_eq!(a.zooms[0], z_ax);
+    assert_eq!(a.layout.zooms[0], z_ax);
     // slices step without moving the view; Esc leaves zoom view (the panel closes first)
     let before = main_view(&a).region;
     press(&mut a, "Up Up");
     drawn(&a);
     assert_eq!(main_view(&a).region, before);
     press(&mut a, "i Esc");
-    assert!(a.meta.is_none() && a.zoom.is_some());
+    assert!(a.panels.meta.is_none() && a.layout.zoom.is_some());
     press(&mut a, "Esc");
-    assert!(a.zoom.is_none() && !a.quit);
+    assert!(a.layout.zoom.is_none() && !a.req.quit);
     // + from the normal view opens zoom view, zoomed in on the cursor
     press(&mut a, "0");
     press(&mut a, "3 +");
-    assert_eq!(a.zoom, Some(Plane::Sagittal));
-    assert!(a.zooms[2].factor > 1.0);
+    assert_eq!(a.layout.zoom, Some(Plane::Sagittal));
+    assert!(a.layout.zooms[2].factor > 1.0);
     // # toggles the crosshair now
     press(&mut a, "#");
-    assert!(!a.crosshair);
+    assert!(!a.display.crosshair);
 }
 
 #[test]
 fn keyboard_zoom_keeps_the_crosshair_in_place_and_pans_clamp() {
     let mut a = app(1);
-    a.cursor = [8, 18, 13]; // off-centre in the axial plane
+    a.nav.cursor = [8, 18, 13]; // off-centre in the axial plane
     // zoom in until the view is smaller than the slice on both axes (else an axis stays centred by design)
     press(&mut a, "z");
     drawn(&a);
@@ -644,7 +647,7 @@ fn keyboard_zoom_keeps_the_crosshair_in_place_and_pans_clamp() {
     let v = main_view(&a);
     assert!(v.region.x0 >= 0.0 && v.region.x1 <= v.frame.w as f64, "{:?}", v.region);
     let cur = |a: &App| {
-        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological);
+        let (x, y) = Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.nav.cursor, a.display.radiological);
         (x as f64 + 0.5, y as f64 + 0.5)
     };
     let on_screen = |v: voxbox_core::app::ViewHit, p: (f64, f64)| v.region.pixel_of(v.frame.cw, v.frame.ch, p.0, p.1);
@@ -666,9 +669,9 @@ fn keyboard_zoom_keeps_the_crosshair_in_place_and_pans_clamp() {
     drawn(&a);
     let r = main_view(&a).region;
     assert!(r.x0.abs() < 1e-9 && r.y0.abs() < 1e-9, "clamped at the top-left: {r:?}");
-    let k = a.cursor;
+    let k = a.nav.cursor;
     a.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
-    assert_eq!(a.cursor, k, "panning never moves the cursor");
+    assert_eq!(a.nav.cursor, k, "panning never moves the cursor");
     drawn(&a);
     assert!(main_view(&a).region.x0 > 0.0);
 }
@@ -696,7 +699,7 @@ fn zoom_mouse_wheel_drag_click_and_overview() {
         mouse(&mut a, K::ScrollUp, c, r);
         drawn(&a);
         let v2 = main_view(&a);
-        assert!(a.zooms[0].factor > 5.0, "graphics={graphics}");
+        assert!(a.layout.zooms[0].factor > 5.0, "graphics={graphics}");
         let now = v2.geom.point(c, r);
         let tol = v2.geom.voxels_per_cell();
         assert!(
@@ -705,7 +708,7 @@ fn zoom_mouse_wheel_drag_click_and_overview() {
         );
 
         // drag pans: content follows the pointer by the dragged distance; the cursor does not move
-        let k = a.cursor;
+        let k = a.nav.cursor;
         let mid = (v2.pane.x + v2.pane.width / 2, v2.pane.y + v2.pane.height / 2);
         let before = v2.region;
         mouse(&mut a, K::Down(MouseButton::Left), mid.0, mid.1);
@@ -716,7 +719,7 @@ fn zoom_mouse_wheel_drag_click_and_overview() {
         let (kx, ky) = v2.geom.voxels_per_cell();
         assert!((before.x0 - after.x0 - 4.0 * kx).abs() < 1e-6, "graphics={graphics} {before:?} {after:?}");
         assert!((before.y0 - after.y0 - 2.0 * ky).abs() < 1e-6, "graphics={graphics}");
-        assert_eq!(a.cursor, k, "a drag is not a click");
+        assert_eq!(a.nav.cursor, k, "a drag is not a click");
 
         // a click without movement moves the cursor to the voxel under it
         let v3 = main_view(&a);
@@ -725,22 +728,22 @@ fn zoom_mouse_wheel_drag_click_and_overview() {
         mouse(&mut a, K::Down(MouseButton::Left), target.0, target.1);
         mouse(&mut a, K::Up(MouseButton::Left), target.0, target.1);
         let dims = a.vol.as_ref().unwrap().canon.dims;
-        assert_eq!(Plane::Axial.cursor_xy(dims, a.cursor, false), (vx, vy), "graphics={graphics}");
+        assert_eq!(Plane::Axial.cursor_xy(dims, a.nav.cursor, false), (vx, vy), "graphics={graphics}");
 
         // overview: click centres the box there; the wheel steps slices
-        let t = a.hits.borrow().zoom_thumb.expect("thumbnail");
+        let t = a.pointer.hits.borrow().zoom_thumb.expect("thumbnail");
         let spot = (t.pane.x + t.pane.width / 2 + 2, t.pane.y + t.pane.height / 2 + 1);
         mouse(&mut a, K::Down(MouseButton::Left), spot.0, spot.1);
         mouse(&mut a, K::Up(MouseButton::Left), spot.0, spot.1);
         drawn(&a);
         let want = t.geom.point(spot.0, spot.1);
         let v4 = main_view(&a);
-        let want = v4.frame.clamp_center(a.zooms[0].factor, want);
+        let want = v4.frame.clamp_center(a.layout.zooms[0].factor, want);
         let got = v4.region.center();
         assert!((got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6, "graphics={graphics} {got:?} {want:?}");
-        let k = a.cursor[2];
+        let k = a.nav.cursor[2];
         mouse(&mut a, K::ScrollUp, spot.0, spot.1);
-        assert_eq!(a.cursor[2], k + 1, "wheel over the overview steps slices");
+        assert_eq!(a.nav.cursor[2], k + 1, "wheel over the overview steps slices");
     }
 }
 
@@ -838,9 +841,9 @@ fn full_redraws_do_not_query_the_cursor() {
     assert_eq!(screen_images(&term), 3);
     // g: switch to half blocks -> full redraw; the screen no longer holds any image
     press(&mut a, "g");
-    assert!(a.clear);
+    assert!(a.req.clear);
     voxbox_core::ui::frame(&mut term, &mut a).unwrap();
-    assert!(!a.clear);
+    assert!(!a.req.clear);
     assert_eq!(screen_images(&term), 0, "the forced redraw cleared the old images");
     // and back, help over images, zoom view: all redraw without asking the terminal anything
     for keys in ["g", "?", "Esc", "z", "? x", "g", "g"] {
@@ -887,8 +890,8 @@ fn a_full_redraw_repairs_a_screen_damaged_behind_ratatuis_back() {
     assert_ne!(term.backend().0.buffer(), &good);
     // Ctrl-L (and the settled redraw after a resize) repaints everything
     a.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
-    assert!(a.clear);
-    assert_eq!(a.t, 0, "Ctrl-L is not 'next volume'");
+    assert!(a.req.clear);
+    assert_eq!(a.nav.t, 0, "Ctrl-L is not 'next volume'");
     voxbox_core::ui::frame(&mut term, &mut a).unwrap();
     assert_eq!(term.backend().0.buffer(), &good);
 }
@@ -930,11 +933,11 @@ fn start_up_options_apply_when_the_volume_loads() {
     let target = [3, 20, 7];
     a.start = Startup { at: Some(At::Mm(v.canon.world(target))), vol: Some(2), window: Some((-10.0, 50.0)) };
     a.set_volume(v);
-    assert_eq!(a.cursor, target);
-    assert_eq!(a.t, 2);
-    assert_eq!((a.window.lo, a.window.hi), (-10.0, 50.0));
+    assert_eq!(a.nav.cursor, target);
+    assert_eq!(a.nav.t, 2);
+    assert_eq!((a.display.window.lo, a.display.window.hi), (-10.0, 50.0));
     press(&mut a, "r");
-    assert_ne!((a.window.lo, a.window.hi), (-10.0, 50.0), "r resets to the automatic range");
+    assert_ne!((a.display.window.lo, a.display.window.hi), (-10.0, 50.0), "r resets to the automatic range");
 
     // out of range: nearest voxel, last volume
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
@@ -942,8 +945,8 @@ fn start_up_options_apply_when_the_volume_loads() {
     let v = phantom(5);
     let far = v.canon.dims.map(|d| d - 1);
     a.set_volume(v);
-    assert_eq!(a.cursor, far);
-    assert_eq!(a.t, 4);
+    assert_eq!(a.nav.cursor, far);
+    assert_eq!(a.nav.t, 4);
 
     // voxel (slice) indices as stored in the file: the cursor's `vox` is what was asked for
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
@@ -951,66 +954,66 @@ fn start_up_options_apply_when_the_volume_loads() {
     let ijk = v.canon.voxel(target);
     a.start = Startup { at: Some(At::Vox(ijk)), ..Startup::default() };
     a.set_volume(v);
-    assert_eq!(a.cursor, target);
-    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.cursor), ijk);
+    assert_eq!(a.nav.cursor, target);
+    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.nav.cursor), ijk);
 
     // past the end of an axis: its last slice
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     a.start = Startup { at: Some(At::Vox([999, 999, 999])), ..Startup::default() };
     a.set_volume(phantom(1));
-    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.cursor), [23, 27, 25], "the phantom is 24×28×26");
+    assert_eq!(a.vol.as_ref().unwrap().canon.voxel(a.nav.cursor), [23, 27, 25], "the phantom is 24×28×26");
 }
 
 #[test]
 fn the_go_to_prompt_moves_the_cursor_to_typed_voxel_indices() {
     let mut a = app(5);
-    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.cursor);
+    let vox = |a: &App| a.vol.as_ref().unwrap().canon.voxel(a.nav.cursor);
     type_text(&mut a, ":3 4 5");
-    assert!(a.goto.is_some());
+    assert!(a.modes.goto.is_some());
     press(&mut a, "Enter");
-    assert!(a.goto.is_none());
-    assert_eq!((vox(&a), a.t), ([3, 4, 5], 0), "three numbers leave the volume alone");
+    assert!(a.modes.goto.is_none());
+    assert_eq!((vox(&a), a.nav.t), ([3, 4, 5], 0), "three numbers leave the volume alone");
     // commas work too, and a fourth number is the volume
     type_text(&mut a, ":7,8, 9,2");
     press(&mut a, "Enter");
-    assert_eq!((vox(&a), a.t), ([7, 8, 9], 2));
+    assert_eq!((vox(&a), a.nav.t), ([7, 8, 9], 2));
     // past the end: the last slice and volume
     type_text(&mut a, ":999 999 999 99");
     press(&mut a, "Enter");
-    assert_eq!((vox(&a), a.t), ([23, 27, 25], 4), "the phantom is 24×28×26×5");
+    assert_eq!((vox(&a), a.nav.t), ([23, 27, 25], 4), "the phantom is 24×28×26×5");
 }
 
 #[test]
 fn the_go_to_prompt_refuses_bad_input_and_keeps_its_keys_to_itself() {
     let mut a = app(1);
-    let start = a.cursor;
+    let start = a.nav.cursor;
     // a volume index for a 3D image: nothing moves, the prompt says why
     type_text(&mut a, ":1 2 3 4");
     press(&mut a, "Enter");
-    assert_eq!(a.cursor, start);
-    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("one volume"));
+    assert_eq!(a.nav.cursor, start);
+    assert!(a.modes.goto.as_ref().unwrap().note.as_ref().unwrap().contains("one volume"));
     assert!(frame(&a, 120, 30).lines().last().unwrap().contains("one volume"));
     // typing clears the note; too few numbers and non-numbers are refused as well
     press(&mut a, "Backspace Backspace Backspace Backspace");
-    assert!(a.goto.as_ref().unwrap().note.is_none());
+    assert!(a.modes.goto.as_ref().unwrap().note.is_none());
     press(&mut a, "Enter");
-    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("got 2 numbers"));
+    assert!(a.modes.goto.as_ref().unwrap().note.as_ref().unwrap().contains("got 2 numbers"));
     a.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     type_text(&mut a, "1 q -3");
     press(&mut a, "Enter");
-    assert!(a.goto.as_ref().unwrap().note.as_ref().unwrap().contains("`q` is not a whole number"));
+    assert!(a.modes.goto.as_ref().unwrap().note.as_ref().unwrap().contains("`q` is not a whole number"));
     // q was typed, not obeyed; Esc closes the prompt and nothing else
-    assert!(!a.quit);
+    assert!(!a.req.quit);
     press(&mut a, "Esc");
-    assert!(a.goto.is_none() && !a.quit);
-    assert_eq!(a.cursor, start);
+    assert!(a.modes.goto.is_none() && !a.req.quit);
+    assert_eq!(a.nav.cursor, start);
     // an empty prompt closes on Enter, without zooming
     press(&mut a, ": Enter");
-    assert!(a.goto.is_none() && a.zoom.is_none());
+    assert!(a.modes.goto.is_none() && a.layout.zoom.is_none());
     // no volume, no prompt
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     press(&mut a, ":");
-    assert!(a.goto.is_none());
+    assert!(a.modes.goto.is_none());
 }
 
 #[test]
@@ -1041,11 +1044,11 @@ fn n_and_p_switch_files_one_load_at_a_time() {
     assert!(a.vol.is_some() && a.loading.is_none());
 
     press(&mut a, "p");
-    assert_eq!(a.want, None, "no wrap-around before the first file");
+    assert_eq!(a.files.want, None, "no wrap-around before the first file");
     press(&mut a, "n");
     assert_eq!(begin(&mut a), Some(("sub-01.nii".into(), 2)));
     assert!(a.vol.is_none(), "the previous volume is freed while the next one loads");
-    assert_eq!((a.file_idx, a.file.as_str()), (1, "sub-01.nii"));
+    assert_eq!((a.files.idx, a.file.as_str()), (1, "sub-01.nii"));
 
     // moving on while sub-01 loads: no second load until it finishes, then its result is dropped
     press(&mut a, "n");
@@ -1058,14 +1061,14 @@ fn n_and_p_switch_files_one_load_at_a_time() {
     a.on_msg(Msg::Failed(3, "broken".into()));
     assert_eq!(a.error.as_deref(), Some("broken"));
     press(&mut a, "n");
-    assert_eq!(a.want, None, "no wrap-around after the last file");
+    assert_eq!(a.files.want, None, "no wrap-around after the last file");
 
     // n then p while loading: back to the file that is loading, so its result is kept
     press(&mut a, "p");
     assert_eq!(begin(&mut a), Some(("sub-01.nii".into(), 4)));
     press(&mut a, "p");
     press(&mut a, "n");
-    assert_eq!(a.want, None);
+    assert_eq!(a.files.want, None);
     a.on_msg(Msg::Loaded(4, phantom(1)));
     assert!(a.vol.is_some());
 
@@ -1075,7 +1078,7 @@ fn n_and_p_switch_files_one_load_at_a_time() {
     begin(&mut b);
     b.on_msg(Msg::Loaded(1, phantom(1)));
     press(&mut b, "n");
-    assert_eq!(b.want, None);
+    assert_eq!(b.files.want, None);
 }
 
 #[test]
@@ -1085,9 +1088,9 @@ fn switching_files_keeps_the_world_position_and_volume() {
     a.set_files(files(2));
     begin(&mut a);
     a.on_msg(Msg::Loaded(1, phantom(5)));
-    assert_eq!(a.t, 4);
-    a.cursor = [5, 20, 9];
-    let mm = a.vol.as_ref().unwrap().canon.world(a.cursor);
+    assert_eq!(a.nav.t, 4);
+    a.nav.cursor = [5, 20, 9];
+    let mm = a.vol.as_ref().unwrap().canon.world(a.nav.cursor);
 
     // the second file: RAS storage, different grid and spacing, 2 volumes
     let dir = tempfile::tempdir().unwrap();
@@ -1098,11 +1101,11 @@ fn switching_files_keeps_the_world_position_and_volume() {
     begin(&mut a);
     a.on_msg(Msg::Loaded(2, Box::new(v)));
     let v = a.vol.as_ref().unwrap();
-    let got = v.canon.world(a.cursor);
+    let got = v.canon.world(a.nav.cursor);
     for (g, w) in got.iter().zip(mm) {
         assert!((g - w).abs() <= 2.5, "{got:?} vs {mm:?}: within half a voxel");
     }
-    assert_eq!(a.t, 1, "volume kept, clamped to the last one");
+    assert_eq!(a.nav.t, 1, "volume kept, clamped to the last one");
 }
 
 #[test]
@@ -1141,27 +1144,27 @@ fn loaded_with_files(n: usize) -> App {
 fn picker_filters_and_opens_a_file() {
     let mut a = loaded_with_files(12);
     press(&mut a, "o");
-    assert!(a.picker.is_some());
+    assert!(a.files.picker.is_some());
     assert_eq!(a.picker_matches().len(), 12);
     type_text(&mut a, "SUB 1");
     assert_eq!(a.picker_matches(), [1, 10, 11], "every word, ignoring case");
     press(&mut a, "Down");
     press(&mut a, "Enter");
-    assert!(a.picker.is_none());
-    assert_eq!(a.want, Some(10));
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.want, Some(10));
 
     // keys type into the query instead of acting: q doesn't quit
     let mut a = loaded_with_files(3);
     press(&mut a, "o");
     type_text(&mut a, "qn");
-    assert!(!a.quit && a.want.is_none());
-    assert_eq!(a.picker.as_ref().unwrap().query, "qn");
+    assert!(!a.req.quit && a.files.want.is_none());
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "qn");
     press(&mut a, "Esc");
-    assert!(a.picker.is_none() && !a.quit);
+    assert!(a.files.picker.is_none() && !a.req.quit);
     // choosing the file already shown changes nothing
     press(&mut a, "o");
     press(&mut a, "Enter");
-    assert_eq!(a.want, None);
+    assert_eq!(a.files.want, None);
 }
 
 #[test]
@@ -1170,26 +1173,26 @@ fn picker_expands_globs_and_paths_into_a_new_list() {
     press(&mut a, "o");
     type_text(&mut a, "data/*.nii");
     press(&mut a, "Enter");
-    assert_eq!(a.expand.as_deref(), Some("data/*.nii"), "a glob is expanded");
-    a.expand = None;
+    assert_eq!(a.req.expand.as_deref(), Some("data/*.nii"), "a glob is expanded");
+    a.req.expand = None;
 
     // no file matches the query: it is tried as a path
-    a.picker.as_mut().unwrap().query = "../other".into();
+    a.files.picker.as_mut().unwrap().query = "../other".into();
     press(&mut a, "Enter");
-    assert_eq!(a.expand.as_deref(), Some("../other"));
+    assert_eq!(a.req.expand.as_deref(), Some("../other"));
     a.on_expanded(Err("../other: no such file".into()));
-    assert_eq!(a.picker.as_ref().unwrap().note, Some(("../other: no such file".into(), true)));
+    assert_eq!(a.files.picker.as_ref().unwrap().note, Some(("../other: no such file".into(), true)));
 
     // the new list keeps the shown file if it is in it…
     let mut list = vec!["x/a.nii".into(), "sub-00.nii".into(), "x/b.nii".into()];
     a.on_expanded(Ok(list.clone()));
-    assert_eq!((a.files.len(), a.file_idx, a.want), (3, 1, None));
-    let p = a.picker.as_ref().unwrap();
+    assert_eq!((a.files.list.len(), a.files.idx, a.files.want), (3, 1, None));
+    let p = a.files.picker.as_ref().unwrap();
     assert_eq!((p.query.as_str(), p.sel, p.note.clone()), ("", 1, Some(("3 files".into(), false))));
     // …otherwise the first file opens
     list.remove(1);
     a.on_expanded(Ok(list));
-    assert_eq!((a.file_idx, a.want), (0, Some(0)));
+    assert_eq!((a.files.idx, a.files.want), (0, Some(0)));
     assert_eq!(begin(&mut a).map(|(p, _)| p), Some("x/a.nii".into()));
 }
 
@@ -1226,7 +1229,7 @@ fn timeseries_shown_for_4d_and_toggles() {
     press(&mut a, "t");
     let f = frame(&a, 140, 40);
     assert!(!f.contains(PLOT), "{f}");
-    assert!(a.hits.borrow().ts.is_none());
+    assert!(a.pointer.hits.borrow().ts.is_none());
     press(&mut a, "t");
     assert!(frame(&a, 140, 40).contains(PLOT));
 }
@@ -1236,7 +1239,7 @@ fn timeseries_not_for_3d_or_short_terminals() {
     let mut a = app(1);
     assert!(!frame(&a, 140, 40).contains(PLOT));
     press(&mut a, "t");
-    assert!(a.show_ts, "t does nothing for a 3D file");
+    assert!(a.panels.show_ts, "t does nothing for a 3D file");
     let a = app_4d_blob();
     assert!(!frame(&a, 100, 16).contains(PLOT), "too short: the panes keep the room");
 }
@@ -1250,22 +1253,22 @@ fn timeseries_click_drag_and_wheel_set_the_volume() {
             with_iterm2(&mut a);
         }
         draw_once(&a, 140, 40);
-        let h = a.hits.borrow().ts.unwrap();
+        let h = a.pointer.hits.borrow().ts.unwrap();
         let (g, row) = (h.graph, h.graph.y + 1);
         mouse(&mut a, K::Down(MouseButton::Left), g.right() - 1, row);
-        assert_eq!(a.t, 7, "right edge: last volume");
+        assert_eq!(a.nav.t, 7, "right edge: last volume");
         mouse(&mut a, K::Drag(MouseButton::Left), g.x, row);
-        assert_eq!(a.t, 0, "left edge: first volume");
+        assert_eq!(a.nav.t, 0, "left edge: first volume");
         // the middle of volume 3's column
         mouse(&mut a, K::Drag(MouseButton::Left), g.x + (g.width as f64 * 3.5 / 8.0) as u16, row);
-        assert_eq!(a.t, 3);
+        assert_eq!(a.nav.t, 3);
         // dragging past the plot keeps following, clamped
         mouse(&mut a, K::Drag(MouseButton::Left), 139, 2);
-        assert_eq!(a.t, 7);
+        assert_eq!(a.nav.t, 7);
         mouse(&mut a, K::Up(MouseButton::Left), 139, 2);
         mouse(&mut a, K::ScrollDown, g.x + 5, row);
-        assert_eq!(a.t, 6, "wheel steps the volume");
-        assert_eq!(a.cursor, app_4d_blob().cursor, "the cursor never moved");
+        assert_eq!(a.nav.t, 6, "wheel steps the volume");
+        assert_eq!(a.nav.cursor, app_4d_blob().nav.cursor, "the cursor never moved");
     }
 }
 
@@ -1279,22 +1282,22 @@ fn timeseries_labels_the_current_volume_at_its_marker() {
     let mut a = app_4d_blob();
     press(&mut a, "Right Right Right");
     let f = frame(&a, 140, 40);
-    let h = a.hits.borrow().ts.unwrap();
+    let h = a.pointer.hits.borrow().ts.unwrap();
     let top = row(&f, h.graph.y);
     let col = voxbox_core::ui::timeseries::marker_col(h.graph, 3, 8) as usize;
     // column where `s` starts in row `top`
     let at = |top: &str, s: &str| top.find(s).map(|b| top[..b].chars().count());
     let label =
-        format!(" vol 3 · 6 s · {} ", voxbox_core::ui::panes::num(a.vol.as_ref().unwrap().at(a.cursor, 3) as f64));
+        format!(" vol 3 · 6 s · {} ", voxbox_core::ui::panes::num(a.vol.as_ref().unwrap().at(a.nav.cursor, 3) as f64));
     assert_eq!(at(top, &label), Some(col + 1), "label just right of the marker: {top}");
     // at the last volume there is no room on the right: the label ends just left of the marker
     press(&mut a, "]");
-    assert_eq!(a.t, 7);
+    assert_eq!(a.nav.t, 7);
     let f = frame(&a, 140, 40);
     let top = row(&f, h.graph.y);
     let col = voxbox_core::ui::timeseries::marker_col(h.graph, 7, 8) as usize;
     let label =
-        format!(" vol 7 · 14 s · {} ", voxbox_core::ui::panes::num(a.vol.as_ref().unwrap().at(a.cursor, 7) as f64));
+        format!(" vol 7 · 14 s · {} ", voxbox_core::ui::panes::num(a.vol.as_ref().unwrap().at(a.nav.cursor, 7) as f64));
     let n = label.chars().count();
     assert_eq!(at(top, &label), Some(col - n), "label ends just left of the marker: {top}");
 }
@@ -1315,7 +1318,7 @@ fn footer_highlight(a: &App) -> (Option<usize>, Option<usize>) {
         let blank = c.symbol() == " ";
         if !blank {
             if prev_blank {
-                let hi = if a.plane_colors {
+                let hi = if a.display.plane_colors {
                     c.modifier.contains(ratatui::style::Modifier::UNDERLINED)
                 } else {
                     c.fg == voxbox_core::ui::theme::accent()
@@ -1345,7 +1348,7 @@ fn footer_highlights_the_coordinate_that_slicing_steps() {
     a.set_volume(Box::new(v));
 
     press(&mut a, "1");
-    assert_eq!(a.active, Plane::Axial);
+    assert_eq!(a.nav.active, Plane::Axial);
     assert_eq!(footer_highlight(&a), (Some(0), Some(2)));
     press(&mut a, "2");
     assert_eq!(footer_highlight(&a), (Some(2), Some(1)));
@@ -1356,7 +1359,7 @@ fn footer_highlights_the_coordinate_that_slicing_steps() {
     assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
     // without plane colours, the same numbers in the accent
     press(&mut a, "z P");
-    assert!(!a.plane_colors);
+    assert!(!a.display.plane_colors);
     assert_eq!(footer_highlight(&a), (Some(1), Some(0)));
     press(&mut a, "1");
     assert_eq!(footer_highlight(&a), (Some(0), Some(2)));
@@ -1397,9 +1400,9 @@ fn switching_between_the_header_and_layers_tabs_redraws_the_moved_images() {
     press(&mut a, "L");
     let cells = draw(&a);
     assert_eq!((cells.len(), erases(&cells)), (3, 3), "i → L by key");
-    let tab = a.hits.borrow().panel_tabs.iter().find(|t| t.0 == voxbox_core::app::Meta::Header).unwrap().1;
+    let tab = a.pointer.hits.borrow().panel_tabs.iter().find(|t| t.0 == voxbox_core::app::Meta::Header).unwrap().1;
     mouse(&mut a, K::Down(MouseButton::Left), tab.x + 1, tab.y);
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Header));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Header));
     let cells = draw(&a);
     assert_eq!((cells.len(), erases(&cells)), (3, 3), "L → i by click");
 }
@@ -1445,7 +1448,7 @@ fn gradients_strip_sits_under_the_plot_on_the_same_columns() {
     // the key is on the bottom edge: directions are on the images, not in the strip
     assert!(f.contains("· bars b-value · direction g ╱ on each image's edge "), "{f}");
     assert!(!f.contains("L–R"), "no direction colours: {f}");
-    let (ts, g) = (a.hits.borrow().ts.unwrap(), a.hits.borrow().grad.unwrap());
+    let (ts, g) = (a.pointer.hits.borrow().ts.unwrap(), a.pointer.hits.borrow().grad.unwrap());
     assert_eq!(g.panel.y, ts.panel.bottom(), "directly under the plot");
     assert_eq!((g.graph.x, g.graph.width, g.nt), (ts.graph.x, ts.graph.width, ts.nt), "the plot's columns");
     assert_eq!(g.graph.height, 2, "two rows of bars");
@@ -1466,7 +1469,7 @@ fn gradients_strip_colours_shells() {
     let a = app_dwi(BVAL, Some(BVEC));
     let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
     term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
-    let g = a.hits.borrow().grad.unwrap();
+    let g = a.pointer.hits.borrow().grad.unwrap();
     let buf = term.backend().buffer();
     let fg = |t: usize, dy: u16| buf[(voxbox_core::ui::timeseries::marker_col(g.graph, t, 8), g.graph.y + dy)].fg;
     // volumes of one shell share a colour, shells differ, b0 is dim
@@ -1498,7 +1501,7 @@ fn gradients_tie_the_current_volume_to_its_legend_entry() {
     press(&mut a, "Right"); // volume 1: b = 1000
     let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
     term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
-    let g = a.hits.borrow().grad.unwrap();
+    let g = a.pointer.hits.borrow().grad.unwrap();
     let buf = term.backend().buffer();
     let shell = buf[(voxbox_core::ui::timeseries::marker_col(g.graph, 1, 8), g.graph.y + 1)].fg;
     assert_ne!(shell, Color::Reset);
@@ -1516,21 +1519,21 @@ fn gradients_tie_the_current_volume_to_its_legend_entry() {
     // its b-value is written in that colour on the strip's edge and on the plot's marker label
     let b = format!("b={}", voxbox_core::ui::panes::num(1000.0));
     assert!(find(g.panel.bottom() - 1, &b).iter().all(|c| c.fg == shell), "strip label");
-    assert!(find(a.hits.borrow().ts.unwrap().graph.y, &b).iter().all(|c| c.fg == shell), "plot label");
+    assert!(find(a.pointer.hits.borrow().ts.unwrap().graph.y, &b).iter().all(|c| c.fg == shell), "plot label");
 }
 
 #[test]
 fn gradients_label_the_current_volume() {
     let mut a = app_dwi(BVAL, Some(BVEC));
     let f = frame(&a, 140, 44);
-    let h = a.hits.borrow().ts.unwrap();
+    let h = a.pointer.hits.borrow().ts.unwrap();
     assert!(row(&f, h.graph.y).contains("· b=5 "), "b0: the b-value alone: {}", row(&f, h.graph.y));
     assert!(!row(&f, h.graph.y).contains("g=("));
     press(&mut a, "] Left Left");
-    assert_eq!(a.t, 5);
+    assert_eq!(a.nav.t, 5);
     let f = frame(&a, 140, 44);
     assert!(row(&f, h.graph.y).contains("· b=2000 g=(0.60 0.00 0.80) "), "{}", row(&f, h.graph.y));
-    let g = a.hits.borrow().grad.unwrap();
+    let g = a.pointer.hits.borrow().grad.unwrap();
     assert!(
         row(&f, g.panel.bottom() - 1).contains(" vol 5 · b=2000 g=(0.60 0.00 0.80) "),
         "on the strip's bottom edge"
@@ -1543,17 +1546,17 @@ fn gradients_strip_hides_with_the_plot_and_drops_first_when_short() {
     // 22 rows of image area: room for the plot, not for the strip
     let f = frame(&a, 140, 24);
     assert!(f.contains(PLOT) && !f.contains(STRIP), "{f}");
-    assert!(a.hits.borrow().grad.is_none());
-    assert!(row(&f, a.hits.borrow().ts.unwrap().graph.y).contains("· b=5 "), "the label still has the b-value");
+    assert!(a.pointer.hits.borrow().grad.is_none());
+    assert!(row(&f, a.pointer.hits.borrow().ts.unwrap().graph.y).contains("· b=5 "), "the label still has the b-value");
     assert!(frame(&a, 140, 44).contains(STRIP));
     press(&mut a, "t");
     let f = frame(&a, 140, 44);
     assert!(!f.contains(PLOT) && !f.contains(STRIP), "{f}");
-    assert!(a.hits.borrow().grad.is_none());
+    assert!(a.pointer.hits.borrow().grad.is_none());
     // images without a table have no strip
     let b = app_4d_blob();
     assert!(!frame(&b, 140, 44).contains(STRIP));
-    assert!(b.hits.borrow().grad.is_none());
+    assert!(b.pointer.hits.borrow().grad.is_none());
 }
 
 #[test]
@@ -1561,29 +1564,29 @@ fn gradients_strip_click_drag_and_wheel_set_the_volume() {
     use voxbox_core::input::{MouseButton, MouseEventKind as K};
     let mut a = app_dwi(BVAL, Some(BVEC));
     draw_once(&a, 140, 44);
-    let g = a.hits.borrow().grad.unwrap().graph;
+    let g = a.pointer.hits.borrow().grad.unwrap().graph;
     mouse(&mut a, K::Down(MouseButton::Left), g.right() - 1, g.y + 1);
-    assert_eq!(a.t, 7);
+    assert_eq!(a.nav.t, 7);
     mouse(&mut a, K::Drag(MouseButton::Left), g.x + (g.width as f64 * 2.5 / 8.0) as u16, g.y + 2);
-    assert_eq!(a.t, 2);
+    assert_eq!(a.nav.t, 2);
     mouse(&mut a, K::Up(MouseButton::Left), g.x, g.y);
     mouse(&mut a, K::ScrollUp, g.x + 3, g.y);
-    assert_eq!(a.t, 3, "wheel steps the volume");
-    assert_eq!(a.cursor, app_dwi(BVAL, Some(BVEC)).cursor, "the cursor never moved");
+    assert_eq!(a.nav.t, 3, "wheel steps the volume");
+    assert_eq!(a.nav.cursor, app_dwi(BVAL, Some(BVEC)).nav.cursor, "the cursor never moved");
 }
 
 #[test]
 fn gradients_without_directions_or_with_a_bad_table() {
     let a = app_dwi(BVAL, None);
     let f = frame(&a, 140, 44);
-    let g = a.hits.borrow().grad.unwrap();
+    let g = a.pointer.hits.borrow().grad.unwrap();
     assert_eq!(g.graph.height, 2, "bars only");
     assert!(f.contains("gradients · 3 shells") && f.contains(" .bval ") && !f.contains(".bvec"), "{f}");
     assert!(f.contains("· bars b-value") && !f.contains("· direction"), "{f}");
     // a table of the wrong length is not drawn: the strip says why
     let a = app_dwi("0 1000 2000", Some(BVEC));
     let f = frame(&a, 140, 44);
-    let g = a.hits.borrow().grad.unwrap();
+    let g = a.pointer.hits.borrow().grad.unwrap();
     assert!(f.contains("gradients · directions only"), "{f}");
     assert!(f.contains("phantom_dwi.bval: 3 b-values for 8 volumes"), "{f}");
     assert!(f.contains("no b-values; directions are on each image's edge"), "{f}");
@@ -1601,7 +1604,7 @@ fn gradients_shorten_the_marker_label_on_narrow_plots() {
     press(&mut a, "Right Right Right");
     let top = |a: &App, cols: u16| {
         let f = frame(a, cols, 44);
-        let y = a.hits.borrow().ts.unwrap().graph.y;
+        let y = a.pointer.hits.borrow().ts.unwrap().graph.y;
         row(&f, y).to_string()
     };
     let wide = top(&a, 140);
@@ -1623,7 +1626,7 @@ fn gradient_compass_on_the_pane_edges() {
     let mut a = app_dwi(BVAL, Some(BVEC));
     let bottoms = |a: &App, cols: u16, rows: u16| {
         let f = frame(a, cols, rows);
-        let hits = a.hits.borrow().panes.clone();
+        let hits = a.pointer.hits.borrow().panes.clone();
         hits.iter().map(|(_, r, _)| row(&f, r.bottom() - 1).to_string()).collect::<Vec<_>>()
     };
     assert!(bottoms(&a, 140, 44).iter().all(|b| !b.contains(" g ")), "b0: no compass");
@@ -1640,8 +1643,8 @@ fn gradient_compass_on_the_pane_edges() {
     // the zoom view: on the main view, not on the overview thumbnail
     press(&mut a, "z");
     let f = frame(&a, 140, 44);
-    let main = a.hits.borrow().zoom_main.unwrap().pane;
-    let thumb = a.hits.borrow().zoom_thumb.unwrap().pane;
+    let main = a.pointer.hits.borrow().zoom_main.unwrap().pane;
+    let thumb = a.pointer.hits.borrow().zoom_thumb.unwrap().pane;
     assert!(row(&f, main.bottom() - 1).contains(" g ─ 60% "), "{f}");
     let thumb_edge: String = row(&f, thumb.bottom() - 1).chars().skip(thumb.x as usize).collect();
     assert!(!thumb_edge.contains(" g "), "{thumb_edge}");
@@ -1656,7 +1659,7 @@ fn gradient_compass_colours_and_graphics_mode() {
     let mut term = Terminal::new(TestBackend::new(140, 44)).unwrap();
     term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
     let buf = term.backend().buffer().clone();
-    let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
+    let (_, coronal, _) = a.pointer.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     let y = coronal.bottom() - 1;
     let x = (coronal.x..coronal.right()).find(|&x| buf[(x, y)].symbol() == "│").unwrap();
     // with plane colours (the default): the colour of the axis it runs along, up–down (z)
@@ -1667,13 +1670,13 @@ fn gradient_compass_colours_and_graphics_mode() {
     with_iterm2(&mut a);
     assert_eq!(images(&a, 140, 44).len(), 3);
     let f = frame(&a, 140, 44);
-    let (_, coronal, _) = a.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
+    let (_, coronal, _) = a.pointer.hits.borrow().panes.iter().find(|h| h.0 == Plane::Coronal).copied().unwrap();
     assert!(row(&f, coronal.bottom() - 1).contains(" g │ 100% ─╯"), "{f}");
 }
 
 /// Where the last frame drew a button for `code` (the first one), if anywhere.
 fn button(a: &App, code: KeyCode) -> Option<ratatui::layout::Rect> {
-    a.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0)
+    a.pointer.hits.borrow().keys.iter().find(|k| k.1.code == code).map(|k| k.0)
 }
 
 /// Click the button the last frame drew for `code`.
@@ -1694,7 +1697,7 @@ fn footer_hints_are_buttons() {
     let text = draw_once(&a, 140, 40);
     let foot = text.lines().last().unwrap().to_string();
     // every button sits on the footer's row, over the key it names
-    for (r, k) in a.hits.borrow().keys.iter() {
+    for (r, k) in a.pointer.hits.borrow().keys.iter() {
         assert_eq!(r.y, 39, "{k:?}");
         let under: String = foot.chars().skip(r.x as usize).take(r.width as usize).collect();
         assert!(!under.is_empty() && under.trim() == under, "{k:?} over {under:?}: text, not padding");
@@ -1705,30 +1708,30 @@ fn footer_hints_are_buttons() {
         }
     }
     // c: next colour map; the description of a one-key hint works too
-    let cmap = a.cmap;
+    let cmap = a.display.cmap;
     click_button(&mut a, KeyCode::Char('c'));
-    assert_ne!(a.cmap, cmap);
+    assert_ne!(a.display.cmap, cmap);
     let colors = foot.find("colors").unwrap();
     let col = foot[..colors].chars().count() as u16;
-    a.cmap = cmap;
+    a.display.cmap = cmap;
     click_at(&mut a, ratatui::layout::Rect::new(col + 2, 39, 1, 1));
-    assert_ne!(a.cmap, cmap, "clicking the word `colors` presses c");
+    assert_ne!(a.display.cmap, cmap, "clicking the word `colors` presses c");
     // i: the header panel
     draw_once(&a, 140, 40);
     click_button(&mut a, KeyCode::Char('i'));
-    assert_eq!(a.meta, Some(voxbox_core::app::Meta::Header));
+    assert_eq!(a.panels.meta, Some(voxbox_core::app::Meta::Header));
     // ?: help, which any click closes
     draw_once(&a, 140, 40);
     click_button(&mut a, KeyCode::Char('?'));
-    assert!(a.show_help);
+    assert!(a.panels.show_help);
     draw_once(&a, 140, 40);
-    assert!(a.hits.borrow().keys.is_empty(), "nothing under help is a button");
+    assert!(a.pointer.hits.borrow().keys.is_empty(), "nothing under help is a button");
     click_at(&mut a, ratatui::layout::Rect::new(3, 3, 1, 1));
-    assert!(!a.show_help);
+    assert!(!a.panels.show_help);
     // q: quit
     draw_once(&a, 140, 40);
     click_button(&mut a, KeyCode::Char('q'));
-    assert!(a.quit);
+    assert!(a.req.quit);
 }
 
 #[test]
@@ -1736,9 +1739,9 @@ fn zoom_card_hints_are_buttons() {
     let mut a = app(1);
     press(&mut a, "z");
     let text = draw_once(&a, 140, 40);
-    let side_x = a.hits.borrow().zoom_thumb.expect("sidebar drawn").pane.x;
+    let side_x = a.pointer.hits.borrow().zoom_thumb.expect("sidebar drawn").pane.x;
     // the card's buttons (the sidebar's, not the footer's): each over the key it names
-    let card: Vec<_> = a.hits.borrow().keys.iter().filter(|k| k.0.x >= side_x && k.0.y < 39).copied().collect();
+    let card: Vec<_> = a.pointer.hits.borrow().keys.iter().filter(|k| k.0.x >= side_x && k.0.y < 39).copied().collect();
     let codes: Vec<KeyCode> = card.iter().map(|k| k.1.code).collect();
     for c in [KeyCode::Char('+'), KeyCode::Char('-'), KeyCode::Char('0'), KeyCode::Char('f'), KeyCode::Esc] {
         assert!(codes.contains(&c), "{c:?} in {codes:?}");
@@ -1749,27 +1752,27 @@ fn zoom_card_hints_are_buttons() {
         assert!(!under.is_empty() && under.trim() == under, "{k:?} over {under:?}");
     }
     let card_button = |a: &App, code: KeyCode| {
-        a.hits.borrow().keys.iter().find(|k| k.1.code == code && k.0.x >= side_x && k.0.y < 39).unwrap().0
+        a.pointer.hits.borrow().keys.iter().find(|k| k.1.code == code && k.0.x >= side_x && k.0.y < 39).unwrap().0
     };
     // + zooms in, 0 fits again, Esc leaves the zoom view
     let r = card_button(&a, KeyCode::Char('+'));
     click_at(&mut a, r);
-    assert!(a.zooms[0].factor > 1.0);
+    assert!(a.layout.zooms[0].factor > 1.0);
     draw_once(&a, 140, 40);
     let r = card_button(&a, KeyCode::Char('0'));
     click_at(&mut a, r);
-    assert_eq!(a.zooms[0].factor, 1.0);
+    assert_eq!(a.layout.zooms[0].factor, 1.0);
     draw_once(&a, 140, 40);
     let r = card_button(&a, KeyCode::Esc);
     click_at(&mut a, r);
-    assert!(a.zoom.is_none());
+    assert!(a.layout.zoom.is_none());
 }
 
 #[test]
 fn hints_dropped_for_width_are_not_buttons() {
     let a = app(1);
     draw_once(&a, 60, 30);
-    let codes: Vec<KeyCode> = a.hits.borrow().keys.iter().map(|k| k.1.code).collect();
+    let codes: Vec<KeyCode> = a.pointer.hits.borrow().keys.iter().map(|k| k.1.code).collect();
     assert!(codes.contains(&KeyCode::Char('?')) && codes.contains(&KeyCode::Char('q')));
     assert!(!codes.contains(&KeyCode::Char('g')), "{codes:?}");
 }
@@ -1779,10 +1782,10 @@ fn the_go_to_prompt_has_only_its_own_buttons() {
     let mut a = app(1);
     press(&mut a, "L :");
     draw_once(&a, 160, 40);
-    let codes: Vec<KeyCode> = a.hits.borrow().keys.iter().map(|k| k.1.code).collect();
+    let codes: Vec<KeyCode> = a.pointer.hits.borrow().keys.iter().map(|k| k.1.code).collect();
     assert_eq!(codes, [KeyCode::Enter, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc], "key and word of each");
     click_button(&mut a, KeyCode::Esc);
-    assert!(a.goto.is_none());
+    assert!(a.modes.goto.is_none());
 }
 
 #[test]
@@ -1790,28 +1793,28 @@ fn double_click_toggles_the_zoom_view() {
     use voxbox_core::input::{MouseButton, MouseEventKind as K};
     let mut a = app(1);
     draw_once(&a, 140, 40);
-    let axial = a.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Coronal).unwrap().1;
+    let axial = a.pointer.hits.borrow().panes.iter().find(|(p, _, _)| *p == Plane::Coronal).unwrap().1;
     let (c, r) = (axial.x + axial.width / 2, axial.y + axial.height / 2);
     // two clicks far apart in time: just the cursor
     mouse(&mut a, K::Down(MouseButton::Left), c, r);
     mouse(&mut a, K::Up(MouseButton::Left), c, r);
-    a.last_click = a.last_click.map(|(t, c, r)| (t - voxbox_core::app::DOUBLE_CLICK * 2, c, r));
+    a.pointer.last_click = a.pointer.last_click.map(|(t, c, r)| (t - voxbox_core::app::DOUBLE_CLICK * 2, c, r));
     mouse(&mut a, K::Down(MouseButton::Left), c, r);
     mouse(&mut a, K::Up(MouseButton::Left), c, r);
-    assert_eq!(a.zoom, None);
+    assert_eq!(a.layout.zoom, None);
     // a double-click: the zoom view on that pane
     mouse(&mut a, K::Down(MouseButton::Left), c, r);
     mouse(&mut a, K::Up(MouseButton::Left), c, r);
-    assert_eq!(a.zoom, Some(Plane::Coronal));
+    assert_eq!(a.layout.zoom, Some(Plane::Coronal));
     // and in the zoom view, back to all panes
     draw_once(&a, 140, 40);
-    let main = a.hits.borrow().zoom_main.unwrap().pane;
+    let main = a.pointer.hits.borrow().zoom_main.unwrap().pane;
     let (c, r) = (main.x + main.width / 2, main.y + main.height / 2);
     for _ in 0..2 {
         mouse(&mut a, K::Down(MouseButton::Left), c, r);
         mouse(&mut a, K::Up(MouseButton::Left), c, r);
     }
-    assert_eq!(a.zoom, None);
+    assert_eq!(a.layout.zoom, None);
 }
 
 #[test]
@@ -1822,7 +1825,7 @@ fn the_button_under_the_pointer_is_highlighted() {
     draw_once(&a, 140, 40);
     let b = button(&a, KeyCode::Char('c')).unwrap();
     mouse(&mut a, K::Moved, b.x, b.y);
-    assert_eq!(a.hover, Some((b.x, b.y)));
+    assert_eq!(a.pointer.hover, Some((b.x, b.y)));
     let mut term = Terminal::new(TestBackend::new(140, 40)).unwrap();
     term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
     let buf = term.backend().buffer();
@@ -1838,56 +1841,56 @@ fn with_no_file_open_the_choices_are_buttons() {
     let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("open a file")).unwrap();
     let x = line[..line.find("open a file").unwrap()].chars().count() as u16;
     click_at(&mut a, ratatui::layout::Rect::new(x + 3, y as u16, 1, 1));
-    assert!(a.picker.is_some(), "the picker opened");
+    assert!(a.files.picker.is_some(), "the picker opened");
 }
 
 // ---- jump mode ----
 
 /// The cursor in the axial pane's display coordinates (x right, y down, as drawn).
 fn axial_xy(a: &App) -> (usize, usize) {
-    Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological)
+    Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.nav.cursor, a.display.radiological)
 }
 
 #[test]
 fn jump_mode_moves_the_cursor_with_every_label_and_narrows_the_grid() {
     // the axial slice of the phantom is 24×28 voxels
     let mut a = app(1);
-    let k = a.cursor[2];
+    let k = a.nav.cursor[2];
     press(&mut a, "'");
-    let j = a.jump.as_ref().expect("jump mode on");
+    let j = a.modes.jump.as_ref().expect("jump mode on");
     assert_eq!((j.plane, j.grid.region.width(), j.grid.region.height()), (Plane::Axial, 24.0, 28.0));
     assert!(j.deadline.is_none(), "the first grid waits");
     let t0 = std::time::Instant::now();
     a.tick(t0 + std::time::Duration::from_secs(60));
-    assert!(a.jump.is_some());
+    assert!(a.modes.jump.is_some());
     // the top-left label: the cursor is there at once, and the axial slice stays
     press(&mut a, "a");
-    assert_eq!((axial_xy(&a), a.cursor[2]), ((0, 0), k));
-    assert!(a.jump.as_ref().unwrap().deadline.is_some());
+    assert_eq!((axial_xy(&a), a.nav.cursor[2]), ((0, 0), k));
+    assert!(a.modes.jump.as_ref().unwrap().deadline.is_some());
     // Backspace takes it back, Esc puts the cursor where it was before '
     press(&mut a, "Backspace");
-    assert_eq!(a.cursor, a.jump.as_ref().unwrap().origin);
-    let start = a.cursor;
+    assert_eq!(a.nav.cursor, a.modes.jump.as_ref().unwrap().origin);
+    let start = a.nav.cursor;
     press(&mut a, "9");
     assert_eq!(axial_xy(&a), (23, 27), "the bottom-right label: the last voxels");
     press(&mut a, "Esc");
-    assert!(a.jump.is_none());
-    assert_eq!(a.cursor, start);
+    assert!(a.modes.jump.is_none());
+    assert_eq!(a.nav.cursor, start);
     // three picks of the middle-ish label: each is finer, and the third is as fine as it gets, so it ends
     press(&mut a, "' o");
     assert_eq!(axial_xy(&a), (9, 11), "'o' is at (2/5 of 24, 2/5 of 28)");
     press(&mut a, "o");
     assert_eq!(axial_xy(&a), (8, 10));
-    assert!(a.jump.is_some());
+    assert!(a.modes.jump.is_some());
     press(&mut a, "o");
-    assert!(a.jump.is_none(), "the next grid would be under 2 voxels across");
+    assert!(a.modes.jump.is_none(), "the next grid would be under 2 voxels across");
     // labels are not keys: q picks, it doesn't quit; Enter keeps the cursor
     press(&mut a, "' q");
-    assert!(!a.quit && a.jump.is_some());
-    let at = a.cursor;
+    assert!(!a.req.quit && a.modes.jump.is_some());
+    let at = a.nav.cursor;
     press(&mut a, "Enter");
-    assert!(a.jump.is_none() && !a.quit);
-    assert_eq!(a.cursor, at);
+    assert!(a.modes.jump.is_none() && !a.req.quit);
+    assert_eq!(a.nav.cursor, at);
 }
 
 #[test]
@@ -1895,30 +1898,30 @@ fn jump_mode_ends_by_itself_after_a_pick_and_on_a_click() {
     use voxbox_core::input::{MouseButton, MouseEventKind as K};
     let mut a = app(1);
     press(&mut a, "' h");
-    let at = a.cursor;
+    let at = a.nav.cursor;
     let now = std::time::Instant::now();
-    assert!(a.jump_wait(now).unwrap() <= a.jump_timeout);
+    assert!(a.jump_wait(now).unwrap() <= a.modes.jump_timeout);
     a.tick(now);
-    assert!(a.jump.is_some(), "not yet");
-    a.tick(now + a.jump_timeout + std::time::Duration::from_millis(1));
-    assert!(a.jump.is_none());
-    assert_eq!(a.cursor, at, "the cursor stays where the pick put it");
+    assert!(a.modes.jump.is_some(), "not yet");
+    a.tick(now + a.modes.jump_timeout + std::time::Duration::from_millis(1));
+    assert!(a.modes.jump.is_none());
+    assert_eq!(a.nav.cursor, at, "the cursor stays where the pick put it");
     // a click ends it too, and then puts the cursor where it was clicked as usual
     press(&mut a, "'");
     draw_once(&a, 120, 40);
     let (c, r, _) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         let (_, _, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).copied().unwrap();
         let g = g.unwrap();
         (g.x0.floor() as u16, g.y0.floor() as u16, g)
     };
     mouse(&mut a, K::Down(MouseButton::Left), c, r);
-    assert!(a.jump.is_none());
+    assert!(a.modes.jump.is_none());
     assert_eq!(axial_xy(&a), (0, 0));
     // no volume, no jump mode
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     press(&mut a, "'");
-    assert!(a.jump.is_none());
+    assert!(a.modes.jump.is_none());
 }
 
 #[test]
@@ -1930,7 +1933,7 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_magnifier_takes_the
     drawn(&a);
     let r = main_view(&a).region;
     press(&mut a, "'");
-    let g = a.jump.as_ref().unwrap().grid;
+    let g = a.modes.jump.as_ref().unwrap().grid;
     assert!((g.region.x0 - r.x0.max(0.0)).abs() < 1e-9 && (g.region.x1 - r.x1.min(24.0)).abs() < 1e-9);
     // the magnifier takes the sidebar from the start, framed on the grid (the part of the slice in view), and
     // the zoomed view stays as it is through the picks
@@ -1938,12 +1941,12 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_magnifier_takes_the
         press(&mut a, keys);
         drawn(&a);
         assert_eq!(main_view(&a).region, r);
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         let (m, g) = h.jump_mag.expect("the magnifier is open");
         assert!(m.x >= main_view(&a).pane.right(), "beside the view: {m:?}");
         assert!(h.zoom_thumb.is_none(), "in place of the overview");
         // the grid's corners are inside the magnifier's image
-        let gr = a.jump.as_ref().unwrap().grid.region;
+        let gr = a.modes.jump.as_ref().unwrap().grid.region;
         for (x, y) in [(gr.x0, gr.y0), (gr.x1, gr.y1)] {
             let (c, r) = (g.x0 + x / g.sw as f64 * g.w, g.y0 + y / g.sh as f64 * g.h);
             assert!(c >= m.x as f64 && c <= m.right() as f64 && r >= m.y as f64 && r <= m.bottom() as f64, "{keys:?}");
@@ -1953,8 +1956,8 @@ fn jump_mode_in_the_zoom_view_covers_what_is_in_view_and_the_magnifier_takes_the
     press(&mut a, "Enter");
     drawn(&a);
     assert_eq!(main_view(&a).region, r);
-    assert!(a.hits.borrow().jump_mag.is_none() && a.hits.borrow().zoom_thumb.is_some());
-    assert_eq!(a.zoom, Some(Plane::Axial));
+    assert!(a.pointer.hits.borrow().jump_mag.is_none() && a.pointer.hits.borrow().zoom_thumb.is_some());
+    assert_eq!(a.layout.zoom, Some(Plane::Axial));
 }
 
 #[test]
@@ -1966,7 +1969,7 @@ fn jump_mode_in_the_zoom_view_covers_the_zoom_as_it_is_not_as_last_drawn() {
     drawn(&a);
     // a zoom key and ' in the same batch: no redraw between them
     press(&mut a, "+ '");
-    let g = a.jump.as_ref().unwrap().grid.region;
+    let g = a.modes.jump.as_ref().unwrap().grid.region;
     press(&mut a, "Esc");
     drawn(&a);
     let r = main_view(&a).region;
@@ -1979,19 +1982,19 @@ fn jump_mode_in_the_zoom_view_covers_the_zoom_as_it_is_not_as_last_drawn() {
 fn quote_again_ends_jump_mode_and_alt_letters_are_not_labels() {
     let mut a = app(1);
     press(&mut a, "' h");
-    let at = a.cursor;
+    let at = a.nav.cursor;
     press(&mut a, "'");
-    assert!(a.jump.is_none());
-    assert_eq!(a.cursor, at, "the cursor stays where the pick put it");
+    assert!(a.modes.jump.is_none());
+    assert_eq!(a.nav.cursor, at, "the cursor stays where the pick put it");
     // ' on the first grid: off again, nothing moved
     press(&mut a, "' '");
-    assert!(a.jump.is_none());
-    assert_eq!(a.cursor, at);
+    assert!(a.modes.jump.is_none());
+    assert_eq!(a.nav.cursor, at);
     // Alt with a label picks nothing
     press(&mut a, "'");
     a.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
-    assert_eq!(a.cursor, at);
-    assert!(a.jump.as_ref().unwrap().history.is_empty());
+    assert_eq!(a.nav.cursor, at);
+    assert!(a.modes.jump.as_ref().unwrap().history.is_empty());
 }
 
 /// A 200×200×20 volume: an axial slice big enough for jump mode's magnifier to open.
@@ -2010,7 +2013,7 @@ fn big_app() -> App {
 #[allow(clippy::type_complexity)]
 fn jump_layout(a: &App) -> ((ratatui::layout::Rect, (f64, f64, f64, f64)), Vec<Plane>, Option<ratatui::layout::Rect>) {
     draw_once(a, 160, 60);
-    let h = a.hits.borrow();
+    let h = a.pointer.hits.borrow();
     let (_, r, g) = h.panes.iter().find(|(p, _, _)| *p == Plane::Axial).copied().unwrap();
     let g = g.unwrap();
     ((r, (g.x0, g.y0, g.w, g.h)), h.panes.iter().map(|p| p.0).collect(), h.jump_mag.map(|m| m.0))
@@ -2043,23 +2046,23 @@ fn a_click_in_the_magnifier_puts_the_cursor_there_and_ends_jump_mode() {
     let mut a = big_app();
     press(&mut a, "' o o");
     jump_layout(&a);
-    let (m, g) = a.hits.borrow().jump_mag.unwrap();
+    let (m, g) = a.pointer.hits.borrow().jump_mag.unwrap();
     let (col, row) = (m.x + m.width / 2 + 3, m.y + m.height / 2 - 2);
     let want = g.voxel(col, row);
     mouse(&mut a, K::Down(MouseButton::Left), col, row);
-    assert!(a.jump.is_none());
-    assert_eq!(Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, a.radiological), want);
+    assert!(a.modes.jump.is_none());
+    assert_eq!(Plane::Axial.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.nav.cursor, a.display.radiological), want);
     // no drag goes on from it, and a second click is not a double-click
-    let at = a.cursor;
+    let at = a.nav.cursor;
     mouse(&mut a, K::Drag(MouseButton::Left), col + 5, row + 3);
-    assert_eq!(a.cursor, at);
-    assert!(a.last_click.is_none());
+    assert_eq!(a.nav.cursor, at);
+    assert!(a.pointer.last_click.is_none());
 }
 
 #[test]
 fn with_no_room_beside_it_the_pane_magnifies_in_place() {
     let mut a = big_app();
-    a.visible = [true, false, false];
+    a.nav.visible = [true, false, false];
     let (axial, _, _) = jump_layout(&a);
     press(&mut a, "'");
     // pick until the labels would crowd: never a magnifier, the pane itself magnifies
@@ -2070,7 +2073,7 @@ fn with_no_room_beside_it_the_pane_magnifies_in_place() {
         assert!(mag.is_none());
         magnified |= at.1.2 > axial.1.2 * 1.5;
     }
-    assert!(a.jump.is_some() && magnified);
+    assert!(a.modes.jump.is_some() && magnified);
     press(&mut a, "Enter");
     assert_eq!(jump_layout(&a).0, axial);
 }
@@ -2081,20 +2084,20 @@ fn with_images_the_magnifier_is_an_image_too_and_the_screen_is_redrawn_when_it_c
     with_iterm2(&mut a);
     press(&mut a, "' o o");
     let before = images(&a, 160, 60).len();
-    assert!(a.hits.borrow().jump_mag.is_some());
+    assert!(a.pointer.hits.borrow().jump_mag.is_some());
     assert!(before >= 2, "the pane and the magnifier: {before}");
-    a.clear = false;
+    a.req.clear = false;
     press(&mut a, "Enter");
-    assert!(a.clear, "the images under the magnifier are sent again");
+    assert!(a.req.clear, "the images under the magnifier are sent again");
     // a jump with no room for the magnifier doesn't redraw everything
-    a.visible = [true, false, false];
+    a.nav.visible = [true, false, false];
     images(&a, 160, 60);
-    a.clear = false;
+    a.req.clear = false;
     press(&mut a, "' o");
     images(&a, 160, 60);
-    assert!(a.hits.borrow().jump_mag.is_none());
+    assert!(a.pointer.hits.borrow().jump_mag.is_none());
     press(&mut a, "Enter");
-    assert!(!a.clear);
+    assert!(!a.req.clear);
 }
 
 #[test]
@@ -2115,7 +2118,8 @@ fn snapshot_jump_mode() {
 fn a_message_takes_the_footers_hints_for_a_while() {
     let mut a = app(1);
     let until = std::time::Instant::now() + voxbox_core::app::FLASH_TIME;
-    a.flash = Some(voxbox_core::app::Flash { text: "saved ./phantom_axial_014.png".into(), error: false, until });
+    a.panels.flash =
+        Some(voxbox_core::app::Flash { text: "saved ./phantom_axial_014.png".into(), error: false, until });
     let text = frame(&a, 100, 30);
     let last = text.lines().last().unwrap();
     assert!(last.contains("saved ./phantom_axial_014.png") && !last.contains("help"), "{last}");
@@ -2127,7 +2131,7 @@ fn a_message_takes_the_footers_hints_for_a_while() {
 
 /// The lightbox's tiles as last drawn: the slice each shows.
 fn tiles(a: &App) -> Vec<usize> {
-    a.hits.borrow().tiles.iter().map(|t| t.0).collect()
+    a.pointer.hits.borrow().tiles.iter().map(|t| t.0).collect()
 }
 
 #[test]
@@ -2135,7 +2139,7 @@ fn lightbox_keys() {
     let mut a = app(1);
     let n = Plane::Axial.normal();
     press(&mut a, "m");
-    assert!(a.lightbox.is_some() && a.zoom.is_none());
+    assert!(a.layout.lightbox.is_some() && a.layout.zoom.is_none());
     assert_eq!(a.shown(), vec![Plane::Axial]);
     frame(&a, 120, 36);
     let t = tiles(&a);
@@ -2145,43 +2149,46 @@ fn lightbox_keys() {
     assert_eq!((t[0], *t.last().unwrap()), ext[n]);
     assert!(ext[n].0 > 0 || ext[n].1 < 25, "the phantom has empty slices at an end: {ext:?}");
     // ↑ from between two tiles: the next one up; then a tile at a time; End / Home: the last / first
-    a.cursor[n] = t[1] + 1;
+    a.nav.cursor[n] = t[1] + 1;
     press(&mut a, "Up");
-    assert_eq!(a.cursor[n], t[2]);
+    assert_eq!(a.nav.cursor[n], t[2]);
     press(&mut a, "Up Down Down");
-    assert_eq!(a.cursor[n], t[1]);
+    assert_eq!(a.nav.cursor[n], t[1]);
     press(&mut a, "End");
-    assert_eq!(a.cursor[n], *t.last().unwrap());
+    assert_eq!(a.nav.cursor[n], *t.last().unwrap());
     press(&mut a, "Home");
-    assert_eq!(a.cursor[n], t[0]);
+    assert_eq!(a.nav.cursor[n], t[0]);
     // l / j: along the grid, a row down
-    let cols = a.hits.borrow().lb_cols as usize;
+    let cols = a.pointer.hits.borrow().lb_cols as usize;
     press(&mut a, "l j");
-    assert_eq!(a.cursor[n], t[(1 + cols).min(t.len() - 1)]);
+    assert_eq!(a.nav.cursor[n], t[(1 + cols).min(t.len() - 1)]);
     // - : more, smaller tiles; + : fewer, bigger; 0: automatic again
     press(&mut a, "-");
-    assert_eq!(a.lightbox.unwrap().cols, Some(cols as u16 + 1));
+    assert_eq!(a.layout.lightbox.unwrap().cols, Some(cols as u16 + 1));
     frame(&a, 120, 36);
     assert!(tiles(&a).len() >= t.len());
     press(&mut a, "+ +");
     frame(&a, 120, 36);
     assert!(tiles(&a).len() < t.len());
     press(&mut a, "0");
-    assert_eq!(a.lightbox.unwrap().cols, None);
+    assert_eq!(a.layout.lightbox.unwrap().cols, None);
     // Tab / 2: another plane, still in the lightbox
     press(&mut a, "Tab");
-    assert_eq!((a.active, a.lightbox.is_some()), (Plane::Coronal, true));
+    assert_eq!((a.nav.active, a.layout.lightbox.is_some()), (Plane::Coronal, true));
     // x does nothing here; z: the zoom view on the cursor's slice
     press(&mut a, "x");
-    assert_eq!(a.visible, [true; 3]);
-    a.cursor[Plane::Coronal.normal()] = 7;
+    assert_eq!(a.nav.visible, [true; 3]);
+    a.nav.cursor[Plane::Coronal.normal()] = 7;
     press(&mut a, "z");
-    assert_eq!((a.lightbox, a.zoom, a.cursor[Plane::Coronal.normal()]), (None, Some(Plane::Coronal), 7));
+    assert_eq!(
+        (a.layout.lightbox, a.layout.zoom, a.nav.cursor[Plane::Coronal.normal()]),
+        (None, Some(Plane::Coronal), 7)
+    );
     // m from the zoom view: the lightbox instead; Esc: back to the panes
     press(&mut a, "m");
-    assert_eq!((a.lightbox.is_some(), a.zoom), (true, None));
+    assert_eq!((a.layout.lightbox.is_some(), a.layout.zoom), (true, None));
     press(&mut a, "Esc");
-    assert_eq!((a.lightbox, a.zoom, a.quit), (None, None, false));
+    assert_eq!((a.layout.lightbox, a.layout.zoom, a.req.quit), (None, None, false));
 }
 
 #[test]
@@ -2191,33 +2198,33 @@ fn lightbox_mouse() {
     press(&mut a, "m");
     frame(&a, 120, 36);
     let (sl, r) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         (h.tiles[2].0, h.tiles[2].1)
     };
     // a click on a tile: its slice, and the point under the pointer
     mouse(&mut a, K::Down(MouseButton::Left), r.x + r.width / 2, r.y + r.height / 2);
     mouse(&mut a, K::Up(MouseButton::Left), r.x + r.width / 2, r.y + r.height / 2);
-    assert_eq!(a.cursor[Plane::Axial.normal()], sl);
+    assert_eq!(a.nav.cursor[Plane::Axial.normal()], sl);
     // the wheel: a tile at a time
-    let next = a.hits.borrow().tiles[3].0;
+    let next = a.pointer.hits.borrow().tiles[3].0;
     mouse(&mut a, K::ScrollUp, r.x + 1, r.y + 1);
-    assert_eq!(a.cursor[Plane::Axial.normal()], next);
+    assert_eq!(a.nav.cursor[Plane::Axial.normal()], next);
     // a double-click: the zoom view there
-    a.last_click = None;
+    a.pointer.last_click = None;
     mouse(&mut a, K::Down(MouseButton::Left), r.x + 1, r.y + 1);
     mouse(&mut a, K::Up(MouseButton::Left), r.x + 1, r.y + 1);
     mouse(&mut a, K::Down(MouseButton::Left), r.x + 1, r.y + 1);
-    assert_eq!((a.lightbox, a.zoom, a.cursor[Plane::Axial.normal()]), (None, Some(Plane::Axial), sl));
+    assert_eq!((a.layout.lightbox, a.layout.zoom, a.nav.cursor[Plane::Axial.normal()]), (None, Some(Plane::Axial), sl));
     // a double-click on the zoomed view: back to the lightbox it came from, the cursor still on that slice
     frame(&a, 120, 36);
-    let main = a.hits.borrow().zoom_main.unwrap().pane;
+    let main = a.pointer.hits.borrow().zoom_main.unwrap().pane;
     let (c, r) = (main.x + main.width / 2, main.y + main.height / 2);
-    a.last_click = None;
+    a.pointer.last_click = None;
     for _ in 0..2 {
         mouse(&mut a, K::Down(MouseButton::Left), c, r);
         mouse(&mut a, K::Up(MouseButton::Left), c, r);
     }
-    assert_eq!((a.lightbox.is_some(), a.zoom, a.cursor[Plane::Axial.normal()]), (true, None, sl));
+    assert_eq!((a.layout.lightbox.is_some(), a.layout.zoom, a.nav.cursor[Plane::Axial.normal()]), (true, None, sl));
 }
 
 /// Esc and Backspace go back to the view the current one was opened from: zoom → lightbox → panes, and the other
@@ -2231,42 +2238,42 @@ fn back_to_the_previous_view() {
     press(&mut a, "m");
     frame(&a, 120, 36);
     press(&mut a, "-");
-    let cols = a.lightbox.unwrap().cols;
+    let cols = a.layout.lightbox.unwrap().cols;
     assert!(cols.is_some());
     let sl = tiles(&a)[2];
-    a.cursor[n] = sl;
+    a.nav.cursor[n] = sl;
     press(&mut a, "z");
-    assert_eq!((a.view(), a.back.clone()), (View::Zoom, vec![View::Panes, View::Lightbox]));
+    assert_eq!((a.view(), a.layout.back.clone()), (View::Zoom, vec![View::Panes, View::Lightbox]));
     assert!(frame(&a, 120, 36).contains("lightbox"), "the hints say where Esc goes");
     press(&mut a, "Esc");
-    assert_eq!((a.view(), a.lightbox.unwrap().cols, a.cursor[n]), (View::Lightbox, cols, sl));
+    assert_eq!((a.view(), a.layout.lightbox.unwrap().cols, a.nav.cursor[n]), (View::Lightbox, cols, sl));
     // Backspace does the same, and from the lightbox goes on to the panes (and no further)
     press(&mut a, "z Backspace");
     assert_eq!(a.view(), View::Lightbox);
     press(&mut a, "Backspace");
-    assert_eq!((a.view(), a.back.clone()), (View::Panes, vec![]));
+    assert_eq!((a.view(), a.layout.back.clone()), (View::Panes, vec![]));
     press(&mut a, "Backspace Esc");
-    assert_eq!((a.view(), a.quit), (View::Panes, false));
+    assert_eq!((a.view(), a.req.quit), (View::Panes, false));
     // the other way round: panes → zoom → lightbox → Esc: the zoom view, on the same plane; Esc: the panes
     press(&mut a, "2 z m");
     assert_eq!(a.view(), View::Lightbox);
     press(&mut a, "Esc");
-    assert_eq!(a.zoom, Some(Plane::Coronal));
+    assert_eq!(a.layout.zoom, Some(Plane::Coronal));
     press(&mut a, "Esc");
     assert_eq!(a.view(), View::Panes);
     // to and fro doesn't pile up a trail: a view already on the way back is gone back to
     press(&mut a, "m z m z m z");
-    assert_eq!(a.back, vec![View::Panes, View::Lightbox]);
+    assert_eq!(a.layout.back, vec![View::Panes, View::Lightbox]);
     press(&mut a, "Esc Esc");
     assert_eq!(a.view(), View::Panes);
     // the lightbox keeps its tile size closed and opened again (m twice); 0 is automatic again
     press(&mut a, "1 m");
-    assert_eq!(a.lightbox.unwrap().cols, cols);
+    assert_eq!(a.layout.lightbox.unwrap().cols, cols);
     press(&mut a, "0 m m");
-    assert_eq!(a.lightbox.unwrap().cols, None);
+    assert_eq!(a.layout.lightbox.unwrap().cols, None);
     // X: all panes, with nothing to go back to
     press(&mut a, "z X");
-    assert_eq!((a.view(), a.back.clone()), (View::Panes, vec![]));
+    assert_eq!((a.view(), a.layout.back.clone()), (View::Panes, vec![]));
 }
 
 #[test]
@@ -2292,28 +2299,28 @@ fn snapshot_lightbox() {
 fn display_convention_toggles_say_what_changed() {
     let mut a = app(1);
     press(&mut a, "R");
-    assert!(a.radiological);
-    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("radiological")));
+    assert!(a.display.radiological);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.text.starts_with("radiological")));
     press(&mut a, "R");
-    assert!(!a.radiological);
-    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("neurological")));
+    assert!(!a.display.radiological);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.text.starts_with("neurological")));
     press(&mut a, "s");
-    assert!(a.smooth);
-    assert!(a.flash.as_ref().is_some_and(|f| f.text.starts_with("bilinear")));
+    assert!(a.display.smooth);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.text.starts_with("bilinear")));
 }
 
 #[test]
 fn volume_keys_on_a_3d_image_say_what_they_are_for() {
     let mut a = app(1);
-    let cursor = a.cursor;
+    let cursor = a.nav.cursor;
     press(&mut a, "Right");
-    assert_eq!(a.cursor, cursor);
-    assert!(a.flash.as_ref().is_some_and(|f| f.text.contains("4D") && f.text.contains("h l")));
+    assert_eq!(a.nav.cursor, cursor);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.text.contains("4D") && f.text.contains("h l")));
     // a 4D image steps without a message
     let mut a = app(4);
     press(&mut a, "Right");
-    assert_eq!(a.t, 1);
-    assert!(a.flash.is_none());
+    assert_eq!(a.nav.t, 1);
+    assert!(a.panels.flash.is_none());
 }
 
 #[test]
@@ -2327,6 +2334,6 @@ fn the_window_shows_as_a_colour_bar_when_the_header_has_room() {
     let head = text.lines().next().unwrap();
     assert!(head.contains("gray 0 ████████ 919"), "{head}");
     let col = head.chars().position(|c| c == '█').unwrap() as u16;
-    let hit = a.hits.borrow().header_window.unwrap();
+    let hit = a.pointer.hits.borrow().header_window.unwrap();
     assert!(hit.x <= col && col + 8 <= hit.right() && head.chars().count() as u16 > hit.right());
 }

@@ -91,14 +91,14 @@ fn cell_hw(app: &App) -> f64 {
             let (fw, fh) = g.font();
             f64::from(fh) / f64::from(fw.max(1))
         }
-        None => app.cell_aspect,
+        None => app.display.cell_aspect,
     }
     .max(0.1)
 }
 
 /// Whether the strip is wanted at all: switched on, layers open, and the panes view (not zoom or the lightbox).
 pub fn wanted(app: &App) -> bool {
-    app.show_strip && !app.layers.is_empty() && app.zoom.is_none() && app.lightbox.is_none()
+    app.panels.show_strip && !app.stack.layers.is_empty() && app.layout.zoom.is_none() && app.layout.lightbox.is_none()
 }
 
 /// The strip for image area `body`, on one of `sides`: None when it isn't wanted, or nowhere leaves both it and the
@@ -111,7 +111,7 @@ pub fn split(app: &App, vol: &Volume, body: Rect, sides: &[Side]) -> Option<Stri
     if planes.is_empty() {
         return None;
     }
-    let n = app.layers.rows() as u16;
+    let n = app.stack.layers.rows() as u16;
     let chw = cell_hw(app);
     let whole = panes::score_of(app, vol, &panes::arrange(app, vol, body)) as f64;
     // per side, the biggest thumbnails that leave the panes enough
@@ -194,20 +194,20 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
     let block = panel("layer thumbnails");
     let inner = block.inner(s.rect);
     f.render_widget(block, s.rect);
-    let n = app.layers.rows() as u16;
+    let n = app.stack.layers.rows() as u16;
     let lines = n.div_ceil(s.cols.max(1));
     let gw = s.group_w();
     let used_w = s.cols * gw + GROUP_GAP * (s.cols - 1);
     let used_h = lines * (LABEL + s.h) + LINE_GAP * (lines - 1);
     let x0 = inner.x + inner.width.saturating_sub(used_w) / 2;
     let y0 = inner.y + inner.height.saturating_sub(used_h) / 2;
-    let bs = app.layers.base();
+    let bs = app.stack.layers.base();
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
     let mut labels = Vec::new();
     for r in 0..n {
-        let sel = app.layers.sel_at(r as usize);
-        let layer = sel.checked_sub(1).and_then(|i| app.layers.get(i));
+        let sel = app.stack.layers.sel_at(r as usize);
+        let layer = sel.checked_sub(1).and_then(|i| app.stack.layers.get(i));
         let (visible, path) = match layer {
             Some(l) => (l.visible, &l.vol.path),
             None => (bs.visible, &vol.path),
@@ -216,7 +216,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
         let (gx, gy) = (x0 + c * (gw + GROUP_GAP), y0 + l * (LABEL + s.h + LINE_GAP));
         let label_r = Rect::new(gx, gy, gw, LABEL).intersection(inner);
         if !label_r.is_empty() {
-            let line = label(&stem(path), r as usize + 1, visible, sel == app.sel, label_r.width as usize);
+            let line = label(&stem(path), r as usize + 1, visible, sel == app.stack.sel, label_r.width as usize);
             // the label's text is a button (the selected one fills the group's width)
             labels.push((sel, Rect { width: (line.width() as u16).min(label_r.width), ..label_r }));
             f.render_widget(Paragraph::new(line), label_r);
@@ -226,8 +226,8 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
             let img_r = Rect::new(x, gy + LABEL, w, s.h).intersection(inner);
             x += w + GAP;
             let img = Img {
-                pos: app.cursor,
-                crosshair: app.crosshair,
+                pos: app.nav.cursor,
+                crosshair: app.display.crosshair,
                 letters: false,
                 show: Show::Fit,
                 overview: None,
@@ -240,7 +240,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
         }
     }
     {
-        let mut h = app.hits.borrow_mut();
+        let mut h = app.pointer.hits.borrow_mut();
         h.strip = hits;
         h.strip_labels = labels;
     }
@@ -264,7 +264,7 @@ fn hide_key(f: &mut Frame, app: &App, r: Rect) {
     // inside the corners
     let Some(mut x) = r.right().checked_sub(1 + w).filter(|&x| x > r.x) else { return };
     let (x0, y) = (x, r.bottom() - 1);
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     let spans: Vec<Span> =
         parts.into_iter().map(|(s, st, k)| keys::label(s.to_string(), st, k, &mut x, y, &mut hits.keys)).collect();
     f.buffer_mut().set_line(x0, y, &Line::from(spans), w);

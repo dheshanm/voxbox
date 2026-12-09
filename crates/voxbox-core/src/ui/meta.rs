@@ -14,7 +14,7 @@ use crate::vol::orient::qform_affine;
 use crate::vol::{Volume, sidecar};
 
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
-    let Some(m) = app.meta else { return };
+    let Some(m) = app.panels.meta else { return };
     let tab = |key: &str, name: &str, on: bool| {
         let st = if on {
             Style::new().fg(theme::accent()).add_modifier(Modifier::BOLD | Modifier::REVERSED)
@@ -39,7 +39,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         spans.extend([span, Span::raw(" ")]);
     }
     let title = Line::from(spans);
-    let block = panel_focus("", app.meta_focus && !app.win_focused()).title(title);
+    let block = panel_focus("", app.panels.meta_focus && !app.win_focused()).title(title);
     let inner = block.inner(r);
     f.render_widget(block, r);
     let text = inner.inner(Margin { horizontal: 1, vertical: 0 });
@@ -51,9 +51,9 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, r: Rect) {
         Meta::Layers => super::layers::lines(app, vol, width, text.height as usize, &mut at),
     };
     let max = lines.len().saturating_sub(text.height as usize);
-    let scroll = app.meta_scroll[m as usize].min(max);
+    let scroll = app.panels.meta_scroll[m as usize].min(max);
     {
-        let mut hits = app.hits.borrow_mut();
+        let mut hits = app.pointer.hits.borrow_mut();
         hits.panel = Some(r);
         hits.panel_max = max;
         hits.panel_tabs = tab_hits;

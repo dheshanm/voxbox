@@ -19,7 +19,7 @@ use crate::vol::Volume;
 const MIN_WIDTH_FOR_SIDEBAR: u16 = 70;
 
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
-    let z = app.zooms[p.index()].factor;
+    let z = app.layout.zooms[p.index()].factor;
     let (main_r, side) = if body.width >= MIN_WIDTH_FOR_SIDEBAR {
         let sw = (body.width * 28 / 100).clamp(26, 48);
         let [m, s] = Layout::horizontal([Constraint::Min(30), Constraint::Length(sw)]).areas(body);
@@ -29,11 +29,11 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
     };
     let mut jobs = Vec::new();
     let title = pane_title(app, vol, p, &format!(" · ×{}", zoom_label(z)));
-    let active = !app.meta_focus;
+    let active = !app.panels.meta_focus;
     let center = app.zoom_center(p);
     let show = Show::Zoom(z, center);
     // jump mode: the magnifier takes the sidebar and the main view keeps its view
-    let jumping = app.jump.as_ref().filter(|j| j.plane == p);
+    let jumping = app.modes.jump.as_ref().filter(|j| j.plane == p);
     let mag = jumping.and_then(|_| magnifier_rect(body, main_r));
     let jump = jumping.map(|j| (j, if mag.is_some() { Role::Outline } else { Role::Labels }));
     let main = draw_view(f, app, vol, p, main_r, &title, active, show, None, slot(p, false), true, jump, &mut jobs);
@@ -41,7 +41,7 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         (Some(m), Some(j)) => draw_magnifier(f, app, vol, j, m, &mut jobs).map(|g| (m, g)),
         _ => None,
     };
-    let mut hits = app.hits.borrow_mut();
+    let mut hits = app.pointer.hits.borrow_mut();
     hits.panes = vec![(p, main_r, main.map(|d| d.geom))];
     hits.shown = main.map(|d| (p, d.frame, d.region)).into_iter().collect();
     hits.zoom_main = main.map(|d| ViewHit { plane: p, pane: main_r, geom: d.geom, frame: d.frame, region: d.region });
@@ -53,8 +53,9 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         let (wmm, hmm) =
             (vol.canon.dims[ax] as f64 * vol.canon.spacing[ax], vol.canon.dims[ay] as f64 * vol.canon.spacing[ay]);
         let inner_w = side.width.saturating_sub(2) as f64;
-        let want =
-            (inner_w * hmm / wmm / app.cell_aspect.max(0.5)).round() as u16 + 2 + 2 * app.graphics().is_some() as u16;
+        let want = (inner_w * hmm / wmm / app.display.cell_aspect.max(0.5)).round() as u16
+            + 2
+            + 2 * app.graphics().is_some() as u16;
         let th = want.clamp(8, (body.height * 3 / 5).max(8)).min(side.height.saturating_sub(7).max(5));
         let [thumb_r, info_r] = Layout::vertical([Constraint::Length(th), Constraint::Min(0)]).areas(side);
         let overview = (z > 1.0 + 1e-9).then_some(main.region);
@@ -118,7 +119,7 @@ fn info_lines(
     at: Rect,
     hits: &mut Vec<KeyHit>,
 ) -> Vec<Line<'static>> {
-    let z = app.zooms[p.index()].factor;
+    let z = app.layout.zooms[p.index()].factor;
     let k = |s: &str| Span::styled(format!("{s:<8}"), theme::dim());
     let r = main.region;
     let (ax, ay) = p.axes();
@@ -131,12 +132,12 @@ fn info_lines(
     // view centre in world mm: display -> canonical (continuous, voxel-centre origin)
     let (cx, cy) = r.center();
     let (w, h) = (main.frame.w as f64, main.frame.h as f64);
-    let canon_x = if p.mirror_x(app.radiological) { w - cx } else { cx } - 0.5;
+    let canon_x = if p.mirror_x(app.display.radiological) { w - cx } else { cx } - 0.5;
     let canon_y = (h - cy) - 0.5;
     let mut c = [0.0; 3];
     c[ax] = canon_x;
     c[ay] = canon_y;
-    c[p.normal()] = app.cursor[p.normal()] as f64;
+    c[p.normal()] = app.nav.cursor[p.normal()] as f64;
     let wc = vol.canon.world_f(c);
     // a hint on the card's line `n`: its keys right-aligned in a 9-wide column, then what they do
     let mut key = |n: u16, k: &str, d: &str| {
@@ -156,7 +157,7 @@ fn info_lines(
         ]),
         Line::from(vec![k("view"), Span::raw(format!("{} × {} mm", num(vis_w.round()), num(vis_h.round())))]),
         Line::from(vec![k("voxel"), Span::raw(format!("{} {unit}", num((ppv * 10.0).round() / 10.0)))]),
-        Line::from(vec![k("shown"), shown(app.smooth, ppv)]),
+        Line::from(vec![k("shown"), shown(app.display.smooth, ppv)]),
         Line::from(vec![k("centre"), Span::raw(format!("{:.1} {:.1} {:.1} mm", wc[0], wc[1], wc[2]))]),
         Line::from(""),
     ];

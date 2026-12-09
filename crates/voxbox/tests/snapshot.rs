@@ -29,7 +29,7 @@ fn app(dir: &Path) -> App {
     let p = phantom_file(dir, "phantom.nii");
     let mut a = App::new("phantom.nii".into(), ColorMode::TrueColor, 2.0);
     a.set_volume(Box::new(Volume::open(&p, &Arc::new(AtomicU64::new(0))).unwrap()));
-    a.snap_dir = dir.to_path_buf();
+    a.host.snap_dir = dir.to_path_buf();
     a
 }
 
@@ -74,12 +74,12 @@ fn a_snapshot_is_the_slice_at_its_own_resolution() {
 
     // each voxel is a block of the slice's windowed value
     let img = snapshot::render(&a, &view(Plane::Coronal, Some(10), 3)).unwrap();
-    let mut c = a.cursor;
+    let mut c = a.nav.cursor;
     c[Plane::Coronal.normal()] = 10;
     let s = slice::extract(a.vol.as_deref().unwrap(), Plane::Coronal, c, 0, false);
     assert_eq!(img.dimensions(), (24 * 3, (26.0 * 6.5 / 6.0 * 3.0_f64).round() as u32));
     for (x, y) in [(12, 13), (3, 20), (20, 5)] {
-        let want = a.cmap.rgb(a.window.norm(s.px[y * s.w + x]).unwrap());
+        let want = a.display.cmap.rgb(a.display.window.norm(s.px[y * s.w + x]).unwrap());
         let (px, py) = ((x * 3 + 1) as u32, ((y as f64 + 0.5) * img.height() as f64 / s.h as f64) as u32);
         assert_eq!(img.get_pixel(px, py).0, want, "voxel ({x}, {y})");
     }
@@ -97,7 +97,7 @@ fn layers_are_drawn_over_the_slice() {
     let spec = LayerSpec::parse(&format!("{}:cmap=hot,lo=100,hi=1000", p.display()), Kind::Scalar).unwrap();
     a.add_layer(spec, false);
     a.load_layers_now().unwrap();
-    assert_eq!(a.layers.len(), 1);
+    assert_eq!(a.stack.layers.len(), 1);
     let over = snapshot::render(&a, &view(Plane::Axial, None, 2)).unwrap();
     assert_eq!(over.dimensions(), plain.dimensions());
     assert_ne!(over, plain);
@@ -113,33 +113,33 @@ fn s_saves_what_the_pane_shows_in_high_resolution() {
     key(&mut a, '2');
     // nothing drawn yet: nothing to save
     key(&mut a, 'S');
-    assert!(a.flash.as_ref().is_some_and(|f| f.error), "{:?}", a.flash);
+    assert!(a.panels.flash.as_ref().is_some_and(|f| f.error), "{:?}", a.panels.flash);
 
     // half blocks: a few dozen pixels on screen, but the file is crisp voxels, 1024+ px
     draw(&a, 120, 40);
     key(&mut a, 'S');
     let p = dir.path().join("phantom_coronal_015.png");
-    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash)).to_rgb8();
-    let f = a.flash.clone().unwrap();
+    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.panels.flash)).to_rgb8();
+    let f = a.panels.flash.clone().unwrap();
     assert!(!f.error && f.text.contains("phantom_coronal_015.png"), "{}", f.text);
-    let &(_, frame, region) = a.hits.borrow().shown.iter().find(|(p, ..)| *p == Plane::Coronal).unwrap();
+    let &(_, frame, region) = a.pointer.hits.borrow().shown.iter().find(|(p, ..)| *p == Plane::Coronal).unwrap();
     let (part, k, size) = expected(frame, region, 6.0, 6.5);
     assert_eq!((part.width(), part.height()), (24.0, 26.0), "the whole slice, without the margin");
     assert_eq!(img.dimensions(), size);
     assert!(size.0.max(size.1) >= 1024 && size.0 == 24 * k, "{size:?} at ×{k}");
 
     // each voxel is a block of its windowed colour; the crosshair is drawn over it
-    let s = slice::extract(a.vol.as_deref().unwrap(), Plane::Coronal, a.cursor, 0, false);
-    let (cx, cy) = Plane::Coronal.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.cursor, false);
+    let s = slice::extract(a.vol.as_deref().unwrap(), Plane::Coronal, a.nav.cursor, 0, false);
+    let (cx, cy) = Plane::Coronal.cursor_xy(a.vol.as_ref().unwrap().canon.dims, a.nav.cursor, false);
     for (x, y) in [(3, 20), (20, 5), (5, 3)] {
         assert!(x != cx && y != cy);
-        let want = a.cmap.rgb(a.window.norm(s.px[y * s.w + x]).unwrap());
+        let want = a.display.cmap.rgb(a.display.window.norm(s.px[y * s.w + x]).unwrap());
         let (px, py) = ((x as f64 + 0.5) * k as f64, (y as f64 + 0.5) / s.h as f64 * img.height() as f64);
         assert_eq!(img.get_pixel(px as u32, py as u32).0, want, "voxel ({x}, {y})");
     }
     // in plane colours (the default): a coronal pane's lines are the sagittal (red) and axial (blue) slices
-    assert!(a.plane_colors);
-    let lines = a.cmap.cross_colors(Plane::Coronal, true);
+    assert!(a.display.plane_colors);
+    let lines = a.display.cmap.cross_colors(Plane::Coronal, true);
     for c in lines {
         assert!(img.pixels().any(|p| p.0 == c), "the crosshair is part of what is shown");
     }
@@ -152,12 +152,12 @@ fn s_saves_what_the_pane_shows_in_high_resolution() {
     key(&mut a, 'P');
     key(&mut a, 'S');
     let img = image::open(dir.path().join("phantom_coronal_015-3.png")).unwrap().to_rgb8();
-    assert!(img.pixels().any(|p| p.0 == a.cmap.crosshair()));
+    assert!(img.pixels().any(|p| p.0 == a.display.cmap.crosshair()));
     assert!(!img.pixels().any(|p| lines.contains(&p.0)));
 
     // the message goes by itself
-    a.tick(a.flash.as_ref().unwrap().until);
-    assert!(a.flash.is_none());
+    a.tick(a.panels.flash.as_ref().unwrap().until);
+    assert!(a.panels.flash.is_none());
 }
 
 #[test]
@@ -170,8 +170,8 @@ fn s_in_the_zoomed_view_saves_what_it_shows() {
     draw(&a, 120, 40);
     key(&mut a, 'S');
     let p = dir.path().join("phantom_axial_014_zoom.png");
-    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
-    let &(_, frame, region) = a.hits.borrow().shown.first().unwrap();
+    let img = image::open(&p).unwrap_or_else(|e| panic!("{e}: {:?}", a.panels.flash));
+    let &(_, frame, region) = a.pointer.hits.borrow().shown.first().unwrap();
     let (part, k, size) = expected(frame, region, 6.0, 7.0);
     assert!(part.width() < 24.0 && part.height() < 28.0, "zoomed in: only part of the slice");
     assert_eq!((img.width(), img.height()), size);
@@ -190,9 +190,9 @@ fn s_with_images_saves_at_least_the_screens_resolution() {
     key(&mut a, 'z');
     draw(&a, 300, 120);
     key(&mut a, 'S');
-    let img =
-        image::open(dir.path().join("phantom_axial_014_zoom.png")).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
-    let &(_, frame, region) = a.hits.borrow().shown.first().unwrap();
+    let img = image::open(dir.path().join("phantom_axial_014_zoom.png"))
+        .unwrap_or_else(|e| panic!("{e}: {:?}", a.panels.flash));
+    let &(_, frame, region) = a.pointer.hits.borrow().shown.first().unwrap();
     let (_, _, size) = expected(frame, region, 6.0, 7.0);
     assert_eq!((img.width(), img.height()), size);
     assert!(img.height() as usize >= frame.ch * 9 / 10, "{} px for a {} px pane", img.height(), frame.ch);
@@ -307,13 +307,13 @@ fn s_in_the_lightbox_saves_what_it_shows() {
     key(&mut a, 'm');
     draw(&a, 120, 40);
     let (tiles, cols) = {
-        let h = a.hits.borrow();
+        let h = a.pointer.hits.borrow();
         (h.tiles.len(), h.lb_cols as u32)
     };
     assert!(tiles > 1);
     key(&mut a, 'S');
     let path = dir.path().join("phantom_axial_lightbox.png");
-    let img = image::open(&path).unwrap_or_else(|e| panic!("{e}: {:?}", a.flash));
+    let img = image::open(&path).unwrap_or_else(|e| panic!("{e}: {:?}", a.panels.flash));
     // whole pixels per voxel, at least VIEW_LONG across
     let k = snapshot::lightbox_scale(a.vol.as_deref().unwrap(), Plane::Axial, cols as usize);
     assert!(img.width() as f64 >= snapshot::VIEW_LONG);

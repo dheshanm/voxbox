@@ -47,7 +47,7 @@ pub fn style_rest(l: &Layer, t: usize, base_nt: usize) -> String {
 /// The value of a layer at the cursor, as shown: a number, or a label (`17 Left-Hippocampus`, `#17`); None
 /// outside the layer or where it is transparent background.
 pub fn value_text(app: &App, base: &Volume, l: &Layer) -> Option<String> {
-    let v = sample_at(base, l, app.cursor, app.t);
+    let v = sample_at(base, l, app.nav.cursor, app.nav.t);
     if v.is_nan() {
         return None;
     }
@@ -69,7 +69,7 @@ pub const SWATCH: &str = "██ ";
 /// A swatch of the colour layer `l` draws at the cursor in (a label's colour from its table, a value's from the
 /// colour map), so the value or label name is linked to the colour on the image; None where it draws nothing.
 pub fn value_swatch(app: &App, base: &Volume, l: &Layer) -> Option<Span<'static>> {
-    let v = sample_at(base, l, app.cursor, app.t);
+    let v = sample_at(base, l, app.nav.cursor, app.nav.t);
     let rgb = match &l.style {
         LStyle::Labels { lut, .. } => lut.color(label_id(v)?),
         LStyle::Scalar { window, cmap, .. } => {
@@ -80,7 +80,7 @@ pub fn value_swatch(app: &App, base: &Volume, l: &Layer) -> Option<Span<'static>
             cmap.rgb(window.norm(v)?)
         }
     };
-    Some(Span::styled(SWATCH, Style::new().fg(crate::render::cmap::term_color(rgb, app.mode))))
+    Some(Span::styled(SWATCH, Style::new().fg(crate::render::cmap::term_color(rgb, app.display.mode))))
 }
 
 /// `s` cut to `w` columns, keeping its start.
@@ -130,22 +130,23 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
     let rule = || Line::styled("─".repeat(width), Style::new().fg(theme::faint()));
 
     // the stack, bottom first (the base wherever it has been moved to); two lines a row: name, then its look
-    let bs = app.layers.base();
-    let nw = app.layers.rows().to_string().len();
+    let bs = app.stack.layers.base();
+    let nw = app.stack.layers.rows().to_string().len();
     let indent = 4 + nw; // "▶● 12 "
-    for r in 0..app.layers.rows() {
-        let s = app.layers.sel_at(r);
-        let layer = s.checked_sub(1).and_then(|i| app.layers.get(i));
+    for r in 0..app.stack.layers.rows() {
+        let s = app.stack.layers.sel_at(r);
+        let layer = s.checked_sub(1).and_then(|i| app.stack.layers.get(i));
         let (visible, path, look, tag) = match layer {
-            Some(l) => (l.visible, &l.vol.path, style_summary(l, app.t, base.nt), ""),
+            Some(l) => (l.visible, &l.vol.path, style_summary(l, app.nav.t, base.nt), ""),
             None => {
                 let pct = if bs.opacity < 1.0 { format!(" · {:.0}%", bs.opacity * 100.0) } else { String::new() };
-                let vol = if base.nt > 1 { format!(" · {}", super::vol_of(app.t, base.nt)) } else { String::new() };
+                let vol =
+                    if base.nt > 1 { format!(" · {}", super::vol_of(app.nav.t, base.nt)) } else { String::new() };
                 let look = format!(
                     "{} {}…{}{pct}{vol}",
-                    app.cmap.name(),
-                    num(app.window.lo as f64),
-                    num(app.window.hi as f64)
+                    app.display.cmap.name(),
+                    num(app.display.window.lo as f64),
+                    num(app.display.window.hi as f64)
                 );
                 (bs.visible, &base.path, look, "base")
             }
@@ -179,13 +180,13 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
                 LStyle::Scalar { cmap, .. } => Some(*cmap),
                 LStyle::Labels { .. } => None,
             },
-            None => Some(app.cmap),
+            None => Some(app.display.cmap),
         };
         if let Some(cmap) = map
             && indent + look.chars().count() + 1 + super::COLOR_BAR <= width
         {
             second.push(Span::raw(" "));
-            second.extend(super::color_bar(cmap, app.mode));
+            second.extend(super::color_bar(cmap, app.display.mode));
         }
         dots.push((s, out.len()));
         for spans in [first, second] {
@@ -194,7 +195,7 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
             out.push(if on { highlight(spans, width) } else { Line::from(spans) });
         }
     }
-    for ll in &app.layer_loads {
+    for ll in &app.stack.loads {
         let pct = ll.loading.as_ref().map_or(0.0, |l| l.fraction() * 100.0);
         let name = ll.spec.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         out.push(Line::styled(
@@ -202,12 +203,12 @@ fn build(app: &App, base: &Volume, sel: usize, width: usize) -> Built {
             theme::dim(),
         ));
     }
-    if let Some(e) = &app.layer_error {
+    if let Some(e) = &app.stack.error {
         for part in wrap_plain(&format!("could not add a layer: {e}"), width) {
             out.push(Line::styled(part, Style::new().fg(theme::crit())));
         }
     }
-    if app.layers.is_empty() && app.layer_loads.is_empty() {
+    if app.stack.layers.is_empty() && app.stack.loads.is_empty() {
         out.push(Line::from(""));
         let msg = "No layers. Press a to add one (a statistical map, mask or segmentation), or start with \
                    --overlay / --labels.";
@@ -286,15 +287,15 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
             out.push(Line::from(vec![k(if j == 0 { "in" } else { "" }), Span::styled(part, theme::dim())]));
         }
     };
-    match sel.checked_sub(1).and_then(|i| app.layers.get(i)) {
+    match sel.checked_sub(1).and_then(|i| app.stack.layers.get(i)) {
         None => {
-            let bs = app.layers.base();
+            let bs = app.stack.layers.base();
             file(out, &base.path);
             folder(out, &folder_of(&base.path));
-            let val = head(&num(base.at(app.cursor, app.t) as f64), vw);
+            let val = head(&num(base.at(app.nav.cursor, app.nav.t) as f64), vw);
             out.push(Line::from(vec![k("value"), Span::styled(val, theme::bold())]));
             if base.nt > 1 {
-                out.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}", app.t, base.nt))]));
+                out.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}", app.nav.t, base.nt))]));
             }
             dim(out, "sets the grid the panes show, so it can't be removed");
             if !bs.visible {
@@ -331,7 +332,7 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
                 kv(out, "", &note, theme::dim());
             }
             if v.nt > 1 {
-                let shown = l.volume_index(app.t, base.nt);
+                let shown = l.volume_index(app.nav.t, base.nt);
                 let how = match l.t {
                     LayerT::Follow if v.nt == base.nt => "follows the base",
                     LayerT::Follow => "first (volume counts differ)",
@@ -374,7 +375,7 @@ fn details(app: &App, base: &Volume, sel: usize, width: usize, out: &mut Vec<Lin
 /// The keys that do something for this selection, packed into as many columns as fit (column-major, each column
 /// as wide as its own entries), and a button for each (y: the grid's line).
 fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> (Vec<Line<'static>>, Vec<KeyHit>) {
-    let layer = sel.checked_sub(1).and_then(|i| app.layers.get(i).map(|l| (i, l)));
+    let layer = sel.checked_sub(1).and_then(|i| app.stack.layers.get(i).map(|l| (i, l)));
     let mut items: Vec<(&str, &str)> =
         vec![("↑↓", "select"), ("⇧↑↓", "move"), ("Space", "show / hide"), ("+ -", "opacity")];
     if base.nt > 1 || layer.is_some_and(|(_, l)| l.vol.nt > 1) {
@@ -443,7 +444,7 @@ fn key_grid(app: &App, base: &Volume, sel: usize, width: usize) -> (Vec<Line<'st
 /// Whether the key grid fits under the tallest selection's stack and details in `height` text lines; decided
 /// once for all selections, so the grid doesn't come and go while ↑↓.
 fn sizes(app: &App, base: &Volume, width: usize) -> (usize, usize) {
-    (0..app.layers.rows()).map(|r| app.layers.sel_at(r)).fold((0, 0), |(b, k), sel| {
+    (0..app.stack.layers.rows()).map(|r| app.stack.layers.sel_at(r)).fold((0, 0), |(b, k), sel| {
         let x = build(app, base, sel, width);
         (b.max(x.body.len()), k.max(x.keys.len()))
     })
@@ -452,7 +453,7 @@ fn sizes(app: &App, base: &Volume, width: usize) -> (usize, usize) {
 /// The panel's lines for the current selection, fitting `height` text lines when possible, and its mouse targets.
 pub fn lines(app: &App, base: &Volume, width: usize, height: usize, at: &mut Targets) -> Vec<Line<'static>> {
     let (body, keys) = sizes(app, base, width);
-    let b = build(app, base, app.sel, width);
+    let b = build(app, base, app.stack.sel, width);
     at.rows = b.rows;
     at.stack = b.stack;
     at.dots = b.dots;

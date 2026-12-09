@@ -42,12 +42,12 @@ fn on_a_canvas_output_the_mark_is_a_picture() {
 
     let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
     a.set_gfx(Some(Gfx::canvas((8, 16))), None);
-    a.show_about = true;
+    a.panels.show_about = true;
     let draw = |a: &App| {
         let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
         term.draw(|f| voxbox_core::ui::draw(f, a)).unwrap();
         let buf = term.backend().buffer().clone();
-        let placed = a.gfx.as_ref().unwrap().take_placed();
+        let placed = a.display.gfx.as_ref().unwrap().take_placed();
         (buf, placed)
     };
     let (buf, placed) = draw(&a);

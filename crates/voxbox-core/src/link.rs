@@ -152,12 +152,12 @@ impl Link {
     /// and the window (those that differ from what opening the file shows anyway). `source` names each file as a
     /// link does (None: it can't be linked, such as a file dropped on the page).
     pub fn of_app(app: &App, source: impl Fn(&Path) -> Option<String>) -> Result<Link, String> {
-        let file = app.files.get(app.file_idx).ok_or("no file to link to")?;
+        let file = app.files.list.get(app.files.idx).ok_or("no file to link to")?;
         let v = app.vol.as_ref().ok_or("no file to link to")?;
         let name = |p: &Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into());
         let src = |p: &Path| source(p).ok_or_else(|| format!("{} is only on this computer: no link to it", name(p)));
         let mut link = Link { open: vec![src(file)?], ..Link::default() };
-        for l in app.layers.list() {
+        for l in app.stack.layers.list() {
             let mut spec = LayerSpec::new(PathBuf::from(src(&l.vol.path)?), Kind::Scalar);
             match &l.style {
                 Style::Scalar { window, cmap, opacity } => {
@@ -178,11 +178,12 @@ impl Link {
             link.layers.push(spec);
         }
         // the voxel, as the status bar's `vox` shows it: whole numbers, never negative, easy to go to by hand (`:`)
-        link.at = Some(At::Vox(v.canon.voxel(app.cursor)));
-        link.vol = (v.nt > 1).then_some(app.t);
-        link.cmap = (app.cmap != Colormap::Gray).then_some(app.cmap);
+        link.at = Some(At::Vox(v.canon.voxel(app.nav.cursor)));
+        link.vol = (v.nt > 1).then_some(app.nav.t);
+        link.cmap = (app.display.cmap != Colormap::Gray).then_some(app.display.cmap);
         let auto = v.range;
-        link.window = ((app.window.lo, app.window.hi) != auto).then_some((app.window.lo, app.window.hi));
+        link.window = ((app.display.window.lo, app.display.window.hi) != auto)
+            .then_some((app.display.window.lo, app.display.window.hi));
         Ok(link)
     }
 
@@ -214,7 +215,7 @@ impl Link {
     pub fn apply(&self, app: &mut App) {
         app.start = self.startup();
         if let Some(c) = self.cmap {
-            app.cmap = c;
+            app.display.cmap = c;
         }
         for spec in self.layer_specs() {
             app.add_layer(spec, false);

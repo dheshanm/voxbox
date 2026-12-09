@@ -39,7 +39,7 @@ fn score(vol: &Volume, p: Plane, r: Rect, cell_aspect: f64) -> usize {
 
 /// Displayed pixels of every pane of an arrangement (more is better).
 pub fn score_of(app: &App, vol: &Volume, arr: &Arrangement) -> usize {
-    arr.panes.iter().map(|(p, r)| score(vol, *p, *r, app.cell_aspect)).sum()
+    arr.panes.iter().map(|(p, r)| score(vol, *p, *r, app.display.cell_aspect)).sum()
 }
 
 pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
@@ -60,7 +60,7 @@ pub fn arrange(app: &App, vol: &Volume, body: Rect) -> Arrangement {
         .into_iter()
         .enumerate()
         .max_by_key(|(i, (rects, _))| {
-            let s: usize = planes.iter().zip(rects).map(|(p, r)| score(vol, *p, *r, app.cell_aspect)).sum();
+            let s: usize = planes.iter().zip(rects).map(|(p, r)| score(vol, *p, *r, app.display.cell_aspect)).sum();
             (s, usize::MAX - i)
         })
         .map(|(_, c)| c)
@@ -79,7 +79,7 @@ fn grid_cells(body: Rect) -> ([Rect; 3], Rect) {
 /// The 2×2 grid arrangement whatever it scores; None unless exactly three planes are shown (or zoomed).
 pub fn grid(app: &App, body: Rect) -> Option<Arrangement> {
     let planes = app.shown();
-    if planes.len() != 3 || app.zoom.is_some() {
+    if planes.len() != 3 || app.layout.zoom.is_some() {
         return None;
     }
     let (rects, info) = grid_cells(body);
@@ -98,13 +98,14 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
     let mut jobs = Vec::new();
     let mut hits = Vec::new();
     let mut shown = Vec::new();
-    let jumping = app.jump.as_ref().and_then(|j| arr.panes.iter().find(|(p, _)| *p == j.plane).map(|(_, r)| (j, *r)));
+    let jumping =
+        app.modes.jump.as_ref().and_then(|j| arr.panes.iter().find(|(p, _)| *p == j.plane).map(|(_, r)| (j, *r)));
     let area = arr.panes.iter().map(|(_, r)| *r).chain(arr.info).reduce(|a, b| a.union(b));
     let mag = jumping.zip(area).and_then(|((_, r), area)| magnifier_rect(area, r));
     let covered = |r: Rect| mag.is_some_and(|m| m.intersects(r));
     for (p, r) in arr.panes.iter().filter(|(_, r)| !covered(*r)) {
         let title = pane_title(app, vol, *p, "");
-        let active = *p == app.active && !app.meta_focus;
+        let active = *p == app.nav.active && !app.panels.meta_focus;
         let jump = jumping
             .filter(|(j, _)| j.plane == *p)
             .map(|(j, _)| (j, if mag.is_some() { Role::Outline } else { Role::Labels }));
@@ -118,7 +119,7 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
         _ => None,
     };
     {
-        let mut h = app.hits.borrow_mut();
+        let mut h = app.pointer.hits.borrow_mut();
         h.panes = hits;
         h.shown = shown;
         h.zoom_main = None;
@@ -141,7 +142,7 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
 /// "1 Axial · Superior · 81/160" plus an optional suffix.
 pub fn pane_title(app: &App, vol: &Volume, p: Plane, suffix: &str) -> String {
     let a = p.normal();
-    format!("{} {} · {} · {}/{}{suffix}", p.index() + 1, p.title(), p.view(), app.cursor[a] + 1, vol.canon.dims[a])
+    format!("{} {} · {} · {}/{}{suffix}", p.index() + 1, p.title(), p.view(), app.nav.cursor[a] + 1, vol.canon.dims[a])
 }
 
 /// What a view shows: the whole slice, or a zoomed region (factor, centre in display slice coordinates).
@@ -195,7 +196,8 @@ pub fn draw_view<'a>(
     if i.width == 0 || i.height == 0 {
         return None;
     }
-    let img = Img { pos: app.cursor, crosshair: app.crosshair, letters: true, show, overview, slot, solo: None };
+    let img =
+        Img { pos: app.nav.cursor, crosshair: app.display.crosshair, letters: true, show, overview, slot, solo: None };
     let drawn = draw_image(f, app, vol, p, i, img, jump, jobs)?;
     let gfx = view_gfx(f, app, i).is_some();
     letters(f, app, p, i);
@@ -206,12 +208,12 @@ pub fn draw_view<'a>(
     // the direction of what the plots show (`App::series_src`): the selected 4D layer, else the base
     if compass && let Some(s) = app.series_src() {
         let room = r.width.saturating_sub(6) as usize;
-        if let Some(mut l) = super::gradients::compass(s.vol, s.t, p, app.radiological, room) {
+        if let Some(mut l) = super::gradients::compass(s.vol, s.t, p, app.display.radiological, room) {
             // plane colours: the glyph in the colour of the axis the direction mostly runs along
             if let (true, Some(n), Some(g)) =
-                (app.plane_colors, super::gradients::dominant_axis(s.vol, s.t), l.spans.get_mut(1))
+                (app.display.plane_colors, super::gradients::dominant_axis(s.vol, s.t), l.spans.get_mut(1))
             {
-                g.style = g.style.fg(theme::axis(n, app.mode));
+                g.style = g.style.fg(theme::axis(n, app.display.mode));
             }
             let w = l.width() as u16;
             buf.set_line(r.right() - 2 - w, r.bottom() - 1, &l, w);
@@ -236,9 +238,9 @@ pub fn view_title<'a>(app: &App, p: Plane, title: &'a str, active: bool) -> Line
     let st = super::title_style(active);
     let head = format!("{} {}", p.index() + 1, p.title());
     match title.strip_prefix(head.as_str()) {
-        Some(rest) if app.plane_colors => Line::from(vec![
+        Some(rest) if app.display.plane_colors => Line::from(vec![
             Span::styled(" ", st),
-            Span::styled(head, Style::new().fg(theme::axis(p.normal(), app.mode)).add_modifier(Modifier::BOLD)),
+            Span::styled(head, Style::new().fg(theme::axis(p.normal(), app.display.mode)).add_modifier(Modifier::BOLD)),
             Span::styled(format!("{rest} "), st),
         ]),
         _ if title.is_empty() => Line::default(),
@@ -249,10 +251,10 @@ pub fn view_title<'a>(app: &App, p: Plane, title: &'a str, active: bool) -> Line
 /// The orientation letters of plane `p` just inside the edges of `i` (on a border, neighbouring panes' letters would
 /// touch). With plane colours, each in its axis's colour: L R along x, A P along y, S I along z.
 pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
-    let (l, rr, t, b) = p.labels(app.radiological);
+    let (l, rr, t, b) = p.labels(app.display.radiological);
     let (ax, ay) = p.axes();
     let st = |axis: usize| {
-        let fg = if app.plane_colors { theme::axis(axis, app.mode) } else { theme::label_fg() };
+        let fg = if app.display.plane_colors { theme::axis(axis, app.display.mode) } else { theme::label_fg() };
         Style::new().fg(fg).bg(Color::Reset).add_modifier(Modifier::BOLD)
     };
     let buf = f.buffer_mut();
@@ -331,7 +333,7 @@ pub fn draw_image<'a>(
                 Show::Zoom(..) => (area, (area.width as usize * fw as usize, area.height as usize * fh as usize), 1.0),
             }
         }
-        None => (i, (i.width as usize, i.height as usize * 2), app.cell_aspect / 2.0),
+        None => (i, (i.width as usize, i.height as usize * 2), app.display.cell_aspect / 2.0),
     };
     if rect.width == 0 || rect.height == 0 {
         return None;
@@ -359,42 +361,42 @@ pub fn draw_image<'a>(
             overview: img.overview,
             vol,
             cursor: img.pos,
-            t: app.t,
-            window: app.window,
-            cmap: app.cmap,
-            radiological: app.radiological,
+            t: app.nav.t,
+            window: app.display.window,
+            cmap: app.display.cmap,
+            radiological: app.display.radiological,
             crosshair: img.crosshair,
-            plane_colors: app.plane_colors,
-            smooth: app.smooth,
+            plane_colors: app.display.plane_colors,
+            smooth: app.display.smooth,
             jump,
-            layers: app.layers.list(),
-            layers_gen: app.layers.generation(),
-            base_style: app.layers.base(),
+            layers: app.stack.layers.list(),
+            layers_gen: app.stack.layers.generation(),
+            base_style: app.stack.layers.base(),
             solo: img.solo,
         });
     } else {
-        let s = slice::extract(vol, p, img.pos, app.t, app.radiological);
-        let crosshair = img.crosshair.then(|| p.cursor_xy(vol.canon.dims, img.pos, app.radiological));
+        let s = slice::extract(vol, p, img.pos, app.nav.t, app.display.radiological);
+        let crosshair = img.crosshair.then(|| p.cursor_xy(vol.canon.dims, img.pos, app.display.radiological));
         let view = SliceView {
             slice: &s,
             region,
-            window: app.window,
-            cmap: app.cmap,
-            mode: app.mode,
-            smooth: app.smooth,
+            window: app.display.window,
+            cmap: app.display.cmap,
+            mode: app.display.mode,
+            smooth: app.display.smooth,
             crosshair,
-            cross_colors: app.cmap.cross_colors(p, app.plane_colors),
+            cross_colors: app.display.cmap.cross_colors(p, app.display.plane_colors),
             overview: img.overview,
             overlay: overlay(
                 vol,
-                app.layers.list(),
-                app.layers.base(),
+                app.stack.layers.list(),
+                app.stack.layers.base(),
                 img.solo,
                 p,
                 img.pos,
-                app.t,
-                app.radiological,
-                app.smooth,
+                app.nav.t,
+                app.display.radiological,
+                app.display.smooth,
             ),
             jump,
         };
@@ -431,7 +433,15 @@ fn jump_frame(app: &App, (w, h, sx, sy): (usize, usize, f64, f64), i: Rect) -> O
         }
         // a text cell: one canvas pixel wide, two high
         None => (
-            ViewFrame { w, h, sx, sy, cw: i.width as usize, ch: i.height as usize * 2, pa: app.cell_aspect / 2.0 },
+            ViewFrame {
+                w,
+                h,
+                sx,
+                sy,
+                cw: i.width as usize,
+                ch: i.height as usize * 2,
+                pa: app.display.cell_aspect / 2.0,
+            },
             (1.0, 2.0),
         ),
     };
@@ -508,8 +518,10 @@ pub fn draw_magnifier<'a>(
 /// Jump mode's labels as text over a half-block image (a pixel font can't be read at two pixels per cell): one
 /// cell each, at its intersection, kept inside the image `rect`.
 fn jump_labels(f: &mut Frame, app: &App, g: &JumpGrid, geom: &ImageGeom, rect: Rect) {
-    let st =
-        Style::new().fg(Color::Black).bg(cmap::term_color(app.cmap.box_color(), app.mode)).add_modifier(Modifier::BOLD);
+    let st = Style::new()
+        .fg(Color::Black)
+        .bg(cmap::term_color(app.display.cmap.box_color(), app.display.mode))
+        .add_modifier(Modifier::BOLD);
     let buf = f.buffer_mut();
     for (c, (x, y)) in g.points() {
         let col = (geom.x0 + x / geom.sw as f64 * geom.w).floor();
@@ -540,15 +552,15 @@ pub fn num(v: f64) -> String {
 /// Value, voxel and world coordinates at the cursor. The coordinate that ↑↓ steps (the active plane's normal) is
 /// drawn in the active pane's accent colour, so it's clear which number scrolling changes.
 pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
-    let v = vol.canon.voxel(app.cursor);
-    let w = vol.canon.world(app.cursor);
-    let val = vol.at(app.cursor, app.t);
+    let v = vol.canon.voxel(app.nav.cursor);
+    let w = vol.canon.world(app.nav.cursor);
+    let val = vol.at(app.nav.cursor, app.nav.t);
     let k = |s: &str| Span::styled(s.to_string(), theme::dim());
     // canonical axis n runs towards R/A/S, i.e. along world x/y/z (nearest, if oblique); it's fed by voxel axis src[n]
-    let (vi, wi) = if app.meta_focus {
+    let (vi, wi) = if app.panels.meta_focus {
         (None, None)
     } else {
-        let n = app.active.normal();
+        let n = app.nav.active.normal();
         (Some(vol.canon.src[n]), Some(n))
     };
     // with plane colours, each number in the colour of the axis it runs along (the file's voxel axis i runs along
@@ -559,9 +571,9 @@ pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
             if i > 0 {
                 out.push(Span::raw(" "));
             }
-            let st = match (app.plane_colors, hi == Some(i)) {
+            let st = match (app.display.plane_colors, hi == Some(i)) {
                 (true, on) => {
-                    let st = Style::new().fg(theme::axis(axes[i], app.mode));
+                    let st = Style::new().fg(theme::axis(axes[i], app.display.mode));
                     if on { st.add_modifier(Modifier::BOLD | Modifier::UNDERLINED) } else { st }
                 }
                 (false, true) => theme::key(),
@@ -583,7 +595,7 @@ pub fn cursor_spans(app: &App, vol: &Volume) -> Vec<Span<'static>> {
     // the selected layer's value; with the base selected, the topmost visible label layer's label
     let shown = match app.selected() {
         Some(l) => Some(l),
-        None => app.layers.list().iter().rev().find(|l| l.visible && l.style.is_labels()),
+        None => app.stack.layers.list().iter().rev().find(|l| l.visible && l.style.is_labels()),
     };
     if let Some(l) = shown {
         let name = l.name();
@@ -612,8 +624,8 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
     if c.oblique {
         orient.push(Span::styled(format!(" oblique {:.1}°", c.obliquity), Style::new().fg(theme::warn())));
     }
-    let v = c.voxel(app.cursor);
-    let w = c.world(app.cursor);
+    let v = c.voxel(app.nav.cursor);
+    let w = c.world(app.nav.cursor);
     let mut lines = vec![
         Line::from(vec![k("file"), Span::styled(vol.name(), theme::bold())]),
         Line::from(vec![k("dims"), Span::raw(dims)]),
@@ -623,17 +635,17 @@ pub fn info_lines(app: &App, vol: &Volume) -> Vec<Line<'static>> {
         Line::from(""),
         Line::from(vec![k("cursor"), Span::raw(format!("{} {} {}", v[0], v[1], v[2]))]),
         Line::from(vec![k("mm"), Span::raw(format!("{:.1} {:.1} {:.1}", w[0], w[1], w[2]))]),
-        Line::from(vec![k("value"), Span::styled(num(vol.at(app.cursor, app.t) as f64), theme::bold())]),
+        Line::from(vec![k("value"), Span::styled(num(vol.at(app.nav.cursor, app.nav.t) as f64), theme::bold())]),
     ];
     if vol.nt > 1 {
         let tr = h.pixdim[4];
         let tu = h.time_unit();
-        let when = if tr > 0.0 { format!("  ({} {tu})", num(tr * app.t as f64)) } else { String::new() };
-        lines.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}{when}", app.t, vol.nt))]));
+        let when = if tr > 0.0 { format!("  ({} {tu})", num(tr * app.nav.t as f64)) } else { String::new() };
+        lines.push(Line::from(vec![k("volume"), Span::raw(format!("{} of {}{when}", app.nav.t, vol.nt))]));
     }
     lines.push(Line::from(vec![
         k("window"),
-        Span::raw(format!("{} … {}", num(app.window.lo as f64), num(app.window.hi as f64))),
+        Span::raw(format!("{} … {}", num(app.display.window.lo as f64), num(app.display.window.hi as f64))),
     ]));
     if !h.descrip.is_empty() {
         lines.push(Line::from(vec![k("descrip"), Span::styled(h.descrip.clone(), theme::dim())]));
