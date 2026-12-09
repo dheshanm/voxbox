@@ -1518,22 +1518,59 @@ fn the_layer_strip_goes_where_it_leaves_the_panes_most() {
     assert!(t.iter().all(|x| x.2.y >= panel.bottom()), "{text}");
 }
 
+fn mouse(a: &mut App, kind: MouseEventKind, col: u16, row: u16) {
+    a.handle_mouse(MouseEvent { kind, column: col, row, modifiers: KeyModifiers::NONE });
+}
+
 #[test]
-fn clicking_a_layer_thumbnail_selects_it_and_moves_the_cursor() {
+fn a_thumbnail_click_selects_first_then_moves_the_cursor() {
+    use voxbox_core::input::MouseButton::Left;
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_with(dir.path());
     add_seg(&mut a, dir.path());
     press(&mut a, "2");
     draw(&a, 200, 50);
-    assert_eq!(a.sel, 0);
-    let (_, _, r) = thumbs(&a).into_iter().find(|t| t.0 == 1 && t.1 == Plane::Axial).unwrap();
+    assert_eq!((a.sel, a.active), (0, Plane::Coronal));
+    let thumb = |a: &App, sel: usize, p: Plane| thumbs(a).into_iter().find(|t| t.0 == sel && t.1 == p).unwrap().2;
+    let r = thumb(&a, 1, Plane::Axial);
     let start = a.cursor;
-    click(&mut a, r.x + 1, r.y + 1);
-    assert_eq!(a.sel, 1, "the layer is selected");
-    assert_eq!(a.active, Plane::Axial, "its plane is focused");
     let n = Plane::Axial.normal();
-    assert_eq!(a.cursor[n], start[n], "the same slice");
-    assert_ne!(a.cursor, start, "the cursor moved to the click");
+    // the first click (off the crosshair) selects the layer and its pane; neither it nor a drag from it moves the
+    // cursor
+    click(&mut a, r.x + 1, r.y + 1);
+    assert_eq!((a.sel, a.active), (1, Plane::Axial), "the layer and its pane are selected");
+    mouse(&mut a, MouseEventKind::Drag(Left), r.x + 3, r.y + 2);
+    assert_eq!(a.cursor, start, "the selecting click leaves the cursor");
+    mouse(&mut a, MouseEventKind::Up(Left), r.x + 3, r.y + 2);
+    // now current: a click there moves the cursor, on the same slice
+    draw(&a, 200, 50);
+    click(&mut a, r.x + 1, r.y + 1);
+    let first = a.cursor;
+    assert_ne!(first, start, "a further click moves the cursor");
+    assert_eq!(first[n], start[n], "on the same slice");
+    // and a drag carries it with the pointer, until the button is let go
+    mouse(&mut a, MouseEventKind::Drag(Left), r.right() - 2, r.bottom() - 2);
+    let dragged = a.cursor;
+    assert_ne!(dragged, first, "the drag moves the cursor");
+    assert_eq!(dragged[n], start[n]);
+    mouse(&mut a, MouseEventKind::Up(Left), r.right() - 2, r.bottom() - 2);
+    mouse(&mut a, MouseEventKind::Drag(Left), r.x + 1, r.y + 1);
+    assert_eq!(a.cursor, dragged, "no drag after the release");
+    // another image and plane: the first click only selects them again
+    draw(&a, 200, 50);
+    let r = thumb(&a, 0, Plane::Sagittal);
+    click(&mut a, r.x + 1, r.y + 1);
+    assert_eq!((a.sel, a.active, a.cursor), (0, Plane::Sagittal, dragged));
+    // with the layers panel focused, the first click focuses the pane, even on the current image and plane
+    press(&mut a, "L");
+    assert!(a.meta_focus);
+    draw(&a, 200, 50);
+    let r = thumb(&a, 0, Plane::Sagittal);
+    click(&mut a, r.x + 1, r.y + 1);
+    assert!(!a.meta_focus, "the pane has the focus");
+    assert_eq!((a.sel, a.active, a.cursor), (0, Plane::Sagittal, dragged), "the cursor stays");
+    click(&mut a, r.x + 1, r.y + 1);
+    assert_ne!(a.cursor, dragged, "then clicks point");
 }
 
 #[test]

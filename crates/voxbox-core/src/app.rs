@@ -219,6 +219,9 @@ enum Drag {
     Overview,
     /// Left button on a lightbox tile (`Hits::tiles[i]`): the cursor follows the pointer on that slice.
     Tile(usize),
+    /// Left button on the layer strip's thumbnail of image `.0` (a layer selection) in plane `.1`, once both are
+    /// current: the cursor follows the pointer.
+    Thumb(usize, Plane),
     /// Left button on the time-series plot: the volume follows the pointer.
     Volume,
     /// Left button on the window box's track: one end of the window (`hi`: the upper) follows the pointer, mapped
@@ -3164,6 +3167,11 @@ impl App {
         hits.strip.iter().find(|(_, _, r, _)| r.contains((col, row).into())).map(|(s, p, _, g)| (*s, *p, *g))
     }
 
+    /// The geometry of the layer strip's thumbnail of image `sel` in plane `p`, as last drawn.
+    fn thumb_geom(&self, sel: usize, p: Plane) -> Option<ImageGeom> {
+        self.hits.borrow().strip.iter().find(|t| t.0 == sel && t.1 == p).map(|t| t.3)
+    }
+
     fn pane_at(&self, col: u16, row: u16) -> Option<(Plane, Option<ImageGeom>)> {
         let hits = self.hits.borrow();
         hits.panes.iter().find(|(_, r, _)| r.contains((col, row).into())).map(|(p, _, g)| (*p, *g))
@@ -3490,11 +3498,16 @@ impl App {
                     // a layer strip label: select that image (the display keys act on it)
                     self.sel = sel;
                 } else if let Some((sel, p, g)) = self.strip_at(col, row) {
-                    // a layer thumbnail: select that image (the display keys act on it), and move the cursor there
-                    // as a click in its pane would
-                    self.sel = sel;
-                    self.focus(p);
-                    self.point(p, g, col, row);
+                    // a layer thumbnail: the first click selects that image (the display keys act on it) and focuses
+                    // its plane's pane, leaving the cursor; once both are current, clicks and drags move the cursor
+                    // as in the pane (no double-click zoom: that is the panes')
+                    if self.sel == sel && self.active == p && !self.meta_focus {
+                        self.point(p, g, col, row);
+                        self.drag = Some(Drag::Thumb(sel, p));
+                    } else {
+                        self.sel = sel;
+                        self.focus(p);
+                    }
                 } else if let Some((p, g)) = self.pane_at(col, row) {
                     self.focus(p);
                     if let Some(g) = g {
@@ -3508,13 +3521,19 @@ impl App {
                     }
                 }
             }
-            MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some(Drag::Cursor(p)) = self.drag
-                    && let Some(g) = self.geom_of(p)
-                {
-                    self.point(p, g, col, row);
+            MouseEventKind::Drag(MouseButton::Left) => match self.drag {
+                Some(Drag::Cursor(p)) => {
+                    if let Some(g) = self.geom_of(p) {
+                        self.point(p, g, col, row);
+                    }
                 }
-            }
+                Some(Drag::Thumb(sel, p)) => {
+                    if let Some(g) = self.thumb_geom(sel, p) {
+                        self.point(p, g, col, row);
+                    }
+                }
+                _ => {}
+            },
             MouseEventKind::Down(MouseButton::Right) if !in_panel && self.pane_at(col, row).is_some() => {
                 if let Some(start) = self.sel_window() {
                     self.drag = Some(Drag::Window { col, row, start });

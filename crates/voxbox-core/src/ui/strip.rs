@@ -188,7 +188,8 @@ pub fn take(f: &mut Frame, app: &App, vol: &Volume, r: Rect, sides: &[Side]) -> 
 }
 
 /// Draw the strip: its box (with `u hide` on its bottom edge), and per image of the stack a label and a thumbnail of
-/// each shown plane. A click on a label selects that image; on a thumbnail, it also moves the cursor.
+/// each shown plane. A click on a label selects that image. The first click on a thumbnail selects its image and
+/// focuses its plane's pane; once both are current, clicks and drags on it move the cursor, as in the pane.
 pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
     let block = panel("layer thumbnails");
     let inner = block.inner(s.rect);

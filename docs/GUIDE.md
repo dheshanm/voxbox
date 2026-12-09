@@ -435,8 +435,8 @@ first as in the layers panel), each with a small view of every shown plane throu
   when its thumbnails are big enough to read and the panes keep most of their size: not on a small terminal, and
   not in the zoom view or the lightbox. With the layers panel open it goes along the bottom, under the panes and the
   panel.
-- **Click an image's label** to select it (the display keys then act on it), or **a thumbnail** to select it and
-  also put the cursor where you clicked, as a click in its pane would.
+- **Click an image's label** to select it (the display keys then act on it). **Click a thumbnail** to select its
+  image and focus its plane's pane; once they are current, click or drag in it to move the cursor, as in a pane.
 - `u` (View ▸ Layer thumbnails, or `u hide` on the strip's bottom edge) turns the strip off and on; `--no-strip`
   starts without it.
 
