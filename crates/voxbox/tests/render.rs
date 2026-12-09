@@ -252,7 +252,7 @@ fn snapshot_help() {
 fn snapshot_about() {
     let mut a = app(1);
     a.panels.show_about = true;
-    // the version (with its build number) changes with every build: keep the box's edge where it is without it
+    // the version (with its commit) changes with every commit: keep the box's edge where it is without it
     let name = format!("voxbox {}", voxbox_core::VERSION);
     let text = frame(&a, 100, 30)
         .lines()

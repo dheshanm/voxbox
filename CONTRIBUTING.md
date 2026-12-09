@@ -75,10 +75,12 @@ cargo build --release --target x86_64-unknown-linux-musl
 scp target/x86_64-unknown-linux-musl/release/voxbox cluster:/tmp/voxbox-test
 ```
 
-Local builds carry a build number so test binaries can be told apart: `voxbox 0.1.0+b24`. Every release build of
-changed sources bumps the number in `BUILD` (commit it with your change). Debug builds of sources newer than the last
-release build show `+bN-dev`. Only git checkouts are numbered: builds with `VOXBOX_RELEASE=1` (as in CI), crates.io
-installs and `cargo install --git` show just the version and never write `BUILD`.
+Local builds carry the commit they were built from, so test binaries can be told apart: `voxbox 0.6.0+79.g835e7c7`
+is commit `835e7c7` (`git show 835e7c7`), the 79th on its branch. With uncommitted changes to the app's sources it
+is `0.6.0+79.g835e7c7.dirty.50b8ecc`, the last part a hash of those sources: builds of the same edits match (an
+x86_64 and an aarch64 build, say), builds of different edits don't. It comes from git as you build (`build.rs`) and
+nothing is written to the source tree. Builds with `VOXBOX_RELEASE=1` (as in CI), crates.io installs, `cargo install
+--git` and copies without git show just the version.
 
 ## Releasing
 
@@ -153,7 +155,7 @@ cargo build
 cargo test && cargo clippy --all-targets
 cargo publish --workspace --dry-run
 
-# 2. commit everything that belongs to the release, including Cargo.lock (and BUILD if it changed)
+# 2. commit everything that belongs to the release, including Cargo.lock
 git commit -am "release v0.1.0"
 
 # 3. tag that commit and push both; the tag push starts the release workflow
@@ -242,4 +244,4 @@ for the server (`cargo test -p voxbox-server`; `scripts/build-server.sh` for a b
 | `crates/*/tests/`, `crates/*/examples/` | each crate's tests; examples `synth` (core: phantom volumes), `peek` (frames without a terminal) and `gfxbench` (redraw timing) |
 | `scripts/shot.sh` | one frame as a PNG via headless Chrome |
 | `scripts/demo-data.sh`, `scripts/demo.sh` | the README's GIF and stills, from one AOMIC subject |
-| `crates/voxbox-core/build.rs`, `BUILD` | build numbers for local builds |
+| `crates/voxbox-core/build.rs` | the version of local builds, from git: the commit, and a hash of uncommitted changes |

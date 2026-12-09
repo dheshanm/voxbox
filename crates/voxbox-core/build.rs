@@ -1,14 +1,27 @@
-//! Build number: every release build of changed sources gets the next number (BUILD file at the repository root,
-//! committed), so test binaries copied to servers can be told apart: `voxbox 0.1.0+b12`. Debug builds of sources
-//! newer than the last release build show `+b12-dev`. Builds of identical sources (e.g. x86_64 and aarch64) share a
-//! number. The sources are the terminal app's: this crate's and `crates/voxbox`'s `src` and manifests, and the
-//! workspace manifest. (The version lives here because the UI shows it.)
+//! The version a local build reports, from git, so test binaries copied to servers can be told apart:
 //!
-//! Only development checkouts (a `.git` directory) are numbered. Anything else — a crates.io download, a
-//! `cargo install --git` checkout (cargo marks both with `.cargo-ok`), a source tarball — and builds with
-//! `VOXBOX_RELEASE=1` get the plain crate version, and the source tree is never written to.
+//! - `0.6.0+79.g835e7c7`: built from commit `835e7c7`, the 79th on its branch (`git rev-list --count HEAD`);
+//! - `0.6.0+79.g835e7c7.dirty.50b8ecc`: with uncommitted changes to the sources, `50b8ecc` being a hash of them, so
+//!   builds of the same edits (e.g. for x86_64 and aarch64) match and builds of different edits don't.
+//!
+//! The sources are the terminal app's: this crate's and `crates/voxbox`'s `src` and manifests, and the workspace
+//! manifest. Nothing is written to the source tree: the version is passed to the compiler only.
+//!
+//! Only voxbox's own git checkouts get this. Anything else gets the plain crate version (`0.6.0`): a crates.io download
+//! or a `cargo install --git` checkout (cargo marks both with `.cargo-ok`), a vendored copy, a source tarball, a
+//! checkout where git can't be run (with a warning), and builds with `VOXBOX_RELEASE=1` (CI's releases).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The sources the version describes, relative to the repository root.
+const SOURCES: [&str; 5] = [
+    "crates/voxbox-core/src",
+    "crates/voxbox/src",
+    "Cargo.toml",
+    "crates/voxbox-core/Cargo.toml",
+    "crates/voxbox/Cargo.toml",
+];
 
 /// FNV-1a: stable across Rust versions (DefaultHasher isn't).
 fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -18,63 +31,89 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// Hash a directory's files, by path relative to `root` (so the hash doesn't depend on where the checkout is).
-fn hash_dir(root: &Path, dir: &Path, h: &mut u64) {
-    let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            hash_dir(root, &p, h);
-        } else if let Ok(b) = std::fs::read(&p) {
-            fnv(h, p.strip_prefix(root).unwrap_or(&p).to_string_lossy().as_bytes());
-            fnv(h, &b);
-        }
+/// Run git in `root`: its output, trimmed.
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
     }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The build metadata after the `+`. Also tells cargo to run this again when a commit or checkout moves HEAD.
+fn from_git(root: &Path) -> Result<String, String> {
+    // HEAD (each worktree has its own), the branch it points to and the packed refs (shared by worktrees). Not the
+    // index: staging changes no sources. Only paths that exist: cargo reruns every time for a missing one.
+    let absolute = |p: String| {
+        let p = PathBuf::from(p);
+        if p.is_absolute() { p } else { root.join(p) }
+    };
+    let git_dir = absolute(git(root, &["rev-parse", "--git-dir"])?);
+    let common = absolute(git(root, &["rev-parse", "--git-common-dir"])?);
+    let mut watch = vec![git_dir.join("HEAD"), common.join("packed-refs")];
+    // (detached, HEAD itself holds the commit)
+    if let Ok(branch) = git(root, &["symbolic-ref", "-q", "HEAD"]) {
+        watch.push(common.join(branch));
+    }
+    for p in watch.iter().filter(|p| p.exists()) {
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
+
+    let sha = git(root, &["rev-parse", "--short=7", "HEAD"])?;
+    let count = git(root, &["rev-list", "--count", "HEAD"])?;
+    let mut meta = format!("{count}.g{sha}");
+
+    // uncommitted changes to the sources, new files included (ignored ones aren't)
+    let status: Vec<&str> = ["status", "--porcelain", "--"].into_iter().chain(SOURCES).collect();
+    if !git(root, &status)?.is_empty() {
+        // the files git sees (tracked, and untracked but not ignored), by path relative to the root, so the hash
+        // doesn't depend on where the checkout is, and a stray editor or Finder file doesn't change it
+        let ls: Vec<&str> =
+            ["ls-files", "--cached", "--others", "--exclude-standard", "--"].into_iter().chain(SOURCES).collect();
+        let mut files: Vec<String> = git(root, &ls)?.lines().map(str::to_string).collect();
+        files.sort();
+        files.dedup();
+        let mut h = 0xcbf29ce484222325u64;
+        for f in &files {
+            // (a tracked file deleted in the working tree: its path alone)
+            fnv(&mut h, f.as_bytes());
+            fnv(&mut h, &std::fs::read(root.join(f)).unwrap_or_default());
+        }
+        meta += &format!(".dirty.{}", &format!("{h:016x}")[..7]);
+    }
+    Ok(meta)
+}
+
+/// `root` is voxbox's own git checkout, with this crate at `crates/voxbox-core` in it (not a crates.io download, a
+/// `cargo install --git` checkout or a copy vendored into another project's repository).
+fn own_checkout(manifest: &Path, root: &Path) -> bool {
+    let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    root.join(".git").exists() && !root.join(".cargo-ok").exists() && same(&root.join("crates/voxbox-core"), manifest)
 }
 
 fn main() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
     // the repository root: this crate is crates/voxbox-core
-    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
-    let root = Path::new(&manifest).join("../..");
+    let root = manifest.join("../..");
     let root = root.canonicalize().unwrap_or(root);
-    let build = root.join("BUILD");
+    let pkg = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
 
-    let dirs = ["crates/voxbox-core/src", "crates/voxbox/src"];
-    let manifests = ["Cargo.toml", "crates/voxbox-core/Cargo.toml", "crates/voxbox/Cargo.toml"];
-    for p in dirs.iter().chain(&manifests) {
+    for p in SOURCES {
         println!("cargo:rerun-if-changed={}", root.join(p).display());
     }
-    println!("cargo:rerun-if-changed={}", build.display());
-    let mut h = 0xcbf29ce484222325u64;
-    for d in dirs {
-        hash_dir(&root, &root.join(d), &mut h);
-    }
-    for m in manifests {
-        fnv(&mut h, &std::fs::read(root.join(m)).unwrap_or_default());
-    }
-    let hash = format!("{h:016x}");
-
-    let stored = std::fs::read_to_string(&build).unwrap_or_default();
-    let mut it = stored.split_whitespace();
-    let n: u64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let last = it.next().unwrap_or("").to_string();
-
-    // Published releases (CI, tag builds) and non-checkout builds are just the crate version
     println!("cargo:rerun-if-env-changed=VOXBOX_RELEASE");
-    let dev_checkout = root.join(".git").exists() && !root.join(".cargo-ok").exists();
-    if !dev_checkout || std::env::var("VOXBOX_RELEASE").is_ok_and(|v| v == "1") {
-        println!("cargo:rustc-env=VOXBOX_VERSION={}", std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
-        return;
-    }
-    let release = std::env::var("PROFILE").as_deref() == Ok("release");
-    let (n, suffix) = if hash == last {
-        (n, "")
-    } else if release {
-        let _ = std::fs::write(&build, format!("{} {hash}\n", n + 1));
-        (n + 1, "")
+
+    let release = std::env::var("VOXBOX_RELEASE").is_ok_and(|v| v == "1");
+    let version = if release || !own_checkout(&manifest, &root) {
+        pkg
     } else {
-        (n, "-dev")
+        match from_git(&root) {
+            Ok(meta) => format!("{pkg}+{meta}"),
+            Err(e) => {
+                println!("cargo:warning=voxbox: no commit in the version ({e})");
+                pkg
+            }
+        }
     };
-    let v = format!("{}+b{n}{suffix}", std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
-    println!("cargo:rustc-env=VOXBOX_VERSION={v}");
+    println!("cargo:rustc-env=VOXBOX_VERSION={version}");
 }
