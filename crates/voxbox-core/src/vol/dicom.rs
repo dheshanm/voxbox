@@ -11,8 +11,10 @@
 //! - enhanced (multi-frame) images: one file holds many frames, each with its position, orientation, spacing,
 //!   rescale and diffusion encoding in the per-frame (or shared) functional groups.
 //!
-//! Only uncompressed transfer syntaxes are read (as research MRI exports usually are); compressed ones are reported by
-//! name.
+//! Pixel data may be stored as is (implicit or explicit VR, deflated datasets) or compressed: JPEG (baseline,
+//! extended, lossless), RLE and JPEG 2000 are decoded by dicom-rs's pure-Rust codecs, the files of a series on several
+//! threads. JPEG-LS (whose only decoder is a C++ library) and other syntaxes are refused, by name. A lossy syntax, or
+//! Lossy Image Compression set, is said in the header (`Lossy`), since its values are not the scanner's.
 //! Patient identifiers are never copied into the header fields voxbox shows.
 //!
 //! Geometry: voxel x runs along a row (Image Orientation's first vector, column spacing), y down the columns (the
@@ -24,8 +26,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use dicom_encoding::adapters::DynPixelDataReader;
+use dicom_encoding::transfer_syntax::{Codec, TransferSyntaxIndex};
 use dicom_object::mem::InMemElement;
 use dicom_object::{InMemDicomObject, OpenFileOptions, Tag};
+use dicom_transfer_syntax_registry::TransferSyntaxRegistry;
 
 use super::gradients::{self, Gradients};
 use super::nifti::{self, DType, Header, Source};
@@ -39,6 +44,8 @@ const COLUMNS: Tag = Tag(0x0028, 0x0011);
 const SAMPLES: Tag = Tag(0x0028, 0x0002);
 const PLANAR: Tag = Tag(0x0028, 0x0006);
 const BITS_ALLOCATED: Tag = Tag(0x0028, 0x0100);
+const BITS_STORED: Tag = Tag(0x0028, 0x0101);
+const LOSSY_IMAGE_COMPRESSION: Tag = Tag(0x0028, 0x2110);
 const PIXEL_REPRESENTATION: Tag = Tag(0x0028, 0x0103);
 const NUMBER_OF_FRAMES: Tag = Tag(0x0028, 0x0008);
 const POSITION: Tag = Tag(0x0020, 0x0032);
@@ -94,14 +101,50 @@ const SHOWN: &[(Tag, &str)] = &[
     (SLICE_THICKNESS, "SliceThickness"),
     (SPACING_BETWEEN_SLICES, "SpacingBetweenSlices"),
     (Tag(0x0018, 0x0095), "PixelBandwidth"),
+    (Tag(0x0028, 0x2112), "LossyImageCompressionRatio"),
+    (Tag(0x0028, 0x2114), "LossyImageCompressionMethod"),
     (Tag(0x0008, 0x0016), "SOPClassUID"),
 ];
 
 /// The SOP class of a DICOMDIR (a CD's index of its files, not an image).
 const DIRECTORY_SOP_CLASS: &str = "1.2.840.10008.1.3.10";
 
-/// Transfer syntaxes whose pixel data is stored uncompressed.
-const NATIVE: &[&str] = &["1.2.840.10008.1.2", "1.2.840.10008.1.2.1", "1.2.840.10008.1.2.2"];
+/// Transfer syntaxes that may lose information (JPEG baseline and extended, JPEG-LS near-lossless, JPEG 2000 lossy,
+/// HTJ2K lossy, JPEG XL lossy).
+const LOSSY: &[&str] = &[
+    "1.2.840.10008.1.2.4.50",
+    "1.2.840.10008.1.2.4.51",
+    "1.2.840.10008.1.2.4.81",
+    "1.2.840.10008.1.2.4.91",
+    "1.2.840.10008.1.2.4.93",
+    "1.2.840.10008.1.2.4.203",
+    "1.2.840.10008.1.2.4.111",
+    "1.2.840.10008.1.2.4.112",
+];
+
+/// How the pixel data of a transfer syntax is read: as stored (`None`), or through a decoder. An error says why a
+/// syntax can't be read.
+fn pixel_decoder(ts: &str) -> Result<Option<&'static DynPixelDataReader>, String> {
+    static REGISTRY: TransferSyntaxRegistry = TransferSyntaxRegistry;
+    match REGISTRY.get(ts).map(|t| t.codec()) {
+        // stored as is, or the whole dataset deflated (the pixel data inside then is as is)
+        Some(Codec::None | Codec::Dataset(Some(_))) => Ok(None),
+        Some(Codec::EncapsulatedPixelData(Some(reader), _)) => Ok(Some(reader)),
+        _ => {
+            let name = transfer_syntax_name(ts);
+            let why = match name {
+                "JPEG-LS" => ": its only decoder is a C++ library, which voxbox's static build leaves out",
+                "JPEG 2000" | "High-Throughput JPEG 2000" if cfg!(target_arch = "wasm32") => {
+                    " in the browser (the terminal app reads it)"
+                }
+                _ => "",
+            };
+            Err(format!(
+                "compressed DICOM ({name}) is not supported{why}; convert it with `gdcmconv --raw` or dcm2niix"
+            ))
+        }
+    }
+}
 
 fn transfer_syntax_name(uid: &str) -> &'static str {
     match uid {
@@ -114,6 +157,18 @@ fn transfer_syntax_name(uid: &str) -> &'static str {
         "1.2.840.10008.1.2.4.57" | "1.2.840.10008.1.2.4.70" => "JPEG Lossless",
         "1.2.840.10008.1.2.4.80" | "1.2.840.10008.1.2.4.81" => "JPEG-LS",
         "1.2.840.10008.1.2.4.90" | "1.2.840.10008.1.2.4.91" => "JPEG 2000",
+        "1.2.840.10008.1.2.4.92" | "1.2.840.10008.1.2.4.93" => "JPEG 2000 Part 2",
+        "1.2.840.10008.1.2.4.201" | "1.2.840.10008.1.2.4.202" | "1.2.840.10008.1.2.4.203" => {
+            "High-Throughput JPEG 2000"
+        }
+        "1.2.840.10008.1.2.4.110" | "1.2.840.10008.1.2.4.111" | "1.2.840.10008.1.2.4.112" => "JPEG XL",
+        "1.2.840.10008.1.2.4.100"
+        | "1.2.840.10008.1.2.4.101"
+        | "1.2.840.10008.1.2.4.102"
+        | "1.2.840.10008.1.2.4.103"
+        | "1.2.840.10008.1.2.4.104"
+        | "1.2.840.10008.1.2.4.105"
+        | "1.2.840.10008.1.2.4.106" => "MPEG video",
         "1.2.840.10008.1.2.5" => "RLE Lossless",
         _ => "an unknown transfer syntax",
     }
@@ -496,8 +551,12 @@ struct Scanned {
     frame_rows: usize,
     frame_cols: usize,
     bits: u16,
+    /// Bits Stored: a decoder gives signed values unextended from here.
+    bits_stored: u16,
     signed: bool,
     samples: u16,
+    /// Compressed with a loss (by its transfer syntax, or Lossy Image Compression 01).
+    lossy: bool,
     mosaic: Option<(usize, usize)>, // (tiles, tiles per side)
     frames: Vec<Frame>,
     attrs: Vec<(String, String)>,
@@ -564,11 +623,14 @@ fn scan_header(path: &Path, file: usize, counter: &Arc<AtomicU64>) -> Result<Sca
     let rows = int(o, ROWS).ok_or("no Rows")? as usize;
     let cols = int(o, COLUMNS).ok_or("no Columns")? as usize;
     let bits = int(o, BITS_ALLOCATED).unwrap_or(16) as u16;
+    let bits_stored = int(o, BITS_STORED).map(|b| b as u16).filter(|&b| b > 0 && b <= bits).unwrap_or(bits);
     let signed = int(o, PIXEL_REPRESENTATION).unwrap_or(0) == 1;
     let samples = int(o, SAMPLES).unwrap_or(1) as u16;
-    if samples == 3 && int(o, PLANAR).unwrap_or(0) != 0 {
+    // (decoders give colour interleaved, whatever the planar configuration)
+    if samples == 3 && int(o, PLANAR).unwrap_or(0) != 0 && matches!(pixel_decoder(&ts), Ok(None)) {
         return Err("colour planes stored separately (planar configuration 1) are not supported".into());
     }
+    let lossy = LOSSY.contains(&ts.as_str()) || text(o, LOSSY_IMAGE_COMPRESSION).is_some_and(|v| v.trim() == "01");
     let shared = item(o, SHARED_GROUPS);
     let image_type = text(o, IMAGE_TYPE).unwrap_or_default().to_uppercase();
     let csa = el(o, SIEMENS_CSA_IMAGE).and_then(|e| e.to_bytes().ok()).map(|b| b.into_owned());
@@ -663,7 +725,15 @@ fn scan_header(path: &Path, file: usize, counter: &Arc<AtomicU64>) -> Result<Sca
             frames.push(x);
         }
     } else {
-        frames.push(base);
+        // frames without per-frame geometry (a multi-frame image without functional groups, a cine): volumes at one
+        // position
+        let n = int(o, NUMBER_OF_FRAMES).unwrap_or(1).max(1) as usize;
+        for k in 0..n {
+            let mut x = base.clone();
+            x.index = k;
+            x.temporal += k as i64;
+            frames.push(x);
+        }
     }
 
     let mut attrs: Vec<(String, String)> = SHOWN
@@ -680,8 +750,10 @@ fn scan_header(path: &Path, file: usize, counter: &Arc<AtomicU64>) -> Result<Sca
         frame_rows,
         frame_cols,
         bits,
+        bits_stored,
         signed,
         samples,
+        lossy,
         mosaic,
         frames,
         attrs,
@@ -743,9 +815,16 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
     let own = own.ok_or_else(|| format!("{}: not a DICOM file", image.display()))?;
     let series = scans[own].series.clone();
     let key = stack_key(&scans[own], &scans[own].frames[0]);
-    let ts = scans[own].transfer_syntax.clone();
-    if !NATIVE.contains(&ts.as_str()) {
-        return Err(format!("{}: compressed DICOM ({}) is not supported", image.display(), transfer_syntax_name(&ts)));
+    // every file must be readable before anything is allocated (a series may mix transfer syntaxes)
+    for s in scans.iter().filter(|s| s.series == series) {
+        pixel_decoder(&s.transfer_syntax).map_err(|e| format!("{}: {e}", s.path.display()))?;
+        if s.transfer_syntax == "1.2.840.10008.1.2.4.51" && s.bits_stored > 8 {
+            return Err(format!(
+                "{}: 12-bit JPEG Extended is not supported (its pure-Rust decoder reads 8-bit only); convert it with \
+                 `gdcmconv --raw` or dcm2niix",
+                s.path.display()
+            ));
+        }
     }
 
     // the frames of this series and orientation
@@ -843,17 +922,9 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
     }
     let slopes: Vec<(f64, f64)> =
         (0..npos * nt).map(|i| (at(i % npos, i / npos).slope, at(i % npos, i / npos).inter)).collect();
-    for (fi, list) in places.iter().enumerate() {
-        if list.is_empty() {
-            continue;
-        }
+    let mut copy_in = |fi: usize, px: &[u8]| -> Result<(), String> {
         let sc_ = &scans[fi];
-        let obj = open_dicom(&sc_.path, counter, false).map_err(|e| format!("{}: {e}", sc_.path.display()))?;
-        let px = el(&obj, PIXEL_DATA)
-            .ok_or_else(|| format!("{}: no pixel data", sc_.path.display()))?
-            .to_bytes()
-            .map_err(|e| format!("{}: pixel data: {e}", sc_.path.display()))?;
-        for &(k, s, t) in list {
+        for &(k, s, t) in &places[fi] {
             let dst0 = (t * npos + s) * plane;
             for j in 0..rows {
                 // source row j of frame/tile k
@@ -880,6 +951,40 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
                 }
             }
         }
+        Ok(())
+    };
+    // each file's pixels, read (and decoded) once: on threads natively, the main thread copying them into place as
+    // they come (a bounded queue, so only a few files' pixels are held at once)
+    let todo: Vec<usize> = (0..scans.len()).filter(|&i| !places[i].is_empty()).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16).min(todo.len().max(1));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let (tx, rx) = crossbeam_channel::bounded::<(usize, Result<Vec<u8>, String>)>(threads * 2);
+        std::thread::scope(|sc| -> Result<(), String> {
+            let (todo, scans, next) = (&todo, &scans, &next);
+            for _ in 0..threads {
+                let tx = tx.clone();
+                sc.spawn(move || {
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&fi) = todo.get(k) else { break };
+                        if tx.send((fi, file_pixels(&scans[fi], counter))).is_err() {
+                            break; // the main thread stopped at an error
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            for (fi, px) in rx {
+                copy_in(fi, &px?)?;
+            }
+            Ok(())
+        })?;
+    }
+    #[cfg(target_arch = "wasm32")]
+    for &fi in &todo {
+        copy_in(fi, &file_pixels(&scans[fi], counter)?)?;
     }
 
     // header
@@ -907,6 +1012,9 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
     }
     if other_stacks {
         fields.push(("Note".into(), "the series has images in other orientations, not shown".into()));
+    }
+    if scans.iter().any(|s| s.series == series && s.lossy) {
+        fields.push(("Lossy".into(), "compressed with a loss: values are not exactly the scanner's".into()));
     }
     let descrip = fields.iter().find(|(k, _)| k == "SeriesDescription").map(|(_, v)| v.clone()).unwrap_or_default();
     let mut dim = [3i64, cols as i64, rows as i64, npos as i64, 1, 1, 1, 1];
@@ -939,12 +1047,7 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
     let gradients = (0..nt).any(|t| at(0, t).bvalue.is_some()).then(|| {
         let m = [unit(cols_lps[0]), unit(cols_lps[1]), unit(cols_lps[2])];
         // the columns are near-orthonormal; their inverse is the transpose
-        let det_positive = {
-            let s = srow;
-            s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) - s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0])
-                + s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0])
-                > 0.0
-        };
+        let det_positive = gradients::det_positive(&srow);
         let bvals: Vec<f64> = (0..nt).map(|t| at(0, t).bvalue.unwrap_or(0.0)).collect();
         let bvecs: Vec<[f64; 3]> = (0..nt)
             .map(|t| match at(0, t).gradient {
@@ -961,6 +1064,43 @@ pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
         g
     });
     Ok(Series { header, data, gradients })
+}
+
+/// A file's pixel data, native endian: as stored, or decoded (all its frames, one after another; a mosaic is one).
+fn file_pixels(s: &Scanned, counter: &Arc<AtomicU64>) -> Result<Vec<u8>, String> {
+    let ctx = |e: String| format!("{}: {e}", s.path.display());
+    let obj = open_dicom(&s.path, counter, false).map_err(ctx)?;
+    let Some(decoder) = pixel_decoder(&s.transfer_syntax).map_err(ctx)? else {
+        return el(&obj, PIXEL_DATA)
+            .ok_or_else(|| ctx("no pixel data".into()))?
+            .to_bytes()
+            .map(|b| b.into_owned())
+            .map_err(|e| ctx(format!("pixel data: {e}")));
+    };
+    let mut px = Vec::new();
+    decoder
+        .decode(&obj, &mut px)
+        .map_err(|e| ctx(format!("decoding {}: {e}", transfer_syntax_name(&s.transfer_syntax))))?;
+    // decoders write little endian, and leave signed values below Bits Allocated unextended (JPEG codes the stored
+    // bits' pattern as unsigned): extend their sign bit (values already extended stay as they are)
+    let size = (s.bits as usize).div_ceil(8);
+    if s.signed && s.bits_stored < s.bits {
+        let shift = s.bits - s.bits_stored;
+        match size {
+            1 => px.iter_mut().for_each(|b| *b = (((*b << shift) as i8) >> shift) as u8),
+            2 => px.as_chunks_mut::<2>().0.iter_mut().for_each(|c| {
+                *c = (((u16::from_le_bytes(*c) << shift) as i16) >> shift).to_le_bytes();
+            }),
+            4 => px.as_chunks_mut::<4>().0.iter_mut().for_each(|c| {
+                *c = (((u32::from_le_bytes(*c) << shift) as i32) >> shift).to_le_bytes();
+            }),
+            _ => {}
+        }
+    }
+    if cfg!(target_endian = "big") && size > 1 {
+        px.chunks_exact_mut(size).for_each(|c| c.reverse());
+    }
+    Ok(px)
 }
 
 fn decode(b: &[u8], t: DType) -> f64 {

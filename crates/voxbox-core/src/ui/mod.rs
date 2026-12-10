@@ -215,8 +215,7 @@ pub fn draw(f: &mut Frame, app: &App) {
 /// are. The same in a terminal and in a browser, which adds dropping files on the page (`App::device_files`).
 fn welcome(f: &mut Frame, app: &App, body: Rect) {
     let browser = app.host.device_files;
-    let types =
-        ".nii .nii.gz .hdr/.img .mgh .mgz .nrrd .nhdr and DICOM series, with the .json, .bval and .bvec beside them";
+    let types = ".nii .nii.gz .hdr/.img .mgh .mgz .nrrd .nhdr .mif and DICOM series, with the .json, .bval and .bvec beside them";
     // (key text, what it does) per choice row; several choices on a row are spaced apart
     let mut rows: Vec<Vec<(&str, &str)>> = Vec::new();
     rows.push(vec![("o", if browser { "  open files or a folder" } else { "  open a file" })]);
@@ -406,6 +405,10 @@ fn header(f: &mut Frame, app: &App, r: Rect) {
             )));
             spans.push(sep());
             spans.push(Span::raw(v.dtype.name()));
+            if h.fields.iter().any(|(k, _)| k == "Lossy") {
+                // DICOM compressed with a loss: the values are not exactly the scanner's
+                spans.push(Span::styled(" lossy", Style::new().fg(theme::warn())));
+            }
             spans.push(sep());
             spans.push(Span::raw(format!("{}→RAS", v.canon.code())));
             if v.canon.oblique {

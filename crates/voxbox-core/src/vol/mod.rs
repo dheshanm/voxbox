@@ -6,6 +6,7 @@
 pub mod dicom;
 pub mod gradients;
 pub mod mgh;
+pub mod mif;
 pub mod nifti;
 pub mod nrrd;
 pub mod orient;
@@ -80,8 +81,8 @@ pub struct Volume {
 /// The files besides the image itself that opening `image` reads, among those there: its sidecars and gradient
 /// tables. (The browser fetches them first, as reading them can't wait there; `nifti::resolve` gives the image's
 /// own files.)
-/// The image's own files, which opening it reads: one file, a `.hdr` and its `.img`, a `.nhdr` and its data file
-/// (once the header can be read), or a DICOM series' folder (the files there that could be DICOM).
+/// The image's own files, which opening it reads: one file, a `.hdr` and its `.img`, a `.nhdr` or `.mih` and its data
+/// file (once the header can be read), or a DICOM series' folder (the files there that could be DICOM).
 pub fn files(image: &Path) -> Vec<PathBuf> {
     if dicom::is_dicom(image) {
         return dicom::folder_files(image);
@@ -112,9 +113,12 @@ impl Volume {
         let (hdr, data) = nifti::read(path, counter)?;
         let mut v = Self::from_parts(path.to_path_buf(), hdr, data)?;
         v.sidecar = sidecar::find(path);
-        // `.bval` / `.bvec` files beside the image win over a NRRD's own table
-        v.gradients = gradients::find(path, v.nt)
-            .or_else(|| (v.hdr.source == Source::Nrrd).then(|| nrrd::gradients(&v.hdr, v.nt, path)).flatten());
+        // `.bval` / `.bvec` files beside the image win over a NRRD's or MRtrix image's own table
+        v.gradients = gradients::find(path, v.nt).or_else(|| match v.hdr.source {
+            Source::Nrrd => nrrd::gradients(&v.hdr, v.nt, path),
+            Source::Mif => mif::gradients(&v.hdr, v.nt, &mif::raw_fields(path)?, path),
+            _ => None,
+        });
         Ok(v)
     }
 

@@ -46,8 +46,8 @@
   <input id="folder" type="file" webkitdirectory hidden>
   <noscript>
     <h1>voxbox: a NIfTI / MRI viewer for the terminal and the browser</h1>
-    <p>This page is voxbox's web viewer and needs JavaScript and WebAssembly. voxbox views NIfTI and FreeSurfer MGH
-      brain images: three orthogonal slices, zoom, overlays and segmentations, header and BIDS sidecar panels, and
+    <p>This page is voxbox's web viewer and needs JavaScript and WebAssembly. voxbox views NIfTI, FreeSurfer MGH,
+      NRRD, MRtrix and DICOM brain images: three orthogonal slices, zoom, overlays and segmentations, header and BIDS sidecar panels, and
       multi-file QC. The same viewer runs in the terminal, over ssh, with no X11.</p>
     <p>Source, install and documentation: <a href="https://github.com/dheshanm/voxbox">github.com/dheshanm/voxbox</a></p>
   </noscript>
@@ -270,7 +270,7 @@
 
     // An image's name without its extension (`sub-01_dwi.nii.gz` → `sub-01_dwi`), for its sidecars.
     function stem(name) {
-      const m = name.match(/^(.*?)\.(nii|hdr|img|mgz|mgh)(\.gz)?$/i);
+      const m = name.match(/^(.*?)\.(nii|hdr|img|mgz|mgh|nrrd|nhdr|mif|mih)(\.gz)?$/i);
       return m ? m[1] : null;
     }
 

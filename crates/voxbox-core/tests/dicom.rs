@@ -1,12 +1,12 @@
-//! DICOM series: classic slices, echoes, rescaling, Siemens mosaics and enhanced multi-frame files, written here
-//! with dicom-rs. Each image is the synthetic phantom sampled at its voxels' world positions, so a voxel's value
+//! DICOM series: classic slices, echoes, rescaling, Siemens mosaics and enhanced multi-frame files, stored as is,
+//! deflated or RLE-compressed, written here with dicom-rs. Each image is the synthetic phantom sampled at its voxels' world positions, so a voxel's value
 //! must be the phantom at the world position voxbox gives it: that checks the geometry and the values at once.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use dicom_core::value::DataSetSequence;
+use dicom_core::value::{DataSetSequence, PixelFragmentSequence, Value};
 use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
 use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
 use voxbox_core::vol::synth::phantom;
@@ -14,6 +14,8 @@ use voxbox_core::vol::{DType, Source, Volume};
 
 const EXPLICIT_LE: &str = "1.2.840.10008.1.2.1";
 const IMPLICIT_LE: &str = "1.2.840.10008.1.2";
+const DEFLATED_LE: &str = "1.2.840.10008.1.2.1.99";
+const RLE: &str = "1.2.840.10008.1.2.5";
 const MR: &str = "1.2.840.10008.5.1.4.1.1.4";
 const ENHANCED_MR: &str = "1.2.840.10008.5.1.4.1.1.4.1";
 
@@ -133,6 +135,45 @@ fn pixels(o: &mut InMemDicomObject, v: &[i16]) {
     o.put(DataElement::new(Tag(0x7FE0, 0x0010), VR::OW, PrimitiveValue::from(bytes)));
 }
 
+/// RLE Lossless (PS3.5 annex G): a 64-byte header of segment offsets, then one PackBits segment per byte plane of the
+/// 16-bit values, most significant first. Runs of one byte are replicated, the rest written as literals.
+fn rle_frame(v: &[i16]) -> Vec<u8> {
+    let planes = [v.iter().map(|x| (*x as u16 >> 8) as u8).collect::<Vec<_>>(), v.iter().map(|x| *x as u8).collect()];
+    let segs: Vec<Vec<u8>> = planes
+        .iter()
+        .map(|plane| {
+            let mut seg = Vec::new();
+            for c in plane.chunks(128) {
+                if c.len() > 1 && c.iter().all(|b| *b == c[0]) {
+                    seg.extend([(257 - c.len()) as u8, c[0]]);
+                } else {
+                    seg.push((c.len() - 1) as u8);
+                    seg.extend_from_slice(c);
+                }
+            }
+            if seg.len() % 2 == 1 {
+                seg.push(0x80); // a no-op, to keep the segment even
+            }
+            seg
+        })
+        .collect();
+    let mut out = vec![0u8; 64];
+    out[..4].copy_from_slice(&(segs.len() as u32).to_le_bytes());
+    let mut offset = 64u32;
+    for (i, seg) in segs.iter().enumerate() {
+        out[4 + 4 * i..8 + 4 * i].copy_from_slice(&offset.to_le_bytes());
+        offset += seg.len() as u32;
+    }
+    segs.into_iter().for_each(|s| out.extend(s));
+    out
+}
+
+/// Encapsulated pixel data: one fragment per frame.
+fn fragments(o: &mut InMemDicomObject, frames: Vec<Vec<u8>>) {
+    let seq = PixelFragmentSequence::new(Vec::<u32>::new(), frames);
+    o.put(DataElement::new(Tag(0x7FE0, 0x0010), VR::OB, Value::from(seq)));
+}
+
 /// Write `o` with a fresh SOP Instance UID (the meta group checks it is a UID: digits and dots).
 fn write(o: InMemDicomObject, path: &Path, ts: &str, _what: &str) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -166,7 +207,11 @@ fn classic(
             extra(&mut o, k, t);
             let v: Vec<i16> =
                 (0..g.rows).flat_map(|j| (0..g.cols).map(move |i| (i, j))).map(|(i, j)| values(i, j, k, t)).collect();
-            pixels(&mut o, &v);
+            if ts == RLE {
+                fragments(&mut o, vec![rle_frame(&v)]);
+            } else {
+                pixels(&mut o, &v);
+            }
             let p = dir.join(name(k, t));
             write(o, &p, ts, &format!("1.2.3.{series}.{t}.{k}"));
             out.push(p);
@@ -428,17 +473,131 @@ fn several_series_in_one_folder_and_what_isnt_dicom() {
     assert!(!voxbox_core::vol::dicom::is_dicom(&dir.path().join("README")));
 }
 
+/// Every voxel of `a`, all volumes, is the same as `b`'s.
+fn same_voxels(a: &Volume, b: &Volume, what: &str) {
+    assert_eq!((a.canon.dims, a.nt), (b.canon.dims, b.nt), "{what}");
+    let d = a.canon.dims;
+    for t in 0..a.nt {
+        for k in 0..d[2] {
+            for j in 0..d[1] {
+                for i in 0..d[0] {
+                    assert_eq!(a.at([i, j, k], t), b.at([i, j, k], t), "{what} at {:?} t{t}", [i, j, k]);
+                }
+            }
+        }
+    }
+}
+
 #[test]
-fn compressed_data_and_dicomdirs_are_refused_with_a_reason() {
+fn rle_compressed_and_deflated_series_read_as_the_stored_one() {
     let dir = tempfile::tempdir().unwrap();
     let g = axial();
-    let mut o = base("jpeg", &g, MR);
-    s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(0)));
-    pixels(&mut o, &vec![0; g.rows * g.cols]);
-    let p = dir.path().join("jpeg.dcm");
-    write(o, &p, "1.2.840.10008.1.2.4.50", "1.2.3.j");
-    let e = try_open(&p).err().unwrap();
-    assert!(e.contains("compressed DICOM (JPEG Baseline)"), "{e}");
+    // negative values too, so a sign is carried through the byte planes
+    let values = |i, j, k, t| g.value(i, j, k, t) - 300;
+    let series = |name: &str, ts| {
+        let sub = dir.path().join(name);
+        std::fs::create_dir(&sub).unwrap();
+        classic(&sub, |k, t| format!("{t}_{k:02}.dcm"), name, &g, 2, |_, _, _| {}, values, ts)
+    };
+    let native = open(&series("native", EXPLICIT_LE)[0]);
+    for (name, ts) in [("rle", RLE), ("deflated", DEFLATED_LE)] {
+        let v = open(&series(name, ts)[5]);
+        assert_eq!(v.nt, 2, "{name}");
+        same_voxels(&v, &native, name);
+        assert!(!v.hdr.fields.iter().any(|(k, _)| k == "Lossy"), "{name}: lossless");
+        let syntax = v.hdr.fields.iter().find(|(k, _)| k == "TransferSyntax").unwrap();
+        assert!(syntax.1.contains(ts), "{name}: {syntax:?}");
+    }
+}
+
+#[test]
+fn decoded_signed_values_below_bits_allocated_get_their_sign() {
+    // a decoder of JPEG gives 12 stored bits of a signed value as their unsigned pattern: -5 as 0xFFB
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let values = |i, j, k, t| (g.value(i, j, k, t) - 300).clamp(-2048, 2047);
+    let stored = dir.path().join("stored");
+    let coded = dir.path().join("coded");
+    std::fs::create_dir(&stored).unwrap();
+    std::fs::create_dir(&coded).unwrap();
+    let twelve = |o: &mut InMemDicomObject, _: usize, _: usize| {
+        us(o, (0x0028, 0x0101), 12);
+        us(o, (0x0028, 0x0102), 11);
+    };
+    let a = classic(&stored, |k, _| format!("{k:02}.dcm"), "s", &g, 1, twelve, values, EXPLICIT_LE);
+    let b = classic(
+        &coded,
+        |k, _| format!("{k:02}.dcm"),
+        "c",
+        &g,
+        1,
+        twelve,
+        |i, j, k, t| values(i, j, k, t) & 0x0FFF,
+        RLE,
+    );
+    let (a, b) = (open(&a[0]), open(&b[0]));
+    assert!((0..20).any(|i| a.at([i, 0, 0], 0) < 0.0), "the test needs negative values");
+    same_voxels(&b, &a, "12-bit signed RLE");
+}
+
+#[test]
+fn a_lossy_file_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let lossy = |o: &mut InMemDicomObject, _: usize, _: usize| s(o, (0x0028, 0x2110), VR::CS, "01");
+    let f = classic(dir.path(), |k, _| format!("{k:02}.dcm"), "l", &g, 1, lossy, |i, j, k, t| g.value(i, j, k, t), RLE);
+    let v = open(&f[0]);
+    assert!(v.hdr.fields.iter().any(|(k, _)| k == "Lossy"), "{:?}", v.hdr.fields);
+}
+
+#[test]
+fn frames_without_their_own_geometry_become_volumes() {
+    // a multi-frame file without functional groups (a cine): three frames at one position
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let mut o = base("cine", &g, MR);
+    s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(3)));
+    s(&mut o, (0x0028, 0x0008), VR::IS, "3");
+    let frame = |t: usize| -> Vec<i16> {
+        (0..g.rows).flat_map(|j| (0..g.cols).map(move |i| (i, j))).map(|(i, j)| g.value(i, j, 3, t)).collect()
+    };
+    let frames: Vec<i16> = (0..3).flat_map(frame).collect();
+    pixels(&mut o, &frames);
+    let p = dir.path().join("cine.dcm");
+    write(o, &p, EXPLICIT_LE, "");
+    let v = open(&p);
+    assert_eq!((v.nt, v.canon.dims[2]), (3, 1));
+    // the same frames, RLE-compressed (one fragment each)
+    let mut o = base("cine2", &g, MR);
+    s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(3)));
+    s(&mut o, (0x0028, 0x0008), VR::IS, "3");
+    fragments(&mut o, (0..3).map(|t| rle_frame(&frame(t))).collect());
+    let q = dir.path().join("sub");
+    std::fs::create_dir(&q).unwrap();
+    let q = q.join("cine.dcm");
+    write(o, &q, RLE, "");
+    same_voxels(&open(&q), &v, "RLE cine");
+}
+
+#[test]
+fn undecodable_syntaxes_and_dicomdirs_are_refused_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let refused = |name: &str, ts: &str, extra: &dyn Fn(&mut InMemDicomObject)| -> String {
+        let mut o = base(name, &g, MR);
+        s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(0)));
+        extra(&mut o);
+        fragments(&mut o, vec![vec![0xFF, 0xD8, 0xFF, 0xD9]]);
+        let sub = dir.path().join(name);
+        std::fs::create_dir(&sub).unwrap();
+        let p = sub.join(format!("{name}.dcm"));
+        write(o, &p, ts, "");
+        try_open(&p).err().unwrap()
+    };
+    let e = refused("jpegls", "1.2.840.10008.1.2.4.80", &|_| {});
+    assert!(e.contains("compressed DICOM (JPEG-LS) is not supported") && e.contains("C++"), "{e}");
+    let e = refused("jpeg12", "1.2.840.10008.1.2.4.51", &|o| us(o, (0x0028, 0x0101), 12));
+    assert!(e.contains("12-bit JPEG Extended"), "{e}");
 
     let mut d = InMemDicomObject::new_empty();
     s(&mut d, (0x0008, 0x0016), VR::UI, "1.2.840.10008.1.3.10");

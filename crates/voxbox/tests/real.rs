@@ -1,4 +1,5 @@
-//! Opt-in check against real data: every NIfTI, MGH and NRRD under $VOXBOX_DATA must load and render every plane.
+//! Opt-in check against real data: every image under $VOXBOX_DATA must load and render every plane (or be refused
+//! for a stated reason: a format voxbox deliberately doesn't read, "… is not supported").
 //!
 //!   VOXBOX_DATA=/path/to/bids cargo test --release --test real -- --nocapture
 //!
@@ -37,6 +38,7 @@ fn every_real_image_loads_and_renders() {
     files.sort();
     assert!(!files.is_empty(), "no images under {root}");
     let mut failures = Vec::new();
+    let mut refused = Vec::new();
     let mut sidecars = 0;
     for f in &files {
         match Volume::open(f, &Arc::new(AtomicU64::new(0))) {
@@ -99,10 +101,20 @@ fn every_real_image_loads_and_renders() {
                     term.draw(|fr| voxbox_core::ui::draw(fr, &app)).unwrap();
                 }
             }
+            Err(e) if e.contains("is not supported") || e.contains("are not supported") => refused.push(e),
             Err(e) => failures.push(format!("{}: {e}", f.display())),
         }
     }
-    eprintln!("{} files ({} with sidecars), {} failed", files.len(), sidecars, failures.len());
+    for e in &refused {
+        eprintln!("refused: {e}");
+    }
+    eprintln!(
+        "{} files ({} with sidecars), {} refused (unsupported), {} failed",
+        files.len(),
+        sidecars,
+        refused.len(),
+        failures.len()
+    );
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -272,6 +284,65 @@ fn dicom_series_match_dcm2niix() {
         }
     }
     eprintln!("{checked} DICOM series checked against dcm2niix, {} failed", failures.len());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A DICOM file compressed losslessly (or stored big endian) must read as exactly the same image as its twin stored as
+/// is, found by name anywhere under $VOXBOX_DATA (pydicom's test files: `MR_small_RLE.dcm` and `MR_small.dcm`,
+/// `MR2_J2KR.dcm` and `MR2_UNCR.dcm`, …).
+#[test]
+fn lossless_dicom_matches_its_native_twin() {
+    let Ok(root) = std::env::var("VOXBOX_DATA") else {
+        eprintln!("VOXBOX_DATA not set; skipping");
+        return;
+    };
+    let mut files = Vec::new();
+    walk(Path::new(&root), &mut files);
+    files.retain(|f| f.extension().is_some_and(|e| e == "dcm"));
+    let name = |p: &PathBuf| p.file_stem().unwrap().to_string_lossy().to_string();
+    let twin_of = |n: &str| -> Option<String> {
+        for marker in ["_RLE", "_jp2klossless", "_jpeg_2k_lossless", "_big_endian", "_bigendian"] {
+            if let Some(base) = n.strip_suffix(marker) {
+                return Some(base.to_string());
+            }
+        }
+        n.strip_suffix("_J2KR").map(|b| format!("{b}_UNCR"))
+    };
+    let (mut checked, mut failures) = (0, Vec::new());
+    for f in &files {
+        let Some(twin) = twin_of(&name(f)) else { continue };
+        let Some(native) = files.iter().find(|g| name(g) == twin) else { continue };
+        let open = |p: &PathBuf| Volume::open(p, &Arc::new(AtomicU64::new(0)));
+        let (a, b) = match (open(f), open(native)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                failures.push(format!("{}: {e}", f.display()));
+                continue;
+            }
+        };
+        checked += 1;
+        if a.canon.dims != b.canon.dims || a.nt != b.nt {
+            failures.push(format!("{}: {:?}×{} vs {:?}×{}", f.display(), a.canon.dims, a.nt, b.canon.dims, b.nt));
+            continue;
+        }
+        let d = a.canon.dims;
+        let mut bad = 0usize;
+        for t in 0..a.nt {
+            for k in 0..d[2] {
+                for j in 0..d[1] {
+                    for i in 0..d[0] {
+                        if a.at([i, j, k], t) != b.at([i, j, k], t) {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if bad > 0 {
+            failures.push(format!("{}: {bad} voxels differ from {}", f.display(), native.display()));
+        }
+    }
+    eprintln!("{checked} lossless DICOM files checked against their native twins, {} failed", failures.len());
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

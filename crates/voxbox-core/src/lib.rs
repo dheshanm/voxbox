@@ -1,4 +1,4 @@
-//! voxbox's viewer: reading NIfTI / MGH / NRRD volumes and DICOM series, rendering slices, the UI and the app state. Nothing here talks to a
+//! voxbox's viewer: reading NIfTI / MGH / NRRD / MRtrix volumes and DICOM series, rendering slices, the UI and the app state. Nothing here talks to a
 //! terminal or a browser: the terminal app (`voxbox`) and the web viewer (`voxbox-web`) each feed it events and show
 //! what it draws.
 //!

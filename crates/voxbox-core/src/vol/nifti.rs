@@ -133,6 +133,8 @@ pub enum Source {
     Nrrd,
     /// A DICOM series (see `dicom`).
     Dicom,
+    /// MRtrix `.mif` / `.mih` (see `mif`).
+    Mif,
 }
 
 /// NIfTI-1 and NIfTI-2 headers, widened to one shape (NIfTI-1 floats become f64, shorts become i64/i32).
@@ -173,7 +175,7 @@ pub struct Header {
     pub srow: [[f64; 4]; 3],
     pub extensions: Vec<Extension>,
     /// Another format's own header fields, in file order (a NRRD's fields and `key:=value` pairs, a DICOM series'
-    /// main attributes).
+    /// main attributes, an MRtrix header's keys).
     pub fields: Vec<(String, String)>,
 }
 
@@ -183,12 +185,13 @@ impl Header {
         self.version == 0 || self.magic.starts_with("ni")
     }
 
-    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5", "MGH" (FreeSurfer), "NRRD" or "DICOM".
+    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5", "MGH" (FreeSurfer), "NRRD", "DICOM" or "MRtrix".
     pub fn format_name(&self) -> String {
         match (self.source, self.version) {
             (Source::Mgh, _) => "MGH".into(),
             (Source::Nrrd, _) => "NRRD".into(),
             (Source::Dicom, _) => "DICOM".into(),
+            (Source::Mif, _) => "MRtrix".into(),
             (Source::Nifti, 0) => "Analyze 7.5".into(),
             (Source::Nifti, v) => format!("NIfTI-{v}"),
         }
@@ -410,7 +413,7 @@ impl<R: Read> Read for Counting<R> {
 }
 
 /// The file at `path`, decompressed if it is gzip (by its magic bytes), counting the bytes read in `counter`.
-fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
+pub(super) fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
     let f = crate::vfs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut br = BufReader::with_capacity(1 << 20, Counting { inner: f, n: counter.clone() });
     let gz = br.fill_buf().map_err(|e| format!("{}: {e}", path.display()))?.starts_with(&[0x1f, 0x8b]);
@@ -466,12 +469,18 @@ fn first_existing(base: &str, ext: &str, prefer_gz: bool) -> Option<PathBuf> {
         .find(|p| crate::vfs::is_file(p))
 }
 
-/// Header file and (for pairs) image file for a path the user gave. For a NRRD whose data is in a file of its own,
-/// that file, once the header can be read (the browser may have to fetch the header first).
+/// Header file and (for pairs) image file for a path the user gave. For a NRRD or MRtrix header whose data is in a
+/// file of its own, that file, once the header can be read (the browser may have to fetch the header first).
 pub fn resolve(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
     let name = lower_name(path);
     if name.ends_with(".nhdr") || name.ends_with(".nrrd") {
         return Ok((path.to_path_buf(), super::nrrd::data_file(path)));
+    }
+    if name.ends_with(".mih") {
+        return Ok((path.to_path_buf(), super::mif::data_file(path)));
+    }
+    if name.ends_with(".mif") || name.ends_with(".mif.gz") {
+        return Ok((path.to_path_buf(), None));
     }
     match split_ext(path) {
         Some((base, ".hdr", gz)) => {
@@ -501,11 +510,17 @@ pub fn read(path: &Path, counter: &Arc<AtomicU64>) -> Result<(Header, Vec<u8>), 
     if super::nrrd::sniff(first) {
         return super::nrrd::read(first, r, &hdr_path, counter).map_err(|e| format!("{}: {e}", hdr_path.display()));
     }
+    if super::mif::sniff(first) {
+        return super::mif::read(first, r, &hdr_path, counter).map_err(|e| format!("{}: {e}", hdr_path.display()));
+    }
     if sniff(first).is_none() && img_path.is_none() && super::mgh::sniff(first) {
         return super::mgh::read(first, &mut r).map_err(|e| format!("{}: {e}", hdr_path.display()));
     }
     let (size, _) = sniff(first).ok_or_else(|| {
-        format!("{}: not a NIfTI, Analyze, MGH or NRRD file (sizeof_hdr is neither 348 nor 540)", hdr_path.display())
+        format!(
+            "{}: not a NIfTI, Analyze, MGH, NRRD or MRtrix file (sizeof_hdr is neither 348 nor 540)",
+            hdr_path.display()
+        )
     })?;
     let mut block = vec![0u8; size as usize];
     block[..4].copy_from_slice(&first);

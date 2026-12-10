@@ -70,6 +70,53 @@ pub fn fsl_to_voxel(v: [f64; 3], det_positive: bool) -> [f64; 3] {
     if det_positive { [-v[0], v[1], v[2]] } else { v }
 }
 
+/// Whether a voxel-to-world matrix (`srow`) keeps handedness (positive determinant), as `fsl_to_voxel` asks.
+pub fn det_positive(s: &[[f64; 4]; 3]) -> bool {
+    s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) - s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0])
+        + s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0])
+        > 0.0
+}
+
+pub(super) fn inverse(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det.abs() < 1e-12 || !det.is_finite() {
+        return None;
+    }
+    let c = |r0: usize, c0: usize, r1: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
+    Some([
+        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
+        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
+        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
+    ])
+}
+
+pub(super) fn mul(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+
+/// Diffusion directions in world (RAS) coordinates, one per volume (zero for an unweighted one), turned into the
+/// voxel frame of an image whose voxel-to-world matrix is `srow`, and stored as a `.bvec` would have them (FSL's
+/// convention). None if `srow` can't be inverted.
+pub fn world_to_bvecs(dirs: &[[f64; 3]], srow: &[[f64; 4]; 3]) -> Option<Vec<[f64; 3]>> {
+    let col = |c: usize| -> [f64; 3] {
+        let v = [srow[0][c], srow[1][c], srow[2][c]];
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if n > 0.0 { v.map(|x| x / n) } else { v }
+    };
+    let (x, y, z) = (col(0), col(1), col(2));
+    let to_voxel = inverse([[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]])?;
+    let det = det_positive(srow);
+    Some(
+        dirs.iter()
+            .map(|g| {
+                let n = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+                if n <= 1e-9 { [0.0; 3] } else { fsl_to_voxel(mul(&to_voxel, g.map(|x| x / n)), det) }
+            })
+            .collect(),
+    )
+}
+
 impl Gradients {
     /// A table from parsed values (no files involved).
     pub fn new(bvals: Vec<f64>, bvecs: Option<Vec<[f64; 3]>>) -> Gradients {

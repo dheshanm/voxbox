@@ -5,7 +5,7 @@
 //! - `accent`: focus and interaction: a key that can be pressed or clicked, the focused pane or panel, the selected
 //!   row, the current value of what the keys step through. Headings are plain bold, so that blue always means "this
 //!   responds".
-//! - `warn`: the picture is not plainly the data (radiological, bilinear, oblique, a hidden base).
+//! - `warn`: the picture is not plainly the data (radiological, bilinear, oblique, lossy, a hidden base).
 //! - `crit`: something failed.
 //! - `label_fg`: anatomical letters and tags drawn on the images.
 //! - `SHELLS`: diffusion shells, and nothing else (kept clear of the colours above).

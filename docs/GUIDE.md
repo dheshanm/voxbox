@@ -25,6 +25,7 @@ voxbox sub-*/anat/*T1w.nii.gz            # several: the shell expands the glob
 voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
 voxbox ~/data/bids                       # a directory: every image below it (one entry per DICOM series)
 voxbox dwi.nhdr                          # a NRRD header (its data file is found beside it)
+voxbox fod.mif.gz                        # an MRtrix image (a .mih header finds its data file the same way)
 voxbox /scans/T1_MPRAGE/IM0001           # any file of a DICOM series opens the whole series
 ```
 
@@ -98,14 +99,28 @@ other axis (a DWI's `list`, wherever it comes) becomes the volume axis. `space d
 sform, turned into RAS from the header's `space` (LPS, LAS, RAS). A DWI's `DWMRI_b-value` and `DWMRI_gradient_NNNN`
 give its gradient table.
 
+**MRtrix**: a `.mif` (or `.mif.gz`), or a `.mih` whose data is in the file(s) its `file:` lines name, beside it. Every
+`layout` is read: axes stored in another order are reordered, and an axis stored backwards (`-0`) is turned around in
+the transform rather than in memory. Datatypes `Bit` (shown as 0 / 1), 8- to 64-bit integers, 32- and 64-bit floats and
+complex (shown as magnitude), either byte order; `scaling` is applied. `transform` and `vox` give the sform (scanner
+space, RAS). A `dw_scheme` gives the gradient table, its directions turned into the voxel frame. The header panel lists
+every key, but counts the `dw_scheme` rows, and doesn't show `comments`: MRtrix copies a DICOM's patient name and birth
+date into them.
+
 **DICOM**: opening any file of a series opens all of it, from the files beside it with the same Series Instance UID
 and image orientation. Classic images (one per file, with `.dcm`, `.IMA` or no extension), Siemens mosaics (a volume's
 slices as tiles in one file) and enhanced multi-frame files (many frames in one file) all work. Slices are sorted along
 the slice normal; images at the same position (echoes, time points, diffusion directions) become volumes, in echo
-then time order. The sform comes from the image position and orientation (LPS, turned into RAS); a rescale that
-differs between images makes the values float32. Only uncompressed transfer syntaxes are read: a compressed series
-(JPEG, JPEG 2000, RLE, …) is refused with its transfer syntax named, and a `DICOMDIR` with a note to open one of the
-images it lists. A series in several orientations (a 3-plane localizer) opens in the orientation of the file you chose,
+then time order. A multi-frame file without per-frame positions (a cine) gives its frames as volumes. The sform comes
+from the image position and orientation (LPS, turned into RAS); a rescale that differs between images makes the
+values float32. The pixel data may be stored as is (implicit or explicit VR, either byte order, or the whole file
+deflated) or compressed: JPEG baseline, extended (8-bit) and lossless, RLE, and JPEG 2000 (also high-throughput) are
+decoded, a series' files on several threads. JPEG 2000 is read in the terminal app only (its decoder doesn't build for
+the browser). JPEG-LS and 12-bit JPEG Extended are refused, with their transfer syntax named, since their only
+decoders are C or C++ libraries that voxbox's single static binary leaves out: convert such a series with
+`gdcmconv --raw` or dcm2niix. A series compressed with a loss (a lossy transfer syntax, or Lossy Image Compression
+`01`) says so: `lossy` in amber after the datatype in the header line, and a `Lossy` field in the header panel, since
+its values are not exactly the scanner's. A `DICOMDIR` is refused with a note to open one of the images it lists. A series in several orientations (a 3-plane localizer) opens in the orientation of the file you chose,
 and the header panel says the others aren't shown.
 
 ## Keys and mouse
@@ -161,7 +176,7 @@ and an About box with the version, how voxbox is drawing, and where to read more
 | `r` | reset the window to the automatic range |
 | `L`, then `Tab` | the window box under the layers panel: fine steps and exact values (see [The window box](#the-window-box)) |
 | `R` | radiological ↔ neurological convention |
-| `i` | header panel (NIfTI / MGH fields, a NRRD's fields, a DICOM series' attributes) |
+| `i` | header panel (NIfTI / MGH fields, a NRRD's fields, an MRtrix image's keys, a DICOM series' attributes) |
 | `J` | JSON sidecar panel |
 | `L` | layers panel |
 | `v` / `V` | show / hide the selected layer (the base too) / all layers over the base |
@@ -326,8 +341,8 @@ quick way to spot head motion, signal dropout or a bad diffusion volume.
 ### Diffusion: b-values and directions
 
 When the image has a gradient table next to it (`sub-01_dwi.bval` and `sub-01_dwi.bvec` for `sub-01_dwi.nii.gz`, the
-FSL text format that dcm2niix and BIDS use), or in it (a NRRD's `DWMRI_*` keys; a DICOM series' b-values and
-directions, from the standard diffusion attributes or Siemens' own), a **gradients** strip sits under the plot, on the
+FSL text format that dcm2niix and BIDS use), or in it (a NRRD's `DWMRI_*` keys; an MRtrix image's `dw_scheme`; a
+DICOM series' b-values and directions, from the standard diffusion attributes or Siemens' own), a **gradients** strip sits under the plot, on the
 same columns. A `.bval` / `.bvec` beside the image wins over a table in it:
 
 - a **b-value bar** for every volume, coloured by shell. Shells group the stored values: up to 50 is b0, anything else
@@ -364,17 +379,17 @@ closes it when it has the focus already; the ticked row in the Panels menu close
 
 ![sidecar panel](metadata.png)
 
-- **Header (`i`).** Every NIfTI header field with its code spelled out (for an MGH, NRRD or DICOM image, the fields
-  voxbox derives from its own header), and then that format's own header:
+- **Header (`i`).** Every NIfTI header field with its code spelled out (for an MGH, NRRD, MRtrix or DICOM image, the
+  fields voxbox derives from its own header), and then that format's own header:
   - format, dimensions, units, datatype, scaling, cal range
   - sform and qform: code names, both matrices, quaternion and qfac, and how voxbox orients the image (with its
     obliquity)
   - `dim_info` (frequency, phase and slice axes), slice order and timing
   - intent, descrip and aux_file, and header extensions (readable ones previewed)
   - file sizes on disk and in memory
-  - for a NRRD, its header's fields and `key:=value` pairs; for a DICOM series, its main attributes (modality, scanner,
-    series description, protocol, TR, TE, flip angle, transfer syntax, how many files and how they are laid out),
-    never patient identifiers
+  - for a NRRD, its header's fields and `key:=value` pairs; for an MRtrix image, its keys (but not its `comments`); for
+    a DICOM series, its main attributes (modality, scanner, series description, protocol, TR, TE, flip angle, transfer
+    syntax, lossy compression, how many files and how they are laid out), never patient identifiers
 - **Sidecar (`J`).** Starts with the BIDS fields people check first, with units:
   - TR, TE, flip angle, field strength and scanner
   - phase-encoding direction, echo spacing and readout time

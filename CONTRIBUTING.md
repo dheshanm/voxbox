@@ -29,11 +29,15 @@ to the identical RAS volume, with the left marker on the correct side of the scr
 - single files and `.hdr`/`.img` pairs, gzipped and plain
 
 `nrrd.rs` does the same for NRRD (raw, gzip and ASCII data; attached and in a file of its own; RAS, LAS and LPS; the
-volume axis first or last; a `.nhdr` over a `.nii.gz`) and checks `DWMRI_*` gradient tables. `dicom.rs` writes DICOM
-with dicom-rs (classic slices in explicit and implicit VR, echoes, per-slice rescaling, a Siemens mosaic, an enhanced
-multi-frame file with diffusion encoding, several series in one folder) and checks that every voxel is the phantom at
-the world position voxbox gives it; also the browser's one row per series, and that compressed data and DICOMDIRs are
-refused with a reason.
+volume axis first or last; a `.nhdr` over a `.nii.gz`) and checks `DWMRI_*` gradient tables. `mif.rs` does the same
+for MRtrix (layouts with axes permuted, stored backwards and the volumes fastest; `.mif`, `.mif.gz`, `.mih` with one
+or two data files; scaling; `Bit` masks) and checks `dw_scheme` directions and that `comments` stay hidden.
+`dicom.rs` writes DICOM with dicom-rs (classic slices in explicit and implicit VR, deflated and RLE-compressed (its
+encoder is in the test), echoes, per-slice rescaling, a Siemens mosaic, an enhanced multi-frame file with diffusion
+encoding, a cine, several series in one folder) and checks that every voxel is the phantom at the world position
+voxbox gives it; also the sign of decoded 12-bit values, the `Lossy` flag, the browser's one row per series, and that
+JPEG-LS, 12-bit JPEG Extended and DICOMDIRs are refused with a reason. (JPEG and JPEG 2000 can't be written here:
+they are checked on real files, below.)
 
 `crates/voxbox/tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin
 layout, titles, labels and status lines; image content is covered by `vol.rs`). UI changes show up as insta snapshot diffs:
@@ -44,14 +48,14 @@ plane and both conventions, plus label tables, the layers panel keys, loading an
 
 ## Testing against real data
 
-To check every image under a directory tree (a BIDS dataset, say: NIfTI, MGH, NRRD, and one file per DICOM series)
-loads and renders every plane:
+To check every image under a directory tree (a BIDS dataset, say: NIfTI, MGH, NRRD, MRtrix, and one file per DICOM
+series) loads and renders every plane, or is refused for a reason voxbox states ("… is not supported"):
 
 ```sh
 VOXBOX_DATA=/path/to/data cargo test --release --test real -- --nocapture
 ```
 
-Two more checks run on the same tree when it has what they compare against:
+Three more checks run on the same tree when it has what they compare against:
 
 - **NRRD gradients**: a NRRD whose `DWMRI_*` table has FSL `.bval` / `.bvec` files beside it must agree with them
   (b-values, and directions up to sign in the voxel frame).
@@ -66,6 +70,10 @@ Two more checks run on the same tree when it has what they compare against:
 
   A conversion known to be wrong (dcm2niix stacks a 3-plane localizer's planes as parallel slices) can be kept in a
   folder below `dcm2niix/`, where it isn't compared.
+- **Compressed DICOM against its uncompressed twin**: a losslessly compressed file named like pydicom's test files
+  (`MR_small_RLE.dcm`, `MR_small_jp2klossless.dcm`, `MR2_J2KR.dcm`, `emri_small_big_endian.dcm`, …) must read voxel for
+  voxel as its twin (`MR_small.dcm`, `MR2_UNCR.dcm`, …) found anywhere in the tree. Keep each file in a folder of its
+  own: the files of such a family share one Series Instance UID, so side by side they open as one series.
 
 Nothing is copied, and the tests pass (skip) when `VOXBOX_DATA` is unset. Real data never goes into the repo.
 
@@ -248,7 +256,7 @@ for the server (`cargo test -p voxbox-server`; `scripts/build-server.sh` for a b
 
 | Path | What |
 |---|---|
-| `crates/voxbox-core/src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
+| `crates/voxbox-core/src/vol/` | reading: NIfTI-1/2 and Analyze (`nifti.rs`), FreeSurfer MGH / MGZ (`mgh.rs`), NRRD (`nrrd.rs`), MRtrix (`mif.rs`), DICOM series and their pixel codecs (`dicom.rs`), affine and canonical RAS orientation (`orient.rs`), JSON sidecars and BIDS inheritance (`sidecar.rs`), diffusion gradient tables (`gradients.rs`), synthetic volumes for tests and the `synth` example (`synth.rs`) |
 | `crates/voxbox-core/src/files.rs` | command-line and picker arguments → image files (directories searched, globs expanded) |
 | `crates/voxbox-core/src/vfs.rs` | where files come from: the disk, files held in memory (the browser), remote folders listed on demand |
 | `crates/voxbox-core/src/link.rs` | shared links: a view ↔ the web viewer's query (`?open=…&at=…`) |

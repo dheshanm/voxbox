@@ -1,13 +1,13 @@
 # voxbox in the browser
 
 The voxbox viewer as a web page, with the same UI, keys and mouse as in the terminal. It starts on the same welcome
-screen. Drop NIfTI, MGH, NRRD or DICOM files (or a whole folder) anywhere on the page, or press `o` (or File → Open): the file
+screen. Drop NIfTI, MGH, NRRD, MRtrix or DICOM files (or a whole folder) anywhere on the page, or press `o` (or File → Open): the file
 picker starts with "files from this computer…" and "a folder from this computer…", which open the browser's file
 chooser. The same rows are in every picker: Add layer (`a`) adds what you choose as layers, and a labels layer's
 colour table (`T`) takes the table you choose. Dropping files while a picker is open does what that picker is for.
 
 Files are read inside the browser tab (WebAssembly) and are never uploaded: the page is static and has no server
-side. The files an image needs beside it (`.json`, `.bval`, `.bvec`, the `.img` of a `.hdr`, a `.nhdr`'s data file,
+side. The files an image needs beside it (`.json`, `.bval`, `.bvec`, the `.img` of a `.hdr`, a `.nhdr`'s or `.mih`'s data file,
 the other files of a DICOM series) are found when they are dropped with it, for example by dropping the folder that
 holds them.
 

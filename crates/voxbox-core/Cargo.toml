@@ -1,6 +1,6 @@
 [package]
 name = "voxbox-core"
-description = "voxbox's viewer (NIfTI, MGH, NRRD and DICOM reading, slice rendering, UI and app state): an internal crate of the voxbox app, with no stable API"
+description = "voxbox's viewer (NIfTI, MGH, NRRD, MRtrix and DICOM reading, slice rendering, UI and app state): an internal crate of the voxbox app, with no stable API"
 keywords = ["nifti", "dicom", "nrrd", "neuroimaging", "mri"]
 categories = ["science"]
 homepage = "https://dheshanm.github.io/voxbox/"
@@ -12,8 +12,14 @@ rust-version.workspace = true
 
 [dependencies]
 crossbeam-channel.workspace = true
-# DICOM parsing (no pixel codecs: uncompressed series only; a compressed one is refused, its transfer syntax named)
-dicom-object = { version = "0.10", default-features = false }
+# DICOM parsing, and its pixel codecs: only pure-Rust ones, so the static (musl) and wasm builds need no C toolchain.
+# JPEG (baseline, extended, lossless) through jpeg-decoder, RLE, deflate, and JPEG 2000 through openjp2 (a Rust port
+# of OpenJPEG; not openjpeg-sys, which is C). Not charls (JPEG-LS, C++): such a series is refused, its syntax named.
+# No rayon: the files of a series are decoded on threads of voxbox's own (vol/dicom.rs). JPEG 2000 only off wasm
+# (below): openjp2 calls C's allocator, which the browser build has none of.
+dicom-encoding = { version = "0.10", default-features = false }
+dicom-object = { version = "0.10", default-features = false, features = ["deflate"] }
+dicom-transfer-syntax-registry = { version = "0.10", default-features = false, features = ["deflate", "jpeg", "rle"] }
 flate2.workspace = true
 glob = "0.3"
 image = { workspace = true, features = ["png"] }
@@ -23,6 +29,9 @@ ratatui = { workspace = true, features = ["all-widgets", "layout-cache", "macros
 serde_json.workspace = true
 tracing.workspace = true
 web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dicom-transfer-syntax-registry = { version = "0.10", default-features = false, features = ["openjp2"] }
 
 [dev-dependencies]
 dicom-core = "0.10"

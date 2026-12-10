@@ -105,7 +105,7 @@ impl App {
             let why = errors
                 .into_iter()
                 .next()
-                .unwrap_or_else(|| "no NIfTI, Analyze, MGH, NRRD or DICOM images among them".into());
+                .unwrap_or_else(|| "no NIfTI, Analyze, MGH, NRRD, MRtrix or DICOM images among them".into());
             return refuse(self, why);
         };
         match purpose {

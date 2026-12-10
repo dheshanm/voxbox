@@ -123,3 +123,30 @@ fn gradient_tables_are_dumped() {
     assert!(text.contains("error: bold.bvec: 4 directions for 5 volumes"), "{text}");
     assert!(text.contains("volumes     5\n"), "the existing lines are unchanged: {text}");
 }
+
+#[test]
+fn an_mrtrix_image_dumps_its_header_and_table_but_not_its_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = String::from(
+        "mrtrix image\ndim: 2,2,2,2\nvox: 2,2,2,nan\nlayout: -0,+1,+2,+3\ndatatype: UInt8\n\
+         transform: 1,0,0,-1\ntransform: 0,1,0,-1\ntransform: 0,0,1,-1\n\
+         comments: DOE^JANE\nmrtrix_version: 3.0.4\ndw_scheme: 0,0,0,0\ndw_scheme: 1,0,0,1000\nfile: . 256\nEND\n",
+    );
+    while h.len() < 256 {
+        h.push('\0');
+    }
+    let mut bytes = h.into_bytes();
+    bytes.extend(0u8..16);
+    let p = dir.path().join("dwi.mif");
+    std::fs::write(&p, bytes).unwrap();
+    let v = open(&p);
+    let j = voxbox_core::dump::json(&v);
+    assert_eq!(j["format"]["name"], "MRtrix");
+    assert_eq!(j["volumes"], 2);
+    assert_eq!(j["gradients"]["bvals"], serde_json::json!([0.0, 1000.0]));
+    let fields = j["fields"].to_string();
+    assert!(fields.contains("mrtrix_version") && fields.contains("2 rows"), "{fields}");
+    assert!(!fields.contains("DOE"), "comments are withheld: {fields}");
+    let text = voxbox_core::dump::dump(&v);
+    assert!(text.contains("comments: 1 line, not shown"), "{text}");
+}

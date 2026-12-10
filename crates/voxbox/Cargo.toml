@@ -1,6 +1,6 @@
 [package]
 name = "voxbox"
-description = "Terminal viewer for neuroimaging volumes: NIfTI, MGH, NRRD and DICOM in three orthogonal panes, with slice and volume stepping"
+description = "Terminal viewer for neuroimaging volumes: NIfTI, MGH, NRRD, MRtrix and DICOM in three orthogonal panes, with slice and volume stepping"
 readme = "../../README.md"
 # crates.io's links: the web viewer, and the user guide (docs.rs has nothing to show for a binary)
 homepage = "https://dheshanm.github.io/voxbox/"

@@ -15,7 +15,7 @@ pub const MAX_FILES: usize = 20_000;
 /// found by looking inside: see `walk`.)
 pub fn is_image(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh", ".nrrd", ".nhdr", ".dcm", ".ima"]
+    [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh", ".nrrd", ".nhdr", ".mif", ".mif.gz", ".mih", ".dcm", ".ima"]
         .iter()
         .any(|e| name.ends_with(e))
 }

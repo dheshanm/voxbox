@@ -1,5 +1,5 @@
-//! The metadata panel: the image's header fields (`i`: NIfTI / MGH, plus a NRRD's fields or a DICOM series'
-//! attributes) or the JSON sidecar (`j`), scrollable.
+//! The metadata panel: the image's header fields (`i`: NIfTI / MGH, plus a NRRD's fields, an MRtrix image's keys or
+//! a DICOM series' attributes) or the JSON sidecar (`j`), scrollable.
 
 use ratatui::Frame;
 use ratatui::layout::{Margin, Rect};

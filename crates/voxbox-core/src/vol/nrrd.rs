@@ -402,7 +402,7 @@ fn read_header(first: [u8; 4], r: &mut dyn Read) -> Result<String, String> {
 }
 
 /// Where a header's `data file` is: relative to the header's folder unless absolute.
-fn data_path(header: &Path, name: &str) -> PathBuf {
+pub(super) fn data_path(header: &Path, name: &str) -> PathBuf {
     let p = Path::new(name);
     if p.is_absolute() {
         return p.to_path_buf();
@@ -568,24 +568,6 @@ fn vec3(s: &str) -> Option<[f64; 3]> {
     (v.len() == 3).then(|| [v[0], v[1], v[2]])
 }
 
-fn inverse(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if det.abs() < 1e-12 || !det.is_finite() {
-        return None;
-    }
-    let c = |r0: usize, c0: usize, r1: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
-    Some([
-        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
-        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
-        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
-    ])
-}
-
-fn mul(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
-}
-
 /// The gradient table in a NRRD header's `DWMRI_*` pairs (Slicer's convention), for an image of `nt` volumes;
 /// None if it has none. Each volume's b-value is `DWMRI_b-value` × |g|². Its direction is turned from the
 /// measurement frame into the voxel axes and stored as a `.bvec` would have it (FSL's convention), as the rest of
@@ -644,14 +626,9 @@ pub fn gradients(h: &Header, nt: usize, source: &Path) -> Option<Gradients> {
                 (len > 0.0).then(|| c.map(|x| x / len))
             })
             .collect::<Option<_>>()?;
-        (cols.len() == 3).then(|| inverse(std::array::from_fn(|r| std::array::from_fn(|c| cols[c][r]))))?
+        (cols.len() == 3).then(|| gradients::inverse(std::array::from_fn(|r| std::array::from_fn(|c| cols[c][r]))))?
     });
-    let det_positive = {
-        let m = h.srow;
-        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        det > 0.0
-    };
+    let det_positive = gradients::det_positive(&h.srow);
     let mut bvals = Vec::with_capacity(nt);
     let mut bvecs = Vec::with_capacity(nt);
     for g in table {
@@ -665,10 +642,10 @@ pub fn gradients(h: &Header, nt: usize, source: &Path) -> Option<Gradients> {
         }
         let mut v = g.map(|x| x / len2.sqrt());
         if let Some(m) = &mf {
-            v = mul(m, v);
+            v = gradients::mul(m, v);
         }
         if let Some(m) = &to_voxel {
-            v = mul(m, v);
+            v = gradients::mul(m, v);
         }
         bvecs.push(gradients::fsl_to_voxel(v, det_positive));
     }

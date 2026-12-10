@@ -325,11 +325,11 @@ fn expose() -> Result<(), JsValue> {
     Ok(())
 }
 
-/// Images (and the `.img` halves of Analyze pairs, and NRRD data files) are held by name until opened; other files
-/// are small.
+/// Images (and the `.img` halves of Analyze pairs, NRRD data files and the `.dat` files of MRtrix `.mih` headers)
+/// are held by name until opened; other files are small.
 fn held_lazily(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    voxbox_core::files::is_image(p) || [".img", ".img.gz", ".raw", ".raw.gz"].iter().any(|e| name.ends_with(e))
+    voxbox_core::files::is_image(p) || [".img", ".img.gz", ".raw", ".raw.gz", ".dat"].iter().any(|e| name.ends_with(e))
 }
 
 /// Ask the page's worker for the file at `path` (it answers through `voxbox_progress` / `voxbox_fetched`).
