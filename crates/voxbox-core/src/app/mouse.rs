@@ -303,6 +303,13 @@ impl App {
         }
         let double = m.kind == MouseEventKind::Down(MouseButton::Left) && self.double_click(col, row);
         if self.panels.show_help || self.panels.show_about {
+            if self.panels.show_help && !self.panels.show_about {
+                match m.kind {
+                    MouseEventKind::ScrollUp => self.scroll_help(-3),
+                    MouseEventKind::ScrollDown => self.scroll_help(3),
+                    _ => {}
+                }
+            }
             if matches!(m.kind, MouseEventKind::Down(_)) {
                 self.panels.show_help = false;
                 self.panels.show_about = false;

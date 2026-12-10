@@ -210,9 +210,10 @@ fn help_closes_on_any_key_and_q_quits() {
     let mut a = app(1);
     press(&mut a, "?");
     assert!(a.panels.show_help);
-    press(&mut a, "Up");
+    // any key but the scrolling ones (↑↓ PgUp PgDn Home End: see `help_scrolls_when_it_does_not_fit`)
+    press(&mut a, "x");
     assert!(!a.panels.show_help);
-    assert_eq!(a.nav.cursor[2], 13, "key that closes help is not applied");
+    assert!(a.nav.visible.iter().all(|v| *v), "key that closes help is not applied");
     press(&mut a, "q");
     assert!(a.req.quit);
 }
@@ -246,6 +247,56 @@ fn snapshot_help() {
     let mut a = app(1);
     press(&mut a, "?");
     insta::assert_snapshot!(frame(&a, 100, 30));
+}
+
+/// On a small terminal (80×24, ssh's default) help doesn't fit: it scrolls, says so, and the last key is reachable.
+#[test]
+fn help_scrolls_when_it_does_not_fit() {
+    let mut a = app(1);
+    press(&mut a, "?");
+    let top = frame(&a, 80, 24);
+    assert!(top.contains("↓ more") && !top.contains("↑ more"), "{top}");
+    assert!(top.contains("↑↓ PgUp PgDn wheel scroll"), "{top}");
+    assert!(!top.contains("q  Ctrl-C"), "the last row is below the box at first:\n{top}");
+
+    // the scrolling keys scroll rather than close it
+    press(&mut a, "Down");
+    assert!(a.panels.show_help);
+    press(&mut a, "End");
+    let end = frame(&a, 80, 24);
+    assert!(a.panels.show_help);
+    assert!(end.contains("q  Ctrl-C") && end.contains("↑ more") && !end.contains("↓ more"), "{end}");
+
+    // the wheel scrolls too
+    press(&mut a, "Home");
+    let wheel = |a: &mut App, kind| {
+        a.handle_mouse(voxbox_core::input::MouseEvent { kind, column: 40, row: 12, modifiers: KeyModifiers::NONE })
+    };
+    wheel(&mut a, voxbox_core::input::MouseEventKind::ScrollDown);
+    assert!(a.panels.help_scroll > 0 && a.panels.show_help);
+    wheel(&mut a, voxbox_core::input::MouseEventKind::ScrollUp);
+    assert_eq!(a.panels.help_scroll, 0);
+
+    // any other key closes it, and opening it again starts at the top
+    press(&mut a, "End x");
+    assert!(!a.panels.show_help);
+    press(&mut a, "?");
+    assert_eq!(a.panels.help_scroll, 0);
+    // q still quits from help
+    press(&mut a, "q");
+    assert!(a.req.quit);
+}
+
+/// Where help fits, nothing changes: no markers, the usual hint, and the scrolling keys do nothing harmful.
+#[test]
+fn help_that_fits_does_not_scroll() {
+    let mut a = app(1);
+    press(&mut a, "?");
+    let text = frame(&a, 160, 60);
+    assert!(!text.contains("↓ more") && !text.contains("↑ more") && text.contains("click a key in the footer"), "{text}");
+    press(&mut a, "End");
+    assert_eq!(a.panels.help_scroll, 0);
+    assert!(a.panels.show_help);
 }
 
 #[test]

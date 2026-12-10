@@ -226,7 +226,7 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
         rows.push(vec![("q", "  quit")]);
     }
     let title = format!("voxbox {}", crate::VERSION);
-    let tagline = " · NIfTI, Analyze and MGH viewer";
+    let tagline = " · neuroimaging viewer for the terminal";
     // wide enough for the title line (development builds have a longer version)
     let width = (title.chars().count() + tagline.chars().count() + 2).max(54) as u16;
     let wrap = (width - 2) as usize;
@@ -910,38 +910,54 @@ fn help(f: &mut Frame, app: &App, area: Rect) {
             col.pop();
         }
     }
-    // status lines span both columns at the bottom
+    // the columns side by side where they fit, else one under the other
+    let colw = |c: &[Line]| c.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
+    let (lw, rw) = (colw(&left), colw(&right));
+    let two = area.width >= lw + rw + 7;
+    let rows = if two { left.len().max(right.len()) } else { left.len() + right.len() };
+    // status lines span both columns at the bottom; the last says how to scroll when the keys don't all fit
     let mut bottom = vec![Line::styled(renderer(app), theme::dim())];
     if let Some(n) = &app.display.gfx_note {
         bottom.push(Line::styled(n.clone(), Style::new().fg(theme::warn())));
     }
+    let overflow = rows + bottom.len() + 2 > area.height as usize;
     bottom.push(Line::styled(
-        "click a key in the footer, a panel or the picker to press it · any key or click closes",
+        if overflow {
+            "↑↓ PgUp PgDn wheel scroll · any other key or a click closes"
+        } else {
+            "click a key in the footer, a panel or the picker to press it · any key or click closes"
+        },
         theme::dim(),
     ));
     // a click anywhere closes help: nothing under it is a button
     app.pointer.hits.borrow_mut().keys.clear();
-    let colw = |c: &[Line]| c.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
-    let (lw, rw, bw) = (colw(&left), colw(&right), colw(&bottom));
-    let two = area.width >= lw + rw + 7;
-    let (w, rows) = if two {
-        ((lw + rw + 3).max(bw), left.len().max(right.len()))
-    } else {
-        (lw.max(rw).max(bw), left.len() + right.len())
-    };
+    let bw = colw(&bottom);
+    let w = if two { (lw + rw + 3).max(bw) } else { lw.max(rw).max(bw) };
     let r = centered(area, w + 4, (rows + bottom.len()) as u16 + 2);
     f.render_widget(Clear, r);
-    let block = panel("keys");
+    let mut block = panel("keys");
     let inner = block.inner(r).inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
-    f.render_widget(block, r);
     let [cols, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(bottom.len() as u16)]).areas(inner);
+    // scrolled as far as the keys go (the offset is clamped here, since only drawing knows what fits)
+    let max = rows.saturating_sub(cols.height as usize);
+    app.pointer.hits.borrow_mut().help_max = max;
+    let scroll = app.panels.help_scroll.min(max);
+    let more = |s: &'static str| Line::styled(s, theme::key()).right_aligned();
+    if scroll > 0 {
+        block = block.title(more(" ↑ more "));
+    }
+    if scroll < max {
+        block = block.title_bottom(more(" ↓ more "));
+    }
+    f.render_widget(block, r);
+    let at = (scroll as u16, 0);
     if two {
         let [a, b] = Layout::horizontal([Constraint::Length(lw + 3), Constraint::Min(1)]).areas(cols);
-        f.render_widget(Paragraph::new(left), a);
-        f.render_widget(Paragraph::new(right), b);
+        f.render_widget(Paragraph::new(left).scroll(at), a);
+        f.render_widget(Paragraph::new(right).scroll(at), b);
     } else {
         left.extend(right);
-        f.render_widget(Paragraph::new(left), cols);
+        f.render_widget(Paragraph::new(left).scroll(at), cols);
     }
     f.render_widget(Paragraph::new(bottom).wrap(Wrap { trim: false }), foot);
 }

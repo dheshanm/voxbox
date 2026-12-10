@@ -35,8 +35,24 @@ impl App {
             }
             return;
         }
+        if self.panels.show_help && !self.panels.show_about {
+            // help can be taller than the screen: the scrolling keys scroll it rather than close it
+            let d = match k.code {
+                KeyCode::Up => Some(-1),
+                KeyCode::Down => Some(1),
+                KeyCode::PageUp => Some(-10),
+                KeyCode::PageDown => Some(10),
+                KeyCode::Home => Some(isize::MIN / 2),
+                KeyCode::End => Some(isize::MAX / 2),
+                _ => None,
+            };
+            if let Some(d) = d {
+                self.scroll_help(d);
+                return;
+            }
+        }
         if self.panels.show_help || self.panels.show_about {
-            // any key closes help (or About); q still quits. Images under the overlay must be sent again.
+            // any other key closes help (or About); q still quits. Images under the overlay must be sent again.
             self.panels.show_help = false;
             self.panels.show_about = false;
             self.req.clear = self.graphics().is_some();
@@ -358,7 +374,10 @@ impl App {
             // the selected image (the base too); V: every layer over it
             ToggleSelected => self.toggle_selected(),
             ToggleLayers => self.toggle_visible(None),
-            Keys => self.panels.show_help = true,
+            Keys => {
+                self.panels.show_help = true;
+                self.panels.help_scroll = 0;
+            }
             About => self.panels.show_about = true,
         }
     }

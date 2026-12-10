@@ -72,6 +72,8 @@ pub struct Hits {
     pub panel_tabs: Vec<(Meta, Rect)>,
     /// Largest useful scroll offset of the panel's current content.
     pub panel_max: usize,
+    /// Largest useful scroll offset of the help box (0: it all fits).
+    pub help_max: usize,
     /// The time-series plot, if drawn.
     pub ts: Option<TsHit>,
     /// The gradients strip under it, if drawn (the same columns as the plot).

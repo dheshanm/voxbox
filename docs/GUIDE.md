@@ -167,7 +167,7 @@ version, how voxbox is drawing, and where to read more).
 | `S` | save what the active pane shows as a PNG, at 1024+ px (in zoom view: the part on screen); see [Snapshots](#snapshots) |
 | `F10` | menus (see [Menus](#menus)) |
 | `a` | add a layer (the file picker; also in the layers panel) |
-| `?` | help |
+| `?` | help (on a small terminal, `↑` `↓` `PgUp` `PgDn` `Home` `End` or the wheel scroll it; any other key closes it) |
 | `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |
 | `q` / `Ctrl-C` | quit (`Esc` closes panels, the zoom view and the lightbox, and never quits) |
 

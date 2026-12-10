@@ -218,6 +218,13 @@ impl App {
         self.set_win_focus(false);
     }
 
+    /// Scroll the help box by `d` lines, within what its last drawing found (`Hits::help_max`).
+    pub fn scroll_help(&mut self, d: isize) {
+        let max = self.pointer.hits.borrow().help_max;
+        let s = &mut self.panels.help_scroll;
+        *s = ((*s).min(max) as isize).saturating_add(d).clamp(0, max as isize) as usize;
+    }
+
     pub fn scroll_meta(&mut self, d: isize) {
         if let Some(m) = self.panels.meta {
             let max = self.pointer.hits.borrow().panel_max;

@@ -167,7 +167,7 @@ fn escape_from_a_cold_open_leaves_a_hint() {
     press(&mut a, "Esc");
     assert!(a.files.picker.is_none() && !a.req.quit);
     let text = frame(&a, 100, 20);
-    assert!(text.contains("NIfTI, Analyze and MGH viewer") && text.contains("open a file"), "{text}");
+    assert!(text.contains("neuroimaging viewer for the terminal") && text.contains("open a file"), "{text}");
     press(&mut a, "o");
     assert_eq!(a.files.picker.as_ref().unwrap().tab, Tab::Browse);
     press(&mut a, "Esc q");

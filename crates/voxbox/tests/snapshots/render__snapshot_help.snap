@@ -30,5 +30,5 @@ expression: "frame(&a, 100, 30)"
 ┃▀│    + -  wheel  zoom in / out                           S  Y  save as PNG · copy a link to it │ │
 ┃ │  drag ⇧arrows  pan                                   ?  F10  this help · menus               │ │
 ┃ │ drawing with half blocks (no terminal image support detected)                                │ │
-┗━│ click a key in the footer, a panel or the picker to press it · any key or click closes       │─╯
- v╰──────────────────────────────────────────────────────────────────────────────────────────────╯t
+┗━│ ↑↓ PgUp PgDn wheel scroll · any other key or a click closes                                  │─╯
+ v╰────────────────────────────────────────────────────────────────────────────────────── ↓ more ╯t

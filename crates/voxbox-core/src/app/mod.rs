@@ -158,6 +158,8 @@ pub struct Display {
 /// the footer message.
 pub struct Panels {
     pub show_help: bool,
+    /// How far the help box is scrolled (lines); clamped to `Hits::help_max` as it is drawn.
+    pub help_scroll: usize,
     /// The About box (Help → About), until a key or click closes it.
     pub show_about: bool,
     /// Metadata panel (header or sidecar), if open.
@@ -257,6 +259,7 @@ impl App {
             },
             panels: Panels {
                 show_help: false,
+                help_scroll: 0,
                 show_about: false,
                 meta: None,
                 meta_focus: false,
