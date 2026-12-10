@@ -600,3 +600,20 @@ fn files_from_the_computer_go_where_the_picker_would_put_them() {
     assert!(a.panels.flash.as_ref().is_some_and(|f| f.error), "an error message");
     voxbox_core::vfs::remove_under(root);
 }
+
+#[test]
+fn an_analyze_img_named_itself_opens_but_a_dropped_pair_opens_once() {
+    let root = Path::new("/picker-img-test");
+    for f in ["pair.hdr", "pair.img"] {
+        voxbox_core::vfs::insert(root.join(f), b"".to_vec());
+    }
+    // a link to the `.img`: opened by it, as the terminal opens a file it's given
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.on_device_files(&[root.join("pair.img").to_string_lossy()]);
+    assert_eq!(a.files.list, vec![root.join("pair.img")]);
+    // both halves dropped together: the pair once, by its `.hdr`
+    let mut a = App::new(String::new(), ColorMode::TrueColor, 2.0);
+    a.on_device_files(&[root.join("pair.hdr").to_string_lossy(), root.join("pair.img").to_string_lossy()]);
+    assert_eq!(a.files.list, vec![root.join("pair.hdr")]);
+    voxbox_core::vfs::remove_under(root);
+}

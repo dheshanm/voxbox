@@ -33,6 +33,8 @@ pub(crate) enum Then {
     Load { layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>, lut: Option<PathBuf> },
     /// Read a file the picker chose (its folder is listed now).
     Read(PathBuf),
+    /// Go on with a load whose header named files at a URL, now looked for (`Host::probe`).
+    Resume(Box<Pending>),
 }
 
 /// Listings asked of the page, all answered under one token, then `then`.
@@ -66,6 +68,19 @@ fn series_js(token: u64, path: &Path) -> Result<(), String> {
         .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
         .ok_or("the page can't ask for a DICOM series")?;
     f.call2(&JsValue::NULL, &(token as f64).into(), &path.to_string_lossy().as_ref().into())
+        .map(drop)
+        .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
+}
+
+/// Ask the page whether the files at `paths` (URLs) are there, and hold those that are by size (`voxbox_probe`); it
+/// answers `voxbox_listed(token, error)`, the error naming those it couldn't reach.
+fn probe_js(token: u64, paths: &[PathBuf]) -> Result<(), String> {
+    let f = js_sys::Reflect::get(&window(), &"voxbox_probe".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .ok_or("the page can't look for files beside a URL")?;
+    let list: js_sys::Array = paths.iter().map(|p| JsValue::from(p.to_string_lossy().as_ref())).collect();
+    f.call2(&JsValue::NULL, &(token as f64).into(), &list)
         .map(drop)
         .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
 }
@@ -127,6 +142,17 @@ impl Host {
         }
     }
 
+    /// Ask the page whether the files at `paths` are there (files at a URL, which no listing names), then do `then`,
+    /// as after a listing.
+    pub(crate) fn probe(&mut self, paths: Vec<PathBuf>, then: Then) {
+        self.next_wait += 1;
+        let token = self.next_wait;
+        self.waits.push(Wait { token, left: 1, error: None, then });
+        if let Err(e) = probe_js(token, &paths) {
+            self.listed(token, Some(e));
+        }
+    }
+
     /// One listing asked for under `token` is in (or failed); once all are, do what was waiting on them.
     pub(crate) fn listed(&mut self, token: u64, error: Option<String>) {
         let Some(k) = self.waits.iter().position(|w| w.token == token) else { return };
@@ -160,7 +186,15 @@ impl Host {
             }
             Then::Load { layer, path, id, read, lut } => match error {
                 Some(e) => {
-                    let p = Pending { job: Job::load(layer), path, id, read, needs: Vec::new(), fetches: Vec::new() };
+                    let p = Pending {
+                        job: Job::load(layer),
+                        path,
+                        id,
+                        read,
+                        needs: Vec::new(),
+                        fetches: Vec::new(),
+                        probed: false,
+                    };
                     self.fail(p, &e)
                 }
                 // listed: it goes on now (needs_listing may still be true for a folder that can't be listed)
@@ -169,6 +203,15 @@ impl Host {
             Then::Read(path) => match error {
                 Some(e) => self.app.on_read(&path, Err(e)),
                 None => self.fetch_read(path),
+            },
+            // the files found are held by size now: fetch them with the rest, then the load runs
+            Then::Resume(p) => match error {
+                Some(e) => self.fail(*p, &e),
+                None => {
+                    let mut p = *p;
+                    p.needs.extend(p.unfetched());
+                    self.fetch_all(p);
+                }
             },
         }
     }

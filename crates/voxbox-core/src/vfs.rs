@@ -244,6 +244,10 @@ pub fn open(p: &Path) -> io::Result<Box<dyn Read + Send>> {
         Some(Held::Dir { .. }) => return Err(io::Error::other("a folder")),
         None => {}
     }
+    // no disk to fall back on (the browser): say so, rather than the platform's "not supported"
+    if MEMORY_ONLY.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not found (the page wasn't given this file)"));
+    }
     Ok(Box::new(std::fs::File::open(p)?))
 }
 

@@ -100,7 +100,18 @@ impl App {
         }
         // only the images: sidecars, `.img` halves and anything else chosen with them stay beside them in memory
         let (found, errors) = crate::files::expand_all(roots);
-        let images: Vec<PathBuf> = found.into_iter().filter(|f| crate::files::is_openable(f)).collect();
+        let mut images: Vec<PathBuf> = found.into_iter().filter(|f| crate::files::is_openable(f)).collect();
+        // the `.img` half of an Analyze pair named itself (a link to it), as the terminal opens a file it's given: kept,
+        // unless its `.hdr` is among them already (the two dropped together open once)
+        for root in roots.iter().map(|r| PathBuf::from(r.as_ref())) {
+            let name = root.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if (name.ends_with(".img") || name.ends_with(".img.gz")) && crate::vfs::is_file(&root) {
+                let hdr = crate::vol::nifti::resolve(&root).map(|(h, _)| h).ok();
+                if !images.contains(&root) && !hdr.is_some_and(|h| images.contains(&h)) {
+                    images.push(root);
+                }
+            }
+        }
         let Some(first) = images.first().cloned() else {
             let why = errors
                 .into_iter()

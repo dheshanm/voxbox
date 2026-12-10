@@ -18,8 +18,10 @@ A link to the page can say what to open, with the command line's options as its 
 `Y` (File → Copy link to this view) copies one for what the viewer shows, and the address bar follows the view
 (a moment after it stops changing; the address is replaced, so Back still leaves the page): the tab's URL can be
 copied, bookmarked or reloaded as it is. Files dropped on the page can't be linked
-to; files at `https://` URLs can, if their server allows CORS (the `.json`, `.bval`, `.bvec` beside them are found;
-there is no folder listing, so no BIDS inheritance). Served by
+to; files at `https://` URLs can, if their server allows CORS. The files an image needs beside it are found there
+too: the `.json`, `.bval` and `.bvec`, the other half of a `.hdr` / `.img` pair, and the data file(s) a `.nhdr` or
+`.mih` header names (looked for once the header is in). There is no folder listing, though: no BIDS inheritance, and a
+DICOM file opens on its own rather than with the rest of its series. Served by
 [voxbox-server](../voxbox-server/README.md), the page also opens, browses and links to the server's own files, by
 their paths there.
 

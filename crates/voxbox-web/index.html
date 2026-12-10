@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>voxbox: NIfTI / MRI viewer for the terminal and the browser</title>
   <!-- for search engines and link previews: the page itself is canvases, with no text for them to read -->
-  <meta name="description" content="voxbox is a fast, open-source NIfTI and FreeSurfer MGH viewer for brain MRI: orthogonal slices, zoom, overlays, segmentations, BIDS sidecars and multi-file QC, in the terminal over ssh or here in your browser. Files you drop are never uploaded.">
+  <meta name="description" content="voxbox is a fast, open-source NIfTI, MGH, NRRD, MRtrix and DICOM viewer for brain MRI: orthogonal slices, zoom, overlays, segmentations, BIDS sidecars and multi-file QC, in the terminal over ssh or here in your browser. Files you drop are never uploaded.">
   <link rel="canonical" href="https://dheshanm.github.io/voxbox/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="voxbox: NIfTI / MRI viewer for the terminal and the browser">
@@ -274,27 +274,51 @@
       return m ? m[1] : null;
     }
 
-    // A file at a URL: there's no listing, so it is looked for, with the sidecars and gradient tables beside it.
+    const unreachable = url => url + ": can't reach it (is it there, and does its server allow CORS?)";
+
+    // The other half of an Analyze pair, by name: `x.hdr` → `x.img` (or `.img.gz`, or upper case), and back.
+    function partners(name) {
+      const m = name.match(/^(.*)\.(hdr|img)(\.gz)?$/i);
+      if (!m) return [];
+      const other = m[2].toLowerCase() === "hdr" ? "img" : "hdr";
+      return [other, other.toUpperCase()].flatMap(e => [m[1] + "." + e, m[1] + "." + e + ".gz"]);
+    }
+
+    // A file at a URL: there's no listing, so it is looked for, with the sidecars and gradient tables beside it
+    // (and an Analyze pair's other half).
     async function probe(path) {
       const name = path.slice(path.lastIndexOf("/") + 1);
       const dir = path.slice(0, path.lastIndexOf("/"));
       if (name.includes(".")) {
         const size = await sizeAt(urlOf(path));
-        if (size === null) throw new Error(urlOf(path) + ": can't reach it (is it there, and does its server allow CORS?)");
+        if (size === null) throw new Error(unreachable(urlOf(path)));
         window.voxbox_add_listed(path, size);
         const s = stem(name);
-        if (s) {
-          await Promise.all([".json", ".bval", ".bvec"].map(async ext => {
-            const n = await sizeAt(urlOf(dir + "/" + s + ext));
-            if (n !== null) window.voxbox_add_listed(dir + "/" + s + ext, n);
-          }));
-        }
+        const beside = (s ? [".json", ".bval", ".bvec"].map(ext => s + ext) : []).concat(partners(name));
+        await Promise.all(beside.map(async n => {
+          const size = await sizeAt(urlOf(dir + "/" + n));
+          if (size !== null) window.voxbox_add_listed(dir + "/" + n, size);
+        }));
       }
       // the folders down to it: known as far as they can be
       for (let d = name.includes(".") ? dir : path; d.split("/").length > 2; d = d.slice(0, d.lastIndexOf("/"))) {
         window.voxbox_add_dir(d, true);
       }
     }
+
+    // Files beside a URL that a header names (a `.nhdr`'s or `.mih`'s data file), which no listing can show: held by
+    // size if they are there; answered `voxbox_listed(token, error)`, the error naming those that aren't.
+    window.voxbox_probe = async (token, paths) => {
+      await null; // answered later, never from inside the call
+      const missing = [];
+      await Promise.all([...paths].map(async path => {
+        const url = urlOf(path);
+        const size = url ? await sizeAt(url) : null;
+        if (size === null) missing.push(unreachable(url || path));
+        else window.voxbox_add_listed(path, size);
+      }));
+      window.voxbox_listed(token, missing.length ? missing.join("; ") : null);
+    };
 
     // `Y`: the link, to the clipboard (or to copy by hand where the page may not write it, over plain http).
     window.voxbox_copy = text => {

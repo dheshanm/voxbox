@@ -100,6 +100,8 @@ struct Pending {
     needs: Vec<PathBuf>,
     /// The files it asked the worker for.
     fetches: Vec<Fetch>,
+    /// Whether the page was asked already for the files its header names (`unknown`): asked once only.
+    probed: bool,
 }
 
 /// A file the worker is reading for a pending load.
@@ -133,6 +135,18 @@ impl Pending {
         }
         let files = voxbox_core::vol::files(&self.path);
         files.into_iter().filter(|f| !self.needs.contains(f) && vfs::is_lazy(f)).collect()
+    }
+
+    /// Files at a URL its (fetched) header names that nothing has told about: a `.nhdr`'s or `.mih`'s data file
+    /// beside a file opened by its URL, which has no folder listing. The page is asked whether they are there
+    /// (`Host::probe`), once.
+    fn unknown(&self) -> Vec<PathBuf> {
+        if self.probed || matches!(self.job, Job::Read) {
+            return Vec::new();
+        }
+        let at_url = |f: &PathBuf| vfs::URL_ROOTS.iter().any(|(root, _)| f.starts_with(root));
+        let files = voxbox_core::vol::files(&self.path);
+        files.into_iter().filter(|f| !self.needs.contains(f) && !vfs::is_file(f) && at_url(f)).collect()
     }
 }
 
@@ -501,7 +515,7 @@ impl Host {
         let mut needs: Vec<PathBuf> = voxbox_core::vol::files(&path);
         needs.extend(voxbox_core::vol::companions(&path));
         needs.extend(lut.filter(|t| vfs::is_file(t)));
-        self.fetch_all(Pending { job: Job::load(layer), path, id, read, needs, fetches: Vec::new() });
+        self.fetch_all(Pending { job: Job::load(layer), path, id, read, needs, fetches: Vec::new(), probed: false });
     }
 
     /// The picker chose a file it can't read yet (`App::want_read`): list its folder if it isn't, then read it.
@@ -529,6 +543,7 @@ impl Host {
             read,
             needs: vec![path],
             fetches: Vec::new(),
+            probed: false,
         });
     }
 
@@ -557,6 +572,13 @@ impl Host {
         let (ready, waiting): (Vec<Pending>, Vec<Pending>) =
             std::mem::take(&mut self.pending).into_iter().partition(Pending::ready);
         self.pending = waiting;
+        // a file at a URL only its (now fetched) header names, which the page hasn't looked for: ask it, then go on
+        let (unknown, ready): (Vec<Pending>, Vec<Pending>) = ready.into_iter().partition(|p| !p.unknown().is_empty());
+        for mut p in unknown {
+            let files = p.unknown();
+            p.probed = true;
+            self.probe(files, Then::Resume(Box::new(p)));
+        }
         // a file only its (now fetched) header names, as a `.nhdr` names its data file: fetch that too, then run
         let (more, ready): (Vec<Pending>, Vec<Pending>) = ready.into_iter().partition(|p| !p.unfetched().is_empty());
         for mut p in more {
