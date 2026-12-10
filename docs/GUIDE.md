@@ -146,8 +146,8 @@ and an About box with the version, how voxbox is drawing, and where to read more
   learn the keys. A tick marks settings that are on (crosshair, smoothing, an open panel, …); items that can't do
   anything right now (zoom out outside the zoom view, next file with one file, the sidecar without a `.json`) are
   greyed out.
-- In a terminal with images, a pane the open menu overlaps shows half blocks until it closes, marked
-  `low res while menu is open` (images are drawn over the text, and would hide the menu).
+- In a terminal with images, the panes keep their full-resolution images while a menu is open over them, as they
+  do under help and the About box.
 - `--no-menu` hides the bar and gives the image its row back; `M` still opens the menus, over the header line.
 
 | Key | Action |
@@ -605,8 +605,7 @@ a problem.
 | ![image renderer](screenshot.png) | ![half-block renderer](halfblocks.png) |
 
 A pane drawn in half blocks says so on its bottom edge, `half-blocks · low res`, so a coarse picture is not mistaken
-for the data. In a terminal with images, a pane an open menu overlaps shows half blocks until the menu closes (images
-are drawn over the text and would hide the menu); its note then reads `low res while menu is open`.
+for the data. With images, panes keep them under menus, help and the About box.
 
 **VS Code's terminal** needs two settings for images:
 

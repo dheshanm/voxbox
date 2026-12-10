@@ -1,6 +1,8 @@
 //! Terminal graphics protocols (kitty, sixel, iTerm2) through ratatui-image: asking the terminal what it can do,
 //! and encoding painted slices for it (`Term`, the terminal's `voxbox_core::render::gfx::TermOutput`).
 
+use std::sync::OnceLock;
+
 use image::{DynamicImage, RgbImage};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Rect, Size};
@@ -41,20 +43,112 @@ impl TermOutput for Term {
     }
 
     fn encode(&self, img: RgbImage, size: Size, in_place: bool) -> Option<Box<dyn TermImage>> {
-        protocol(&self.0, img, size, in_place).map(|p| Box::new(Encoded(p)) as Box<dyn TermImage>)
+        protocol(&self.0, img, size, in_place).map(|p| Box::new(Encoded::new(p)) as Box<dyn TermImage>)
     }
 }
 
-/// A slice encoded for the terminal.
-struct Encoded(Protocol);
+/// A slice encoded for the terminal, and for a kitty image the high byte of its id (`kitty_mend`), from the first
+/// time it was drawn.
+struct Encoded(Protocol, OnceLock<char>);
+
+impl Encoded {
+    fn new(p: Protocol) -> Self {
+        Encoded(p, OnceLock::new())
+    }
+}
 
 impl TermImage for Encoded {
     fn draw(&self, rect: Rect, buf: &mut Buffer) {
         if self.0.size() == Size::new(rect.width, rect.height) {
             Image::new(&self.0).render(rect, buf);
+            // the id's high byte, which kitty images carry only in their first column: taken now, before anything is
+            // drawn over them, as a menu over the image's whole left edge would leave none to take it from
+            if matches!(self.0, Protocol::Kitty(_))
+                && self.1.get().is_none()
+                && let Some(h) = buf.cell((rect.x, rect.y)).and_then(|c| kitty_marks(c.symbol()).nth(2))
+            {
+                let _ = self.1.set(h);
+            }
+        }
+    }
+
+    fn mend(&self, rect: Rect, buf: &mut Buffer) {
+        if let (Protocol::Kitty(_), Some(&high)) = (&self.0, self.1.get()) {
+            kitty_mend(rect, buf, high);
         }
     }
 }
+
+/// The character kitty draws an image's cells with (Unicode placeholders).
+const PLACEHOLDER: char = '\u{10EEEE}';
+
+/// The diacritics after a kitty placeholder: its row, its column and the high byte of the image's id, or fewer (none
+/// but in an image's first column).
+fn kitty_marks(symbol: &str) -> std::str::Chars<'_> {
+    symbol.split(PLACEHOLDER).nth(1).unwrap_or("").chars()
+}
+
+/// Kitty placeholders past text drawn over the image (a menu): placed again. ratatui-image gives only each row's
+/// first cell its row and column (as diacritics); kitty places each other cell one column right of the cell to its
+/// left. A cell whose left neighbour is that text has nothing to go by, so the terminal leaves it, and the rest of
+/// the row, empty. Such a cell gets its own row and column, and `high`, the high byte of the image's id.
+fn kitty_mend(rect: Rect, buf: &mut Buffer, high: char) {
+    let bare = PLACEHOLDER.to_string();
+    let is_placeholder =
+        |buf: &Buffer, x: u16, y: u16| buf.cell((x, y)).is_some_and(|c| c.symbol().contains(PLACEHOLDER));
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left() + 1..rect.right() {
+            if buf.cell((x, y)).is_none_or(|c| c.symbol() != bare) || is_placeholder(buf, x - 1, y) {
+                continue;
+            }
+            let symbol = format!("{PLACEHOLDER}{}{}{high}", diacritic(y - rect.y), diacritic(x - rect.x));
+            buf[(x, y)].set_symbol(&symbol);
+        }
+    }
+}
+
+/// Kitty's row and column diacritic for `n` (the first if past the table, as ratatui-image does).
+fn diacritic(n: u16) -> char {
+    *KITTY_DIACRITICS.get(usize::from(n)).unwrap_or(&KITTY_DIACRITICS[0])
+}
+
+/// Kitty's row and column diacritics, as ratatui-image has them (private there), from
+/// <https://sw.kovidgoyal.net/kitty/_downloads/1792bad15b12979994cd6ecc54c967a6/rowcolumn-diacritics.txt>.
+#[rustfmt::skip]
+const KITTY_DIACRITICS: [char; 297] = [
+    '\u{305}', '\u{30D}', '\u{30E}', '\u{310}', '\u{312}', '\u{33D}', '\u{33E}', '\u{33F}', '\u{346}', '\u{34A}',
+    '\u{34B}', '\u{34C}', '\u{350}', '\u{351}', '\u{352}', '\u{357}', '\u{35B}', '\u{363}', '\u{364}', '\u{365}',
+    '\u{366}', '\u{367}', '\u{368}', '\u{369}', '\u{36A}', '\u{36B}', '\u{36C}', '\u{36D}', '\u{36E}', '\u{36F}',
+    '\u{483}', '\u{484}', '\u{485}', '\u{486}', '\u{487}', '\u{592}', '\u{593}', '\u{594}', '\u{595}', '\u{597}',
+    '\u{598}', '\u{599}', '\u{59C}', '\u{59D}', '\u{59E}', '\u{59F}', '\u{5A0}', '\u{5A1}', '\u{5A8}', '\u{5A9}',
+    '\u{5AB}', '\u{5AC}', '\u{5AF}', '\u{5C4}', '\u{610}', '\u{611}', '\u{612}', '\u{613}', '\u{614}', '\u{615}',
+    '\u{616}', '\u{617}', '\u{657}', '\u{658}', '\u{659}', '\u{65A}', '\u{65B}', '\u{65D}', '\u{65E}', '\u{6D6}',
+    '\u{6D7}', '\u{6D8}', '\u{6D9}', '\u{6DA}', '\u{6DB}', '\u{6DC}', '\u{6DF}', '\u{6E0}', '\u{6E1}', '\u{6E2}',
+    '\u{6E4}', '\u{6E7}', '\u{6E8}', '\u{6EB}', '\u{6EC}', '\u{730}', '\u{732}', '\u{733}', '\u{735}', '\u{736}',
+    '\u{73A}', '\u{73D}', '\u{73F}', '\u{740}', '\u{741}', '\u{743}', '\u{745}', '\u{747}', '\u{749}', '\u{74A}',
+    '\u{7EB}', '\u{7EC}', '\u{7ED}', '\u{7EE}', '\u{7EF}', '\u{7F0}', '\u{7F1}', '\u{7F3}', '\u{816}', '\u{817}',
+    '\u{818}', '\u{819}', '\u{81B}', '\u{81C}', '\u{81D}', '\u{81E}', '\u{81F}', '\u{820}', '\u{821}', '\u{822}',
+    '\u{823}', '\u{825}', '\u{826}', '\u{827}', '\u{829}', '\u{82A}', '\u{82B}', '\u{82C}', '\u{82D}', '\u{951}',
+    '\u{953}', '\u{954}', '\u{F82}', '\u{F83}', '\u{F86}', '\u{F87}', '\u{135D}', '\u{135E}', '\u{135F}', '\u{17DD}',
+    '\u{193A}', '\u{1A17}', '\u{1A75}', '\u{1A76}', '\u{1A77}', '\u{1A78}', '\u{1A79}', '\u{1A7A}', '\u{1A7B}',
+    '\u{1A7C}', '\u{1B6B}', '\u{1B6D}', '\u{1B6E}', '\u{1B6F}', '\u{1B70}', '\u{1B71}', '\u{1B72}', '\u{1B73}',
+    '\u{1CD0}', '\u{1CD1}', '\u{1CD2}', '\u{1CDA}', '\u{1CDB}', '\u{1CE0}', '\u{1DC0}', '\u{1DC1}', '\u{1DC3}',
+    '\u{1DC4}', '\u{1DC5}', '\u{1DC6}', '\u{1DC7}', '\u{1DC8}', '\u{1DC9}', '\u{1DCB}', '\u{1DCC}', '\u{1DD1}',
+    '\u{1DD2}', '\u{1DD3}', '\u{1DD4}', '\u{1DD5}', '\u{1DD6}', '\u{1DD7}', '\u{1DD8}', '\u{1DD9}', '\u{1DDA}',
+    '\u{1DDB}', '\u{1DDC}', '\u{1DDD}', '\u{1DDE}', '\u{1DDF}', '\u{1DE0}', '\u{1DE1}', '\u{1DE2}', '\u{1DE3}',
+    '\u{1DE4}', '\u{1DE5}', '\u{1DE6}', '\u{1DFE}', '\u{20D0}', '\u{20D1}', '\u{20D4}', '\u{20D5}', '\u{20D6}',
+    '\u{20D7}', '\u{20DB}', '\u{20DC}', '\u{20E1}', '\u{20E7}', '\u{20E9}', '\u{20F0}', '\u{2CEF}', '\u{2CF0}',
+    '\u{2CF1}', '\u{2DE0}', '\u{2DE1}', '\u{2DE2}', '\u{2DE3}', '\u{2DE4}', '\u{2DE5}', '\u{2DE6}', '\u{2DE7}',
+    '\u{2DE8}', '\u{2DE9}', '\u{2DEA}', '\u{2DEB}', '\u{2DEC}', '\u{2DED}', '\u{2DEE}', '\u{2DEF}', '\u{2DF0}',
+    '\u{2DF1}', '\u{2DF2}', '\u{2DF3}', '\u{2DF4}', '\u{2DF5}', '\u{2DF6}', '\u{2DF7}', '\u{2DF8}', '\u{2DF9}',
+    '\u{2DFA}', '\u{2DFB}', '\u{2DFC}', '\u{2DFD}', '\u{2DFE}', '\u{2DFF}', '\u{A66F}', '\u{A67C}', '\u{A67D}',
+    '\u{A6F0}', '\u{A6F1}', '\u{A8E0}', '\u{A8E1}', '\u{A8E2}', '\u{A8E3}', '\u{A8E4}', '\u{A8E5}', '\u{A8E6}',
+    '\u{A8E7}', '\u{A8E8}', '\u{A8E9}', '\u{A8EA}', '\u{A8EB}', '\u{A8EC}', '\u{A8ED}', '\u{A8EE}', '\u{A8EF}',
+    '\u{A8F0}', '\u{A8F1}', '\u{AAB0}', '\u{AAB2}', '\u{AAB3}', '\u{AAB7}', '\u{AAB8}', '\u{AABE}', '\u{AABF}',
+    '\u{AAC1}', '\u{FE20}', '\u{FE21}', '\u{FE22}', '\u{FE23}', '\u{FE24}', '\u{FE25}', '\u{FE26}', '\u{10A0F}',
+    '\u{10A38}', '\u{1D185}', '\u{1D186}', '\u{1D187}', '\u{1D188}', '\u{1D189}', '\u{1D1AA}', '\u{1D1AB}', '\u{1D1AC}',
+    '\u{1D1AD}', '\u{1D242}', '\u{1D243}', '\u{1D244}',
+];
 
 /// What detection found, for `--detect` and the help screen.
 #[derive(Debug, Clone)]
@@ -413,6 +507,7 @@ pub fn osc52(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use image::Rgb;
+    use ratatui::widgets::Clear;
 
     use super::*;
 
@@ -469,5 +564,65 @@ mod tests {
         assert!(kitty_placeholders("ghostty 1.2.0"));
         assert!(!kitty_placeholders("xterm.js(5.6.0)"));
         assert!(!kitty_placeholders("WezTerm 20240203-110809-5046fc22"));
+    }
+
+    #[test]
+    fn kitty_placeholders_past_text_over_the_image_are_placed_again() {
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let fs = picker.font_size();
+        let size = Size::new(30, 40);
+        let img = RgbImage::new(u32::from(size.width * fs.width), u32::from(size.height * fs.height));
+        let image = Encoded::new(protocol(&picker, img, size, false).expect("a kitty image"));
+        let rect = Rect::new(2, 1, 30, 40);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 34, 42));
+        image.draw(rect, &mut buf);
+        let marks = |buf: &Buffer, x: u16, y: u16| -> Vec<char> {
+            buf[(x, y)].symbol().split(PLACEHOLDER).nth(1).map_or(Vec::new(), |m| m.chars().collect())
+        };
+        // the table is ratatui-image's: each row's first cell has its row, column 0 and the id's high byte
+        for y in rect.top()..rect.bottom() {
+            assert_eq!(marks(&buf, rect.x, y)[..2], [diacritic(y - rect.y), diacritic(0)]);
+        }
+        let high = marks(&buf, rect.x, rect.y)[2];
+        assert!(marks(&buf, rect.x + 1, rect.y).is_empty(), "the others go by the cell to their left");
+        let before = buf.clone();
+        // text over the middle of rows 3-7 (a menu): the cell past it on each row is placed by itself
+        let over = Rect::new(10, 3, 6, 5);
+        Clear.render(over, &mut buf);
+        image.mend(rect, &mut buf);
+        for y in over.top()..over.bottom() {
+            let x = over.right();
+            assert_eq!(marks(&buf, x, y), [diacritic(y - rect.y), diacritic(x - rect.x), high], "row {y}");
+            assert_eq!(buf[(x + 1, y)], before[(x + 1, y)], "and the next one goes by it");
+        }
+        // nothing else changes: the cells left of the text, and the rows it doesn't cross
+        for (x, y) in rect.positions().map(|p| (p.x, p.y)) {
+            if !over.contains((x, y).into()) && !(x == over.right() && (over.top()..over.bottom()).contains(&y)) {
+                assert_eq!(buf[(x, y)], before[(x, y)], "({x}, {y})");
+            }
+        }
+        // text over the image's whole left edge, every row of it (a menu over a pane): no first-column cell is left
+        // to carry the id's high byte, which the image kept when it was drawn
+        let edge = Rect::new(0, 0, 8, 42);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 34, 42));
+        image.draw(rect, &mut buf);
+        Clear.render(edge, &mut buf);
+        image.mend(rect, &mut buf);
+        for y in rect.top()..rect.bottom() {
+            let x = edge.right();
+            assert_eq!(marks(&buf, x, y), [diacritic(y - rect.y), diacritic(x - rect.x), high], "row {y}");
+        }
+        // only kitty images are mended
+        let mut iterm = Picker::halfblocks();
+        iterm.set_protocol_type(ProtocolType::Iterm2);
+        let img = RgbImage::new(u32::from(size.width * fs.width), u32::from(size.height * fs.height));
+        let other = Encoded::new(protocol(&iterm, img, size, false).unwrap());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 34, 42));
+        other.draw(rect, &mut buf);
+        Clear.render(over, &mut buf);
+        let drawn = buf.clone();
+        other.mend(rect, &mut buf);
+        assert_eq!(buf, drawn);
     }
 }

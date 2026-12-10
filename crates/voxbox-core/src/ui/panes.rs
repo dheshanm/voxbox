@@ -127,8 +127,6 @@ pub fn draw_arranged(f: &mut Frame, app: &App, vol: &Volume, arr: &Arrangement, 
         h.jump_mag = mag_hit;
     }
     if let Some(g) = app.graphics() {
-        // not under an open menu's box
-        super::menu::uncover(app, f.area(), &mut jobs);
         g.draw(f, &jobs);
     }
     if let Some(r) = arr.info.filter(|r| info && !covered(*r)) {
@@ -199,7 +197,7 @@ pub fn draw_view<'a>(
     let img =
         Img { pos: app.nav.cursor, crosshair: app.display.crosshair, letters: true, show, overview, slot, solo: None };
     let drawn = draw_image(f, app, vol, p, i, img, jump, jobs)?;
-    let gfx = view_gfx(f, app, i).is_some();
+    let gfx = app.graphics().is_some();
     letters(f, app, p, i);
     // diffusion files: the current gradient direction on the bottom edge (border text, so protocol images never
     // cover it), right-aligned, leaving the corners and a cell of border either side
@@ -224,7 +222,7 @@ pub fn draw_view<'a>(
     // not mistaken for the data
     if !gfx {
         let room = r.width.saturating_sub(4 + used) as usize;
-        if let Some(l) = low_res_note(app.graphics().is_some(), room) {
+        if let Some(l) = low_res_note(room) {
             buf.set_line(r.x + 2, r.bottom() - 1, &l, l.width() as u16);
         }
     }
@@ -271,13 +269,6 @@ pub fn letters(f: &mut Frame, app: &App, p: Plane, i: Rect) {
     }
 }
 
-/// The terminal images a view at `r` is drawn with, if any: terminal images are drawn over the text, so a view an
-/// open menu overlaps shows half blocks until it closes (canvas images let the menu show through: `Gfx::hides_text`).
-pub fn view_gfx<'a>(f: &Frame, app: &'a App, r: Rect) -> Option<&'a crate::render::gfx::Gfx> {
-    app.graphics()
-        .filter(|g| !g.hides_text() || !super::menu::drop_rect(app, f.area()).is_some_and(|d| d.intersects(r)))
-}
-
 /// What [`draw_image`] draws.
 #[derive(Debug, Clone, Copy)]
 pub struct Img {
@@ -319,7 +310,7 @@ pub fn draw_image<'a>(
         _ => img.show,
     };
     let jump = jump.map(|(j, role)| JumpMark { grid: j.grid, labels: role != Role::Outline });
-    let gfx = view_gfx(f, app, i);
+    let gfx = app.graphics();
     // image rect (cells), canvas (pixels) and pixel aspect
     let (rect, canvas, pa) = match gfx {
         Some(g) => {
@@ -408,13 +399,10 @@ pub fn draw_image<'a>(
     Some(Drawn { geom, frame, region })
 }
 
-/// The bottom-edge note of a view drawn in half blocks: only while a menu covers it (`menu`: the terminal shows
-/// images otherwise), or always (the terminal has no image support, or `g` turned it off). The longest that fits
-/// `width`; None if none does.
-pub fn low_res_note(menu: bool, width: usize) -> Option<Line<'static>> {
-    let texts: &[&str] =
-        if menu { &[" low res while menu is open ", " low res "] } else { &[" half-blocks · low res ", " low res "] };
-    texts
+/// The bottom-edge note of a view drawn in half blocks (the terminal has no image support, or `g` turned it off): the
+/// longest that fits `width`; None if none does.
+pub fn low_res_note(width: usize) -> Option<Line<'static>> {
+    [" half-blocks · low res ", " low res "]
         .iter()
         .find(|t| t.chars().count() <= width)
         .map(|t| Line::styled(t.to_string(), Style::new().fg(theme::warn())))

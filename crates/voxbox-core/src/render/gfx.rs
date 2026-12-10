@@ -5,16 +5,23 @@
 //! Where the images go: in a terminal, through a graphics protocol (kitty, sixel, iTerm2) the terminal app supplies
 //! (`Gfx::terminal`, a `TermOutput`), changed panes encoded in parallel; in a browser, onto canvases the host lays over
 //! the text grid (`Gfx::canvas`, `Gfx::take_placed`).
+//!
+//! Text over terminal images (a menu, a dialog): a terminal draws whatever it receives last, and ratatui writes the
+//! changed cells of a frame in reading order, so text over an image shows as long as it is written after the image.
+//! The image is sent from its first cell; `Gfx::settle` makes sure that whenever it is sent, the text over it is
+//! written again after it, and that text over that first cell doesn't keep the image from being sent at all.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use image::{Rgb, RgbImage};
 use ratatui::Frame;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Rect, Size};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
+use ratatui::text::Span;
 
 use super::Plane;
 use super::cmap::{Colormap, Window};
@@ -41,6 +48,10 @@ pub trait TermOutput: Sync {
 pub trait TermImage: Send {
     /// Draw into `rect` of the frame, if the image was made for a rectangle of that size (otherwise nothing).
     fn draw(&self, rect: Rect, buf: &mut Buffer);
+    /// Once the whole frame is drawn, with text drawn over some of the image's cells (a menu, a dialog): mend what
+    /// that broke in the cells left showing the image (kitty's placeholders find their place from the cell to their
+    /// left). Nothing by default.
+    fn mend(&self, _rect: Rect, _buf: &mut Buffer) {}
 }
 
 /// Everything that determines a slot's pixels; the cache key.
@@ -159,6 +170,61 @@ impl Placed {
     }
 }
 
+/// A terminal image the frame drew (`Gfx::draw`), for `Gfx::settle`: its slot and cells, its first cell as the image
+/// left it (the escape sequences that send it, from which the terminal draws it), and whether it was made again this
+/// frame (so it is sent again).
+struct Sent {
+    slot: usize,
+    rect: Rect,
+    anchor: ratatui::buffer::Cell,
+    fresh: bool,
+}
+
+/// What a terminal image's first cell held at the end of a frame, but for the image's own escape sequences: its
+/// rectangle, the cell drawn over it (if any) and its style. While this stays the same and the image isn't made again,
+/// the cell is not written again, so the image is not sent again either.
+type Anchor = (Rect, Option<ratatui::buffer::Cell>, Style);
+
+/// The escape sequences at the start of a terminal image's first cell: up to the last string terminator (ST, `ESC \`,
+/// or BEL), after which comes the cell's own text, if any (kitty's placeholder). Sixel, iTerm2 and kitty images, and
+/// all three through tmux, end their sequences so. None when there are none (a kitty image after it was sent once).
+fn escape_part(symbol: &str) -> Option<&str> {
+    let st = symbol.rfind("\x1b\\").map(|i| i + 2);
+    let bel = symbol.rfind('\x07').map(|i| i + 1);
+    st.max(bel).map(|end| &symbol[..end])
+}
+
+/// Something was drawn over the first cell of a terminal image, where the sequences that send the image were: put
+/// them back in front of it. The cursor is saved and restored round them (a sixel image moves it), so the cell's text
+/// still goes in the cell, after the image. Only over a one-column cell of plain text.
+fn carry(buf: &mut Buffer, at: (u16, u16), anchor: &str) {
+    let Some(esc) = escape_part(anchor) else { return };
+    let Some(c) = buf.cell_mut(at) else { return };
+    if c.diff_option != CellDiffOption::None || Span::raw(c.symbol()).width() != 1 {
+        return;
+    }
+    let symbol = format!("\x1b7{esc}\x1b8{}", c.symbol());
+    // one column, as the image's own first cell (the sequences are not text)
+    c.set_symbol(&symbol).set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+}
+
+/// The cells of plain text over a terminal image (the image's own cells are skipped or of a fixed width), but for its
+/// first cell: written whether they changed or not, after the image, so it doesn't cover them.
+fn write_over(buf: &mut Buffer, rect: Rect) {
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            if (x, y) == (rect.x, rect.y) {
+                continue;
+            }
+            if let Some(c) = buf.cell_mut((x, y))
+                && c.diff_option == CellDiffOption::None
+            {
+                c.set_diff_option(CellDiffOption::AlwaysUpdate);
+            }
+        }
+    }
+}
+
 /// A picture that isn't a slice (`Gfx::picture`), as last made: for this many cells at this cell size.
 struct Picture {
     cells: (u16, u16),
@@ -174,6 +240,10 @@ pub struct Gfx {
     pictures: RefCell<HashMap<usize, Picture>>,
     /// Canvas output: what `draw` put on screen since the host last took it.
     placed: RefCell<Vec<Placed>>,
+    /// Terminal output: the images drawn since the last `settle`.
+    sent: RefCell<Vec<Sent>>,
+    /// Terminal output: each image's first cell as the last frame left it (by slot).
+    anchors: RefCell<HashMap<usize, Anchor>>,
     versions: Cell<u64>,
 }
 
@@ -397,6 +467,8 @@ impl Gfx {
             cache: RefCell::new((0..SLOTS).map(|_| None).collect()),
             pictures: RefCell::new(HashMap::new()),
             placed: RefCell::new(Vec::new()),
+            sent: RefCell::new(Vec::new()),
+            anchors: RefCell::new(HashMap::new()),
             versions: Cell::new(0),
         }
     }
@@ -422,15 +494,6 @@ impl Gfx {
         match &self.out {
             Out::Term(t) => t.font(),
             Out::Canvas(f) => f.get(),
-        }
-    }
-
-    /// Whether images hide text drawn over them later in the frame. A terminal draws its images on top of the text, so
-    /// a view an open menu overlaps can't use them; a canvas host cuts the covered cells out (`Placed::covered`).
-    pub fn hides_text(&self) -> bool {
-        match &self.out {
-            Out::Term(_) => true,
-            Out::Canvas(_) => false,
         }
     }
 
@@ -536,6 +599,7 @@ impl Gfx {
                 })
                 .collect()
         };
+        let fresh: Vec<usize> = stale.iter().map(|(j, _)| j.slot).collect();
         if !stale.is_empty() {
             let encoded = self.encode_all(&stale);
             let mut cache = self.cache.borrow_mut();
@@ -549,7 +613,14 @@ impl Gfx {
         for j in jobs {
             let Some(Cached { out: Some(out), version, .. }) = &cache[j.slot] else { continue };
             match out {
-                Encoded::Term(image) => image.draw(j.rect, f.buffer_mut()),
+                Encoded::Term(image) => {
+                    let buf = f.buffer_mut();
+                    image.draw(j.rect, buf);
+                    if let Some(anchor) = buf.cell((j.rect.x, j.rect.y)) {
+                        let fresh = fresh.contains(&j.slot);
+                        self.sent.borrow_mut().push(Sent { slot: j.slot, rect: j.rect, anchor: anchor.clone(), fresh });
+                    }
+                }
                 Encoded::Image(image) => {
                     // the cells under the canvas: marked, so that whatever is drawn over them later in the frame (a
                     // dialog) can be told apart and cut out of the canvas (`Placed::covered`), as a terminal shows
@@ -564,6 +635,40 @@ impl Gfx {
                 }
             }
         }
+    }
+
+    /// Terminal output, once the whole frame is drawn: keep what was drawn over the images on top of them. Each image
+    /// mends its cells round that text (`TermImage::mend`). Text over an image's first cell carries the image's escape
+    /// sequences in front of it (else the image would never be sent), and when an image is sent this frame (made
+    /// again, or its first cell changed), the text over it is written again after it (a terminal draws what it
+    /// receives last). A canvas host does this itself (`Placed::covered`).
+    pub fn settle(&self, buf: &mut Buffer) {
+        if !matches!(self.out, Out::Term(_)) {
+            return;
+        }
+        let sent = std::mem::take(&mut *self.sent.borrow_mut());
+        let cache = self.cache.borrow();
+        for s in &sent {
+            if let Some(Some(Cached { out: Some(Encoded::Term(image)), .. })) = cache.get(s.slot) {
+                image.mend(s.rect, buf);
+            }
+        }
+        let mut last = self.anchors.borrow_mut();
+        let mut now = HashMap::with_capacity(sent.len());
+        for s in sent {
+            let at = (s.rect.x, s.rect.y);
+            let Some(cell) = buf.cell(at) else { continue };
+            let over = (cell.symbol() != s.anchor.symbol()).then(|| cell.clone());
+            let anchor: Anchor = (s.rect, over, cell.style());
+            if anchor.1.is_some() {
+                carry(buf, at, s.anchor.symbol());
+            }
+            if s.fresh || last.get(&s.slot) != Some(&anchor) {
+                write_over(buf, s.rect);
+            }
+            now.insert(s.slot, anchor);
+        }
+        *last = now;
     }
 
     fn encode_all(&self, stale: &[(&Job, bool)]) -> Vec<(usize, Key, Option<Encoded>)> {
@@ -619,5 +724,99 @@ mod tests {
         // and one letter written over its top left
         buf[(2, 1)].set_symbol("x");
         assert_eq!(placed.covered(&buf), vec![Rect::new(0, 0, 1, 1), Rect::new(4, 2, 4, 3)]);
+    }
+
+    #[test]
+    fn the_escape_part_of_an_images_first_cell() {
+        // iTerm2 (BEL), and through tmux (then ST)
+        let iterm = "\x1b[8X\x1b]1337;File=inline=1:AAAA\x07";
+        assert_eq!(escape_part(iterm), Some(iterm));
+        let tmux = "\x1bPtmux;\x1b\x1b]1337;File=inline=1:AAAA\x07\x1b\\";
+        assert_eq!(escape_part(tmux), Some(tmux));
+        // sixel (ST)
+        let sixel = "\x1bPq#0;2;0;0;0#0~~\x1b\\";
+        assert_eq!(escape_part(sixel), Some(sixel));
+        // kitty: the transmission, then the placeholder and its diacritics (the cell's own text)
+        let kitty = "\x1b_Gq=2,a=T,U=1;AAAA\x1b\\\u{10EEEE}\u{305}\u{305}";
+        assert_eq!(escape_part(kitty), Some("\x1b_Gq=2,a=T,U=1;AAAA\x1b\\"));
+        // kitty once sent, or plain text: nothing to carry
+        assert_eq!(escape_part("\u{10EEEE}\u{305}"), None);
+        assert_eq!(escape_part("x"), None);
+    }
+
+    /// A terminal output that encodes nothing: `settle` only looks at the buffer.
+    struct NoTerm;
+    impl TermOutput for NoTerm {
+        fn name(&self) -> &'static str {
+            "none"
+        }
+        fn font(&self) -> (u16, u16) {
+            (8, 16)
+        }
+        fn encode(&self, _: RgbImage, _: Size, _: bool) -> Option<Box<dyn TermImage>> {
+            None
+        }
+    }
+
+    /// An iTerm2-like image over `rect`: its escape sequence in the first cell, the others skipped.
+    fn image(buf: &mut Buffer, rect: Rect, data: &str) -> ratatui::buffer::Cell {
+        for y in rect.top()..rect.bottom() {
+            for x in rect.left()..rect.right() {
+                buf[(x, y)].set_diff_option(CellDiffOption::Skip);
+            }
+        }
+        let first = &mut buf[(rect.x, rect.y)];
+        first.set_symbol(data).set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+        first.clone()
+    }
+
+    #[test]
+    fn text_over_a_terminal_image_stays_on_top() {
+        let g = Gfx::terminal(Box::new(NoTerm));
+        let area = Rect::new(0, 0, 12, 8);
+        let rect = Rect::new(2, 1, 8, 6);
+        let data = "\x1b]1337;File=inline=1:AAAA\x07";
+        let frame = |fresh: bool, over: Option<Rect>| {
+            let mut buf = Buffer::empty(area);
+            let anchor = image(&mut buf, rect, data);
+            g.sent.borrow_mut().push(Sent { slot: 0, rect, anchor, fresh });
+            // a box drawn later, as a menu is: cleared, then text
+            if let Some(o) = over {
+                ratatui::widgets::Widget::render(ratatui::widgets::Clear, o, &mut buf);
+                for y in o.top()..o.bottom() {
+                    buf.set_string(o.x, y, "x".repeat(o.width as usize), Style::new());
+                }
+            }
+            g.settle(&mut buf);
+            buf
+        };
+        let forced = |buf: &Buffer| {
+            area.positions().filter(|&p| buf[p].diff_option == CellDiffOption::AlwaysUpdate).collect::<Vec<_>>()
+        };
+        // a new image with nothing over it: nothing to do
+        let buf = frame(true, None);
+        assert!(forced(&buf).is_empty());
+        assert_eq!(buf[(2, 1)].symbol(), data);
+        // a box over its lower right corner, reaching past it: its cells over the image are written again with it
+        let corner = Rect::new(6, 3, 5, 3);
+        let buf = frame(true, Some(corner));
+        let over: Vec<_> = rect.intersection(corner).positions().collect();
+        assert_eq!(forced(&buf), over, "the box's cells over the image, and no others");
+        assert!(
+            rect.positions().filter(|p| !over.contains(p)).skip(1).all(|p| buf[p].diff_option == CellDiffOption::Skip)
+        );
+        // the same again, the image not made again: nothing is sent, so nothing needs writing again
+        assert!(forced(&frame(false, Some(corner))).is_empty());
+        // a box over the image's first cell: the image is sent from inside the box's cell, then the box's text
+        let top_left = Rect::new(1, 0, 4, 3);
+        let buf = frame(false, Some(top_left));
+        let first = &buf[(2, 1)];
+        assert_eq!(first.symbol(), format!("\x1b7{data}\x1b8x"));
+        assert_eq!(first.diff_option, CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+        // the first cell changed, so the image is sent: the box's other cells over it are written after it
+        let over: Vec<_> = rect.intersection(top_left).positions().filter(|&p| p != (2, 1).into()).collect();
+        assert_eq!(forced(&buf), over);
+        // unchanged in the next frame: the first cell is the same, nothing is sent or written again
+        assert!(forced(&frame(false, Some(top_left))).is_empty());
     }
 }

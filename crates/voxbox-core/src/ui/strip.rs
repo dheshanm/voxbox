@@ -246,8 +246,6 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, s: &Strip) {
     }
     hide_key(f, app, s.rect);
     if let Some(g) = app.graphics() {
-        // not under an open menu's box
-        super::menu::uncover(app, f.area(), &mut jobs);
         g.draw(f, &jobs);
     }
 }

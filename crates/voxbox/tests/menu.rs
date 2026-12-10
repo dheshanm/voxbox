@@ -267,54 +267,232 @@ fn ticks_and_greyed_rows_follow_the_state() {
 }
 
 #[test]
-fn the_dropdown_keeps_terminal_images_out_of_its_box() {
+fn low_res_note_shortens_to_fit() {
+    use voxbox_core::ui::panes::low_res_note;
+    let text = |w| low_res_note(w).map(|l| l.to_string());
+    assert_eq!(text(80).as_deref(), Some(" half-blocks · low res "));
+    assert_eq!(text(12).as_deref(), Some(" low res "));
+    assert_eq!(text(5), None);
+}
+
+/// A viewer drawing with iTerm2 images (the protocol whose escape sequence sits in an image's first cell, the others
+/// skipped, as sixel's).
+fn app_with_images() -> App {
     let mut a = app();
     let mut picker = ratatui_image::picker::Picker::halfblocks();
     picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
     a.set_gfx(Some(voxbox::term::gfx(picker)), None);
-    let starts = |a: &App| {
-        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
-        term.draw(|f| voxbox_core::ui::draw(f, a)).unwrap();
-        let buf = term.backend().buffer();
-        (0..40u16)
-            .flat_map(|y| (0..120u16).map(move |x| (x, y)))
-            .filter(|&(x, y)| buf[(x, y)].symbol().contains("]1337;File="))
-            .count()
-    };
-    let before = starts(&a);
-    assert_eq!(before, 3, "one image per pane");
-    a.req.clear = false;
-    key(&mut a, KeyCode::Char('M'));
-    assert!(a.req.clear, "opening a menu sends the images again");
-    // the File menu covers the axial pane (top left): it shows half blocks while the menu is open, not an image
-    assert_eq!(starts(&a), 2);
-    let axial = frame(&a, 120, 40);
-    let below = axial.lines().nth(20).unwrap();
-    assert!(below.chars().take(30).filter(|c| *c == '▀').count() > 10, "the axial slice is still drawn\n{axial}");
-    // and says why it looks coarse; the panes that keep their images say nothing
-    assert_eq!(axial.matches("low res while menu is open").count(), 1, "{axial}");
-    assert!(!axial.contains("half-blocks · low res"), "{axial}");
-    a.req.clear = false;
-    key(&mut a, KeyCode::Esc);
-    assert!(a.req.clear, "closing it too");
-    assert_eq!(starts(&a), 3);
-    assert!(!frame(&a, 120, 40).contains("low res"), "full resolution again: no note");
+    a
+}
+
+/// Does `symbol` send an iTerm2 image?
+fn sends_image(symbol: &str) -> bool {
+    symbol.contains("]1337;File=")
+}
+
+/// The terminal images of a frame: the rectangle of each, from its first cell (the escape sequence) and the skipped
+/// cells right of and below it.
+fn image_rects(buf: &ratatui::buffer::Buffer) -> Vec<ratatui::layout::Rect> {
+    use ratatui::buffer::CellDiffOption;
+    let area = buf.area;
+    let skip = |x: u16, y: u16| buf.cell((x, y)).is_some_and(|c| c.diff_option == CellDiffOption::Skip);
+    let mut out = Vec::new();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if sends_image(buf[(x, y)].symbol()) {
+                let w = 1 + (x + 1..area.right()).take_while(|&xx| skip(xx, y)).count() as u16;
+                let h = 1 + (y + 1..area.bottom()).take_while(|&yy| skip(x, yy)).count() as u16;
+                out.push(ratatui::layout::Rect::new(x, y, w, h));
+            }
+        }
+    }
+    out
+}
+
+/// The images' rectangles as `a` draws them now, with nothing over them.
+fn images_of(a: &App, cols: u16, rows: u16) -> Vec<ratatui::layout::Rect> {
+    let mut term = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    image_rects(term.draw(|f| voxbox_core::ui::draw(f, a)).unwrap().buffer)
+}
+
+/// A cell over an image, and that image's first cell.
+type OverImage = ((u16, u16), (u16, u16));
+
+/// The cells of `over` that are over an image of `images`, each with that image's first cell.
+fn over_images(over: ratatui::layout::Rect, images: &[ratatui::layout::Rect]) -> Vec<OverImage> {
+    images
+        .iter()
+        .flat_map(|r| {
+            let o = r.intersection(over);
+            (o.top()..o.bottom())
+                .flat_map(move |y| (o.left()..o.right()).map(move |x| (x, y)))
+                .filter(move |&p| p != (r.x, r.y))
+                .map(move |p| (p, (r.x, r.y)))
+        })
+        .collect()
+}
+
+/// Every cell of a box over an image was written after that image, in the last frame: the image doesn't cover it.
+fn assert_on_top(term: &Terminal<Recording>, cells: &[OverImage]) {
+    let w = &term.backend().written;
+    let at = |p: (u16, u16)| w.iter().rposition(|(q, _)| *q == p);
+    for &(p, anchor) in cells {
+        let Some(sent) = at(anchor) else { continue };
+        assert!(sends_image(&w[sent].1), "the image's first cell sends it");
+        let text = at(p).unwrap_or_else(|| panic!("{p:?} over the image at {anchor:?}, sent again, was not written"));
+        assert!(text > sent, "{p:?} was written before the image at {anchor:?} that covers it");
+    }
 }
 
 #[test]
-fn low_res_note_says_why_and_shortens_to_fit() {
-    use voxbox_core::ui::panes::low_res_note;
-    let text = |menu, w| low_res_note(menu, w).map(|l| l.to_string());
-    assert_eq!(text(false, 80).as_deref(), Some(" half-blocks · low res "));
-    assert_eq!(text(true, 80).as_deref(), Some(" low res while menu is open "));
-    assert_eq!(text(true, 12).as_deref(), Some(" low res "));
-    assert_eq!(text(false, 5), None);
+fn panes_keep_their_terminal_images_under_an_open_menu() {
+    let mut a = app_with_images();
+    let starts = |a: &App| images_of(a, 120, 40).len();
+    assert_eq!(starts(&a), 3, "one image per pane");
+    a.req.clear = false;
+    key(&mut a, KeyCode::Char('M'));
+    // the box is drawn over the images on screen, as the About box is: nothing is sent again
+    assert!(!a.req.clear, "opening a menu leaves the images as they are");
+    let text = frame(&a, 120, 40);
+    assert!(text.contains("New layer") || text.contains("Open"), "the File menu is open\n{text}");
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    let done = term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
+    let sent = (0..40u16)
+        .flat_map(|y| (0..120u16).map(move |x| (x, y)))
+        .filter(|&p| sends_image(done.buffer[p].symbol()))
+        .count();
+    assert_eq!(sent, 3, "every pane still has its image, the one under the box too");
+    assert!(!text.contains("low res"), "and none says it is coarse\n{text}");
+    // going over to another menu sends them again round the new box, as does closing it
+    key(&mut a, KeyCode::Right);
+    assert!(a.req.clear, "another menu");
+    a.req.clear = false;
+    key(&mut a, KeyCode::Esc);
+    assert!(a.req.clear, "closing it");
+    assert_eq!(starts(&a), 3);
 }
 
-/// A test backend that remembers which cells a draw wrote.
+#[test]
+fn an_image_sent_again_under_an_open_menu_does_not_cover_it() {
+    // playback goes on while a menu is open: each new volume sends the images again, and the menu's cells over them
+    // must be written again after them (unchanged, they would otherwise not be written at all)
+    let mut a = app_with_images();
+    let images = images_of(&a, 120, 40);
+    let mut term = Terminal::new(Recording { inner: TestBackend::new(120, 40), written: Vec::new() }).unwrap();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    key(&mut a, KeyCode::Char('M'));
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    let drop = a.pointer.hits.borrow().menu_drop.expect("the menu's box");
+    let cells = over_images(drop, &images);
+    assert!(!cells.is_empty(), "the box is over an image");
+    // a frame with nothing new writes nothing over the images
+    term.backend_mut().written.clear();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    assert!(term.backend().written.iter().all(|(_, s)| !sends_image(s)), "nothing sent again");
+    assert!(term.backend().written.iter().all(|(p, _)| !cells.iter().any(|c| c.0 == *p)), "nor written over");
+    // the slices change under the open menu
+    a.nav.cursor[2] -= 1;
+    a.nav.cursor[1] -= 1;
+    a.nav.cursor[0] -= 1;
+    term.backend_mut().written.clear();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    assert_eq!(term.backend().written.iter().filter(|(_, s)| sends_image(s)).count(), 3, "every image sent again");
+    assert_on_top(&term, &cells);
+}
+
+#[test]
+fn an_image_sent_again_under_the_about_box_does_not_cover_it() {
+    let mut a = app_with_images();
+    let images = images_of(&a, 120, 40);
+    let mut term = Terminal::new(Recording { inner: TestBackend::new(120, 40), written: Vec::new() }).unwrap();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    a.act(Action::About);
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    // the About box: its top border carries the title "about"
+    let buf = term.backend().inner.buffer().clone();
+    let row = |y: u16| (0..120u16).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>();
+    let top = (0..40u16).find(|&y| row(y).contains("about")).expect("the About box");
+    let left = (0..120u16).find(|&x| buf[(x, top)].symbol() == "╭").unwrap();
+    let right = (left + 1..120).find(|&x| buf[(x, top)].symbol() == "╮").unwrap();
+    let bottom = (top + 1..40).find(|&y| buf[(left, y)].symbol() == "╰").unwrap();
+    let boxed = ratatui::layout::Rect::new(left, top, right - left + 1, bottom - top + 1);
+    let cells = over_images(boxed, &images);
+    assert!(!cells.is_empty(), "the box is over an image");
+    a.nav.cursor[2] -= 1;
+    a.nav.cursor[1] -= 1;
+    a.nav.cursor[0] -= 1;
+    term.backend_mut().written.clear();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    assert!(term.backend().written.iter().any(|(_, s)| sends_image(s)), "images sent again");
+    assert_on_top(&term, &cells);
+}
+
+#[test]
+fn a_menu_over_the_first_cell_of_an_image_still_lets_it_be_sent() {
+    // an image is sent from its first cell: a box over that cell carries the image's escape sequence in front of its
+    // own text, or the image would never be sent (here: after going over to that menu, which sends them all again)
+    let mut a = app_with_images();
+    let (cols, rows) = (120, 40);
+    let images = images_of(&a, cols, rows);
+    let mut term = Terminal::new(Recording { inner: TestBackend::new(cols, rows), written: Vec::new() }).unwrap();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    // a menu whose box is over an image's first cell
+    let found = (0..MENUS.len()).find_map(|m| {
+        a.open_menu(m);
+        voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+        let drop = a.pointer.hits.borrow().menu_drop?;
+        images.iter().find(|r| drop.contains((r.x, r.y).into())).map(|r| (m, *r))
+    });
+    let (m, image) = found.expect("a menu over an image's first cell");
+    // go over to it from another menu: everything is sent again
+    a.open_menu(m + 1);
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    a.open_menu(m);
+    assert!(a.req.clear);
+    term.backend_mut().written.clear();
+    voxbox_core::ui::frame(&mut term, &mut a).unwrap();
+    let w = &term.backend().written;
+    let (_, s) = w.iter().rfind(|(p, _)| *p == (image.x, image.y)).expect("the image's first cell is written");
+    assert!(s.starts_with("\x1b7") && sends_image(s), "it sends the image: {:?}", &s[..s.len().min(40)]);
+    let shown = s.rsplit("\x1b8").next().unwrap();
+    assert_eq!(shown, term.backend().inner.buffer()[(image.x, image.y)].symbol().rsplit("\x1b8").next().unwrap());
+    assert!(shown.chars().count() == 1 && !shown.starts_with('\x1b'), "then the box's own text: {shown:?}");
+    // and the rest of the box over that image after it
+    let drop = a.pointer.hits.borrow().menu_drop.unwrap();
+    assert_on_top(&term, &over_images(drop, &[image]));
+}
+
+#[test]
+fn kitty_images_show_past_a_menu_over_them() {
+    // kitty placeholders (Ghostty, kitty) go by the cell to their left: the first one past the menu's box gets its
+    // own row and column, or the rest of its row would be left empty
+    let mut a = app();
+    let mut picker = ratatui_image::picker::Picker::halfblocks();
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
+    a.set_gfx(Some(voxbox::term::gfx(picker)), None);
+    let placeholder = |s: &str| s.contains('\u{10EEEE}');
+    let marks = |s: &str| s.split('\u{10EEEE}').nth(1).map_or(0, |m| m.chars().count());
+    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
+    let nav = MENUS.iter().position(|(n, _)| *n == "Navigate").unwrap();
+    a.open_menu(nav);
+    let done = term.draw(|f| voxbox_core::ui::draw(f, &a)).unwrap();
+    let buf = done.buffer.clone();
+    let drop = a.pointer.hits.borrow().menu_drop.expect("the menu's box");
+    let past: Vec<u16> = (drop.top()..drop.bottom())
+        .filter(|&y| placeholder(buf[(drop.right(), y)].symbol()) && placeholder(buf[(drop.right() + 1, y)].symbol()))
+        .collect();
+    assert!(!past.is_empty(), "the box is inside an image's rows");
+    for y in past {
+        assert_eq!(marks(buf[(drop.right(), y)].symbol()), 3, "row {y}: placed by itself");
+        assert_eq!(marks(buf[(drop.right() + 1, y)].symbol()), 0, "row {y}: the next one goes by it");
+    }
+}
+
+/// A test backend that remembers which cells a draw wrote, in order, and what it wrote in them.
 struct Recording {
     inner: TestBackend,
-    written: std::collections::HashSet<(u16, u16)>,
+    written: Vec<((u16, u16), String)>,
 }
 
 impl ratatui::backend::Backend for Recording {
@@ -324,7 +502,7 @@ impl ratatui::backend::Backend for Recording {
         I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
     {
         let cells: Vec<_> = content.collect();
-        self.written.extend(cells.iter().map(|&(x, y, _)| (x, y)));
+        self.written.extend(cells.iter().map(|&(x, y, c)| ((x, y), c.symbol().to_string())));
         self.inner.draw(cells.into_iter())
     }
     fn hide_cursor(&mut self) -> Result<(), Self::Error> {
@@ -364,7 +542,7 @@ fn help_from_the_menu_is_not_covered_by_the_images_sent_again() {
     let mut picker = ratatui_image::picker::Picker::halfblocks();
     picker.set_protocol_type(ratatui_image::picker::ProtocolType::Iterm2);
     a.set_gfx(Some(voxbox::term::gfx(picker)), None);
-    let mut term = Terminal::new(Recording { inner: TestBackend::new(120, 40), written: Default::default() }).unwrap();
+    let mut term = Terminal::new(Recording { inner: TestBackend::new(120, 40), written: Vec::new() }).unwrap();
     voxbox_core::ui::frame(&mut term, &mut a).unwrap();
     let (x, y) = title(&a, "Help");
     click(&mut a, x, y);
@@ -385,7 +563,7 @@ fn help_from_the_menu_is_not_covered_by_the_images_sent_again() {
     let bottom = (top + 1..40).find(|&y| matches!(shown(left, y).as_str(), "└" | "╰")).unwrap();
     let missed: Vec<_> = (top..=bottom)
         .flat_map(|y| (left..=right).map(move |x| (x, y)))
-        .filter(|p| !term.backend().written.contains(p))
+        .filter(|p| !term.backend().written.iter().any(|(q, _)| q == p))
         .collect();
     assert!(missed.is_empty(), "cells of the help box not written: {missed:?}");
 }

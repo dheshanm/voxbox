@@ -4,11 +4,13 @@ use super::*;
 use crate::action::Item;
 
 impl App {
-    /// Open menu `top` (of `action::MENUS`) on its first row that can be picked. Images are sent again around the box.
+    /// Open menu `top` (of `action::MENUS`) on its first row that can be picked. Its box is drawn over the images, as
+    /// the About box is; going over to another menu sends the images again, so the cells the last box covered show
+    /// them again.
     pub fn open_menu(&mut self, top: usize) {
         let top = top % MENUS.len();
         let item = self.menu_step(top, None, 1).unwrap_or(0);
-        if self.panels.menu.is_none_or(|m| m.top != top) {
+        if self.panels.menu.is_some_and(|m| m.top != top) {
             self.req.clear = self.graphics().is_some();
         }
         self.panels.menu = Some(MenuOpen { top, item });

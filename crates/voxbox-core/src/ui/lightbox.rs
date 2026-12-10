@@ -106,10 +106,10 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
             f.render_widget(Paragraph::new(Line::styled(text, st)).centered(), label_r);
         }
     }
-    // some tiles in half blocks (no terminal images, or a menu over them): say so on the bottom edge
+    // tiles in half blocks (no terminal images): say so on the bottom edge
     if jobs.len() < tiles.len() {
         let room = body.width.saturating_sub(4) as usize;
-        if let Some(l) = low_res_note(app.graphics().is_some(), room) {
+        if let Some(l) = low_res_note(room) {
             f.buffer_mut().set_line(body.x + 2, body.bottom() - 1, &l, l.width() as u16);
         }
     }
@@ -125,8 +125,6 @@ pub fn draw(f: &mut Frame, app: &App, vol: &Volume, body: Rect, p: Plane) {
         h.lb_max_cols = lightbox::max_cols(inner.width, GAP, hi - lo + 1);
     }
     if let Some(gx) = app.graphics() {
-        // not under an open menu's box
-        super::menu::uncover(app, f.area(), &mut jobs);
         gx.draw(f, &jobs);
     }
 }

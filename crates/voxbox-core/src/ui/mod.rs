@@ -209,6 +209,10 @@ pub fn draw(f: &mut Frame, app: &App) {
         let area = f.area();
         f.buffer_mut().set_style(r.intersection(area), Style::new().add_modifier(Modifier::REVERSED));
     }
+    // last, with everything that can be over a terminal image drawn: keep it on top of the image
+    if let Some(g) = app.graphics() {
+        g.settle(f.buffer_mut());
+    }
 }
 
 /// The welcome screen, while no file is open: what voxbox is, how to open something, and where the keys and menus

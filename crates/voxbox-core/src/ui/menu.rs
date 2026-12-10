@@ -10,7 +10,6 @@ use ratatui::widgets::{Clear, Paragraph};
 use super::{panel, theme};
 use crate::action::{Action, Item, MENUS};
 use crate::app::App;
-use crate::render::gfx::Job;
 
 /// The app's name at the left of the bar, before the menus (it moves here from the header, which then describes only
 /// the open image).
@@ -54,13 +53,6 @@ fn widths(items: &[Item]) -> (u16, u16) {
             Item::Sep => None,
         })
         .fold((0, 0), |(l, k), (a, b)| (l.max(a), k.max(b)))
-}
-
-/// Drop the images a menu box covers: terminal images are drawn over the text, so they would hide it.
-pub fn uncover(app: &App, area: Rect, jobs: &mut Vec<Job>) {
-    if let Some(d) = drop_rect(app, area) {
-        jobs.retain(|j| !j.rect.intersects(d));
-    }
 }
 
 /// The highlighted row's colours, and an open title's.
