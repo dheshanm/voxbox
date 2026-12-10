@@ -145,26 +145,17 @@ async fn series(State(cfg): State<Shared>, headers: HeaderMap, Query(q): Query<R
     let c = cfg.clone();
     let path = q.path.clone();
     let r = tokio::task::spawn_blocking(move || -> Result<Vec<String>, share::Error> {
-        let (real, _) = c.fs.file(&path)?;
-        let Some(uid) = voxbox_core::vol::dicom::series_uid(&real) else { return Ok(vec![path]) };
+        c.fs.file(&path)?;
+        // the folder's listing finds its series (in parallel, remembered while the folder is unchanged)
         let (_, dirs, _) = c.fs.listings(&path, 0, false)?;
-        let mut files = Vec::new();
-        if let Some(d) = dirs.first() {
+        let name =
+            std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let found = dirs.first().and_then(|d| {
             let at = if d.path == "/" { "" } else { d.path.as_str() };
-            for e in d.entries.iter().filter(|e| !e.dir) {
-                let served = format!("{at}/{}", e.name);
-                let same =
-                    c.fs.file(&served)
-                        .is_ok_and(|(r, _)| voxbox_core::vol::dicom::series_uid(&r).as_ref() == Some(&uid));
-                if same || served == path {
-                    files.push(served);
-                }
-            }
-        }
-        if !files.contains(&path) {
-            files.push(path);
-        }
-        Ok(files)
+            let group = d.series.as_ref()?.iter().find(|g| g.files.contains(&name))?;
+            Some(group.files.iter().map(|f| format!("{at}/{f}")).collect::<Vec<_>>())
+        });
+        Ok(found.unwrap_or_else(|| vec![path]))
     })
     .await;
     match r {

@@ -245,6 +245,8 @@
           if (e.dir) window.voxbox_add_dir(at + "/" + e.name, false);
           else window.voxbox_add_listed(at + "/" + e.name, e.size);
         }
+        // its DICOM series, which the server read from the files' headers (the page would have to fetch them)
+        if (d.series) window.voxbox_set_dir_series(d.path, JSON.stringify(d.series));
         window.voxbox_add_dir(d.path, true);
       }
     }

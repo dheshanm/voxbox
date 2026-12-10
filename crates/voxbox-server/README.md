@@ -139,7 +139,7 @@ The web viewer uses these; all are `GET` and read-only.
 | Path | |
 |---|---|
 | `/api/v1/info` | `{version, mounts, roots, start}`: the page asks it to know a server is there |
-| `/api/v1/list?path=P&ancestors=N&recursive=1` | `{file, dirs: [{path, entries: [{name, dir, size}]}], truncated}`: the folder at `P` (or holding the file at `P`), `N` folders above it (default 6: voxbox looks that far for a dataset's sidecars), and with `recursive` all below it (up to 100 000 entries) |
+| `/api/v1/list?path=P&ancestors=N&recursive=1` | `{file, dirs: [{path, entries: [{name, dir, size}], series?}], truncated}`: the folder at `P` (or holding the file at `P`), `N` folders above it (default 6: voxbox looks that far for a dataset's sidecars), and with `recursive` all below it (up to 100 000 entries). The folder at `P` also has `series: [{number, description, files}]` if it holds DICOM files, so the viewer lists a row per series and opens one by its files |
 | `/api/v1/raw?path=P` | the file's bytes as stored: `.gz` stays compressed (the viewer decompresses it), with `Range` and `ETag` |
 | `/api/v1/series?path=P` | `{files}`: the files of the DICOM series `P` belongs to, among those in its folder (just `P` if it isn't DICOM), so the viewer fetches only those |
 | anything else | the web viewer |

@@ -141,4 +141,23 @@ async fn a_dicom_series_among_others_in_its_folder() {
     // not DICOM: just itself
     assert_eq!(files("/api/v1/series?path=/d/sub-01/anat/t1.nii.gz").await, ["/d/sub-01/anat/t1.nii.gz"]);
     assert_eq!(get(&app, "/api/v1/series?path=/etc/hosts", None).await.0, StatusCode::NOT_FOUND);
+
+    // the listing of the folder names its series (and only that folder's: not the folders above it)
+    let (s, _, body) = get(&app, "/api/v1/list?path=/d/scans/a.1.dcm&ancestors=2", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let dirs = v["dirs"].as_array().unwrap();
+    assert_eq!(dirs[0]["path"], "/d/scans");
+    let mut series: Vec<Vec<String>> = dirs[0]["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect())
+        .collect();
+    series.sort();
+    assert_eq!(series, [vec!["a.1.dcm", "a.2.dcm", "a.3.dcm"], vec!["b.1", "b.2"]]);
+    assert!(dirs[1..].iter().all(|d| d.get("series").is_none()), "{dirs:?}");
+    let (_, _, body) = get(&app, "/api/v1/list?path=/d/sub-01/anat", None).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["dirs"][0].get("series").is_none(), "no DICOM, no series");
 }

@@ -84,6 +84,18 @@ pub struct Entry {
 pub struct Listing {
     pub path: String,
     pub entries: Vec<Entry>,
+    /// The DICOM series among its files (only for the folder a listing names, and only if it has any): the
+    /// viewer's browser shows a row per series, and opens a series by these files without asking again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<Vec<SeriesInfo>>,
+}
+
+/// A DICOM series in a folder: its number (None without one), description and files (entry names).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SeriesInfo {
+    pub number: Option<i64>,
+    pub description: String,
+    pub files: Vec<String>,
 }
 
 /// What a path names.
@@ -296,6 +308,26 @@ impl Fs {
     /// Listings for the page: the folder at `path` (or the folder holding the file there) and up to `ancestors`
     /// folders above it, plus, with `recursive`, every folder below it (not through symlinked folders), until
     /// [`MAX_RECURSIVE`] entries. Also whether `path` is a file, and whether the recursive listing stopped early.
+    /// The DICOM series among the files of the folder `dir` (as links name it) holding `entries`; None if there are
+    /// none. Read from the start of each file's header, on several threads, and remembered while the folder is
+    /// unchanged (`vol::dicom::series_in`).
+    fn series_of(&self, dir: &str, entries: &[Entry]) -> Option<Vec<SeriesInfo>> {
+        let Ok(Place::Real(real)) = self.resolve(dir) else { return None };
+        let files: Vec<PathBuf> = entries.iter().filter(|e| !e.dir).map(|e| real.join(&e.name)).collect();
+        let groups = voxbox_core::vol::dicom::series_in(&real, &files);
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        (!groups.is_empty()).then(|| {
+            groups
+                .iter()
+                .map(|g| SeriesInfo {
+                    number: (g.number != i64::MAX).then_some(g.number),
+                    description: g.description.clone(),
+                    files: g.files.iter().map(name).collect(),
+                })
+                .collect()
+        })
+    }
+
     pub fn listings(&self, path: &str, ancestors: usize, recursive: bool) -> Result<(bool, Vec<Listing>, bool), Error> {
         let p = self.check(path)?;
         let is_file = matches!(self.resolve(path)?, Place::Real(r) if r.is_file());
@@ -325,7 +357,8 @@ impl Fs {
                     }
                 }
             }
-            out.push(Listing { path: name(&d), entries });
+            let series = if d == dir { self.series_of(&name(&d), &entries) } else { None };
+            out.push(Listing { path: name(&d), entries, series });
             if count >= MAX_RECURSIVE {
                 truncated = !queue.is_empty();
                 break;
@@ -334,7 +367,7 @@ impl Fs {
         // the folders above (those that can be listed)
         for a in dir.ancestors().skip(1).take(ancestors) {
             if let Ok(entries) = self.list(&name(a)) {
-                out.push(Listing { path: name(a), entries });
+                out.push(Listing { path: name(a), entries, series: None });
             }
         }
         Ok((is_file, out, truncated))

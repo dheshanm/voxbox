@@ -284,6 +284,10 @@ fn expose() -> Result<(), JsValue> {
             request_frame();
         },
     );
+    // a listed folder's DICOM series, as the server read them: `[{number, description, files: [names]}]`
+    let set_dir_series = Closure::<dyn FnMut(String, String)>::new(|dir: String, json: String| {
+        voxbox_core::vol::dicom::set_dir_series_json(Path::new(&dir), &json);
+    });
     // the server says which files `path`'s DICOM series is (newline-separated; empty: nobody could tell)
     let set_series = Closure::<dyn FnMut(String, String)>::new(|path: String, files: String| {
         let files = files.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
@@ -293,6 +297,8 @@ fn expose() -> Result<(), JsValue> {
     set("voxbox_add_dir", add_dir.as_ref())?;
     set("voxbox_listed", listed.as_ref())?;
     set("voxbox_set_series", set_series.as_ref())?;
+    set("voxbox_set_dir_series", set_dir_series.as_ref())?;
+    set_dir_series.forget();
     set("voxbox_start", start.as_ref())?;
     set_series.forget();
     add_listed.forget();
