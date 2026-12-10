@@ -1,4 +1,4 @@
-//! The menubar: drawing, keys (F10, arrows, Enter), the mouse, and that a menu row does what its key does whatever
+//! The menubar: drawing, keys (M, arrows, letters, Enter), the mouse, and that a menu row does what its key does whatever
 //! has the focus.
 
 use std::sync::Arc;
@@ -88,7 +88,7 @@ fn snapshot_menubar() {
 #[test]
 fn snapshot_file_menu_open() {
     let mut a = app();
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     insta::assert_snapshot!(frame(&a, 100, 24));
 }
 
@@ -99,8 +99,8 @@ fn no_menu_leaves_the_layout_as_it_was() {
     let text = frame(&a, 100, 24);
     assert!(text.lines().next().unwrap().starts_with(" voxbox "), "{text}");
     assert!(!text.contains(" File "), "{text}");
-    // F10 still opens the menus, the bar shown over the header while one is open
-    key(&mut a, KeyCode::F(10));
+    // M still opens the menus, the bar shown over the header while one is open
+    key(&mut a, KeyCode::Char('M'));
     let text = frame(&a, 100, 24);
     assert!(text.lines().next().unwrap().contains(" File  View "), "{text}");
     key(&mut a, KeyCode::Esc);
@@ -112,7 +112,7 @@ fn no_menu_leaves_the_layout_as_it_was() {
 fn keys_move_through_menus_and_skip_greyed_rows() {
     let mut a = app();
     frame(&a, 100, 24);
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     assert_eq!(a.panels.menu.unwrap().top, 0);
     assert_eq!(highlighted(&a), Action::Open);
     // one file: next / previous file are greyed out, so ↓ goes from Add layer to the snapshot
@@ -138,7 +138,7 @@ fn keys_move_through_menus_and_skip_greyed_rows() {
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Left);
     assert_eq!(MENUS[a.panels.menu.unwrap().top].0, "Help");
-    // other keys do nothing while a menu is open
+    // other keys do nothing while a menu is open (a letter only moves the highlight: see `letters_seek_rows`)
     let cursor = a.nav.cursor;
     key(&mut a, KeyCode::Char('q'));
     key(&mut a, KeyCode::Char('k'));
@@ -150,7 +150,7 @@ fn enter_picks_the_row_and_closes_the_menu() {
     let mut a = app();
     frame(&a, 100, 24);
     assert_eq!(a.display.cmap, Colormap::Gray);
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     key(&mut a, KeyCode::Right);
     key(&mut a, KeyCode::Right);
     assert_eq!(highlighted(&a), Action::NextCmap);
@@ -198,7 +198,7 @@ fn clicks_open_switch_pick_and_close() {
 fn a_click_outside_closes_the_menu_and_does_nothing_else() {
     let mut a = app();
     frame(&a, 100, 24);
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     frame(&a, 100, 24);
     let cursor = a.nav.cursor;
     let drop = a.pointer.hits.borrow().menu_drop.unwrap();
@@ -213,7 +213,7 @@ fn a_menu_row_works_whatever_has_the_focus() {
     // rows still do what they say
     let mut a = app();
     frame(&a, 140, 40);
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     key(&mut a, KeyCode::Right);
     key(&mut a, KeyCode::Right);
     frame(&a, 140, 40);
@@ -229,8 +229,8 @@ fn a_menu_row_works_whatever_has_the_focus() {
     click(&mut a, cx, cy);
     assert_eq!(a.display.cmap, Colormap::Gray.next());
     assert!(a.win_focused(), "the focus stays where it was");
-    // and F10 reaches the menus from there too
-    key(&mut a, KeyCode::F(10));
+    // and M reaches the menus from there too
+    key(&mut a, KeyCode::Char('M'));
     assert!(a.panels.menu.is_some());
     key(&mut a, KeyCode::Esc);
     assert!(a.win_focused());
@@ -284,7 +284,7 @@ fn the_dropdown_keeps_terminal_images_out_of_its_box() {
     let before = starts(&a);
     assert_eq!(before, 3, "one image per pane");
     a.req.clear = false;
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     assert!(a.req.clear, "opening a menu sends the images again");
     // the File menu covers the axial pane (top left): it shows half blocks while the menu is open, not an image
     assert_eq!(starts(&a), 2);
@@ -394,7 +394,7 @@ fn help_from_the_menu_is_not_covered_by_the_images_sent_again() {
 fn help_about_opens_a_box_that_any_key_or_click_closes() {
     let mut a = app();
     frame(&a, 100, 30);
-    key(&mut a, KeyCode::F(10));
+    key(&mut a, KeyCode::Char('M'));
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Down);
     assert_eq!(highlighted(&a), Action::About);
@@ -428,22 +428,91 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     assert_eq!(a.nav.cursor, cursor);
 }
 
+// ---- M, and letters in an open menu ----
+
+fn open_title(a: &App) -> &'static str {
+    MENUS[a.panels.menu.expect("a menu is open").top].0
+}
+
+#[test]
+fn m_opens_and_closes_the_menus_and_nothing_else_does() {
+    let mut a = app();
+    frame(&a, 100, 24);
+    key(&mut a, KeyCode::Char('M'));
+    assert_eq!(open_title(&a), "File");
+    // M again closes them, as Esc does
+    key(&mut a, KeyCode::Char('M'));
+    assert!(a.panels.menu.is_none() && !a.req.quit);
+    // one key for the menus on every platform: not F10, not Alt and a title's letter (Alt-c is still `c`)
+    key(&mut a, KeyCode::F(10));
+    a.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
+    assert!(a.panels.menu.is_none());
+    a.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT));
+    assert!(a.panels.menu.is_none());
+    assert_eq!(a.display.cmap, Colormap::Gray.next());
+}
+
+#[test]
+fn letters_seek_rows() {
+    let mut a = app();
+    frame(&a, 100, 24);
+    key(&mut a, KeyCode::Char('M'));
+    key(&mut a, KeyCode::Right);
+    assert_eq!(open_title(&a), "View");
+    assert_eq!(highlighted(&a), Action::Zoom);
+    // a letter goes to the next row that starts with it, wrapping, and skips greyed rows (zoom out / fit / centre
+    // outside the zoom view)
+    key(&mut a, KeyCode::Char('z'));
+    assert_eq!(highlighted(&a), Action::ZoomIn);
+    key(&mut a, KeyCode::Char('z'));
+    assert_eq!(highlighted(&a), Action::Zoom);
+    key(&mut a, KeyCode::Char('r'));
+    assert_eq!(highlighted(&a), Action::Radiological);
+    // a letter only highlights: nothing is done until Enter
+    assert!(!a.display.radiological && a.panels.menu.is_some());
+    key(&mut a, KeyCode::Enter);
+    assert!(a.display.radiological && a.panels.menu.is_none());
+    // q in a menu with a Quit row highlights it, and doesn't quit
+    key(&mut a, KeyCode::Char('M'));
+    key(&mut a, KeyCode::Char('q'));
+    assert_eq!(highlighted(&a), Action::Quit);
+    assert!(!a.req.quit);
+    // a letter no row starts with leaves the highlight where it is
+    key(&mut a, KeyCode::Char('j'));
+    assert_eq!(highlighted(&a), Action::Quit);
+}
+
+#[test]
+fn the_bar_says_m() {
+    let mut a = app();
+    let text = frame(&a, 100, 24);
+    assert!(text.lines().next().unwrap().ends_with("│ M menu"), "{text}");
+    key(&mut a, KeyCode::Char('M'));
+    assert!(frame(&a, 100, 24).lines().next().unwrap().contains("letter Enter"));
+}
+
 // ---- menus over the picker ----
 
 #[test]
 fn the_menus_open_over_the_picker() {
     let mut a = app();
     a.open_picker(voxbox_core::app::Purpose::Open);
-    // F10 opens the menus, and Esc goes back to the picker as it was
+    // the picker is a text field: M is typed into it, and F10 does nothing
+    key(&mut a, KeyCode::Char('x'));
+    key(&mut a, KeyCode::Char('M'));
     key(&mut a, KeyCode::F(10));
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "xM");
+    assert!(a.panels.menu.is_none());
+    // the menus open with a click on a title, drawn over the picker; Esc goes back to the picker as it was
+    frame(&a, 120, 40);
+    let (x, y) = title(&a, "File");
+    click(&mut a, x, y);
     assert!(a.panels.menu.is_some() && a.files.picker.is_some());
     let text = frame(&a, 120, 40);
     assert!(text.contains("Open…"), "the dropdown is drawn over the picker:\n{text}");
     key(&mut a, KeyCode::Esc);
     assert!(a.panels.menu.is_none() && a.files.picker.is_some());
-    // keys still go to the picker
-    key(&mut a, KeyCode::Char('x'));
-    assert_eq!(a.files.picker.as_ref().unwrap().query, "x");
+    assert_eq!(a.files.picker.as_ref().unwrap().query, "xM");
     // a click on a title opens its menu; a row does what it does (Help → About, over the picker)
     frame(&a, 120, 40);
     let (x, y) = title(&a, "Help");
@@ -464,14 +533,17 @@ fn the_welcome_screen_has_the_menus_and_its_keys_are_buttons() {
     a.panels.show_menu = true;
     let text = frame(&a, 120, 40);
     // (the box's choices are spaced `key  words`; the footer's hints `key words`)
-    assert!(text.contains("o  open a file") && text.contains("F10  menus") && text.contains("q  quit"), "{text}");
+    assert!(text.contains("o  open a file") && text.contains("M  menus") && text.contains("q  quit"), "{text}");
     assert!(!text.contains("drop them"), "the terminal can't take dropped files");
     assert!(text.contains("▄▄▀▀▄▄        voxbox"), "the mark is left of the name\n{text}");
-    // F10 in the box is a button
-    let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("F10  menus")).unwrap();
-    let x = line[..line.find("F10  menus").unwrap()].chars().count() as u16;
+    // M in the box is a button, and so is its word
+    let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains("M  menus")).unwrap();
+    let x = line[..line.find("M  menus").unwrap()].chars().count() as u16;
     click(&mut a, x, y as u16);
-    assert!(a.panels.menu.is_some(), "the F10 button opens the menus");
+    assert!(a.panels.menu.is_some(), "the M button opens the menus");
+    key(&mut a, KeyCode::Esc);
+    click(&mut a, x + 4, y as u16);
+    assert!(a.panels.menu.is_some(), "the word opens them too");
     key(&mut a, KeyCode::Esc);
     // the browser's: dropping, nothing uploaded, no quit
     a.host.device_files = true;

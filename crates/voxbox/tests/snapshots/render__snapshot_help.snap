@@ -28,7 +28,7 @@ expression: "frame(&a, 100, 30)"
 ┃▀│ Esc Backspace  back to the previous view                Esc  close the panel                 │ │
 ┃▀│  double-click  zoom view on / off                                                            │ │
 ┃▀│    + -  wheel  zoom in / out                           S  Y  save as PNG · copy a link to it │ │
-┃ │  drag ⇧arrows  pan                                   ?  F10  this help · menus               │ │
+┃ │  drag ⇧arrows  pan                                     ?  M  this help · menus               │ │
 ┃ │ drawing with half blocks (no terminal image support detected)                                │ │
 ┗━│ ↑↓ PgUp PgDn wheel scroll · any other key or a click closes                                  │─╯
  v╰────────────────────────────────────────────────────────────────────────────────────── ↓ more ╯t

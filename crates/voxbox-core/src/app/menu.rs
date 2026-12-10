@@ -1,6 +1,7 @@
 //! The menubar and its menus, from the keyboard and the mouse.
 
 use super::*;
+use crate::action::Item;
 
 impl App {
     /// Open menu `top` (of `action::MENUS`) on its first row that can be picked. Images are sent again around the box.
@@ -47,11 +48,23 @@ impl App {
         self.act(a);
     }
 
-    /// Keys while a menu is open: arrows move, Enter / Space picks, Esc / F10 closes; other keys do nothing.
+    /// The next row of menu `top` after `from` that can be picked and whose label starts with `c` (case ignored),
+    /// wrapping around: pressing the letter again goes on to the next such row.
+    fn menu_seek(&self, top: usize, from: usize, c: char) -> Option<usize> {
+        let items = MENUS[top].1;
+        let n = items.len();
+        (1..=n).map(|s| (from + s) % n).find(|&i| match items[i] {
+            Item::Act(label, a) => label.chars().next().is_some_and(|f| f.eq_ignore_ascii_case(&c)) && self.enabled(a),
+            Item::Sep => false,
+        })
+    }
+
+    /// Keys while a menu is open: arrows move, a letter goes to the next row that starts with it, Enter / Space picks,
+    /// Esc / `M` closes; other keys do nothing. A letter only highlights, so a stray `q` can't quit.
     pub(super) fn menu_key(&mut self, k: KeyEvent) {
         let Some(m) = self.panels.menu else { return };
         match k.code {
-            KeyCode::Esc | KeyCode::F(10) => self.close_menu(),
+            KeyCode::Esc | KeyCode::Char('M') => self.close_menu(),
             KeyCode::Left => self.open_menu(m.top + MENUS.len() - 1),
             KeyCode::Right => self.open_menu(m.top + 1),
             KeyCode::Up | KeyCode::Down => {
@@ -61,6 +74,11 @@ impl App {
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => self.menu_pick(m.item),
+            KeyCode::Char(c) if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                if let Some(item) = self.menu_seek(m.top, m.item, c) {
+                    self.panels.menu = Some(MenuOpen { item, ..m });
+                }
+            }
             _ => {}
         }
     }

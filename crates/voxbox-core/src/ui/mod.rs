@@ -196,7 +196,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         about(f, app, f.area());
     }
     if app.panels.menu.is_some() {
-        // without the menubar row (`--no-menu`), F10 shows the bar over the header while a menu is open
+        // without the menubar row (`--no-menu`), `M` shows the bar over the header while a menu is open
         if !app.panels.show_menu {
             menu::bar(f, app, head);
         }
@@ -221,7 +221,7 @@ fn welcome(f: &mut Frame, app: &App, body: Rect) {
     let mut rows: Vec<Vec<(&str, &str)>> = Vec::new();
     rows.push(vec![("o", if browser { "  open files or a folder" } else { "  open a file" })]);
     let open_note = browser.then_some("     or drop them anywhere on this page");
-    rows.push(vec![("?", "  keys    "), ("F10", "  menus")]);
+    rows.push(vec![("?", "  keys    "), ("M", "  menus")]);
     if !browser {
         rows.push(vec![("q", "  quit")]);
     }
@@ -811,7 +811,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "",
         &[
             ("S  Y", "save as PNG · copy a link to it"),
-            ("?  F10", "this help · menus"),
+            ("?  M", "this help · menus"),
             ("Ctrl-L", "redraw the screen"),
             ("q  Ctrl-C", "quit"),
         ],
@@ -843,7 +843,7 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
             .push(Line::from(vec![Span::raw(" ".repeat(11)), Span::styled(n.clone(), Style::new().fg(theme::warn()))]));
     }
     lines.extend([
-        row("keys", "? in the viewer, or the menus (F10)".into()),
+        row("keys", "? in the viewer, or the menus (M)".into()),
         row("guide", "man voxbox · docs/GUIDE.md".into()),
         row("terminal", "voxbox --detect (what it supports, how to get images)".into()),
         row("source", env!("CARGO_PKG_REPOSITORY").into()),

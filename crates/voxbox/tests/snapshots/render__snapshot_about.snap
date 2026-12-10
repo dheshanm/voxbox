@@ -1,5 +1,5 @@
 ---
-source: crates/voxbox/tests/render.rs
+source: tests/render.rs
 expression: text
 ---
  voxbox phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 … 919 nearest │ half-blocks
@@ -16,7 +16,7 @@ expression: text
 ┃▀▀│  ▄▄▀▀▀▀▀▀▀▀▀▀▄▄    Terminal viewer for neuroimaging volumes                                 │▀│
 ┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                                            │▀│
 ┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀     display  drawing with half blocks (no terminal image support detected) │▀│
-┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀        keys  ? in the viewer, or the menus (F10)                           │▀│
+┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀        keys  ? in the viewer, or the menus (M)                             │▀│
 ┃L▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       guide  man voxbox · docs/GUIDE.md                                    │A│
 ┃▀▀│  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀     terminal  voxbox --detect (what it supports, how to get images)         │▀│
 ┃▀▀│      ▀▀▀▀▀▀           source  https://github.com/dheshanm/voxbox                            │▀│

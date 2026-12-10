@@ -293,7 +293,10 @@ fn help_that_fits_does_not_scroll() {
     let mut a = app(1);
     press(&mut a, "?");
     let text = frame(&a, 160, 60);
-    assert!(!text.contains("↓ more") && !text.contains("↑ more") && text.contains("click a key in the footer"), "{text}");
+    assert!(
+        !text.contains("↓ more") && !text.contains("↑ more") && text.contains("click a key in the footer"),
+        "{text}"
+    );
     press(&mut a, "End");
     assert_eq!(a.panels.help_scroll, 0);
     assert!(a.panels.show_help);

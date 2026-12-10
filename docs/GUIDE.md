@@ -122,15 +122,17 @@ version, how voxbox is drawing, and where to read more).
 
 - Click a title to open its menu; with one open, moving the pointer over another title opens that one instead.
   Click an item to do it, or anywhere else to close the menu.
-- `F10` opens the menus from the keyboard, whatever has the focus: `←` `→` switch menus, `↑` `↓` move, `Enter` picks,
-  `Esc` (or `F10`) closes.
+- From the keyboard, `M` opens the menus, whatever has the focus: `←` `→` switch menus, `↑` `↓` move, a letter goes
+  to the next item that starts with it (press it again for the one after), `Enter` picks, and `Esc` (or `M`)
+  closes. A letter only highlights an item, so `q` in the File menu goes to Quit without quitting. `M` is the same
+  key in every terminal and in the browser. In the file picker `M` is typed into the filter: click a title there.
 - Each item shows its key on the right: a menu item and its key do exactly the same thing, so the menus are a way to
   learn the keys. A tick marks settings that are on (crosshair, smoothing, an open panel, …); items that can't do
   anything right now (zoom out outside the zoom view, next file with one file, the sidecar without a `.json`) are
   greyed out.
 - In a terminal with images, a pane the open menu overlaps shows half blocks until it closes, marked
   `low res while menu is open` (images are drawn over the text, and would hide the menu).
-- `--no-menu` hides the bar and gives the image its row back; `F10` still opens the menus, over the header line.
+- `--no-menu` hides the bar and gives the image its row back; `M` still opens the menus, over the header line.
 
 | Key | Action |
 |---|---|
@@ -165,7 +167,7 @@ version, how voxbox is drawing, and where to read more).
 | `g` | images ↔ half blocks |
 | `s` | crisp voxels (default) ↔ bilinear interpolation |
 | `S` | save what the active pane shows as a PNG, at 1024+ px (in zoom view: the part on screen); see [Snapshots](#snapshots) |
-| `F10` | menus (see [Menus](#menus)) |
+| `M` | menus (see [Menus](#menus)) |
 | `a` | add a layer (the file picker; also in the layers panel) |
 | `?` | help (on a small terminal, `↑` `↓` `PgUp` `PgDn` `Home` `End` or the wheel scroll it; any other key closes it) |
 | `Ctrl-L` | redraw the whole screen (if the terminal ever shows leftovers) |

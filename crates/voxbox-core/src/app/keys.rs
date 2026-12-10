@@ -22,17 +22,14 @@ impl App {
             self.jump_key(k, web_time::Instant::now());
             return;
         }
-        // a menu opened over the picker has the keys until it closes; F10 opens the menus over the picker too
+        // a menu opened over the picker (by a click on its title) has the keys until it closes
         if self.panels.menu.is_some() {
             self.menu_key(k);
             return;
         }
         if self.files.picker.is_some() && !self.panels.show_help && !self.panels.show_about {
-            if k.code == KeyCode::F(10) {
-                self.open_menu(0);
-            } else {
-                self.picker_key(k);
-            }
+            // the picker is a text field, where `M` is typed: its menus open with a click
+            self.picker_key(k);
             return;
         }
         if self.panels.show_help && !self.panels.show_about {
@@ -61,9 +58,9 @@ impl App {
             }
             return;
         }
-        // F10: the menus, whatever has the focus
-        if k.code == KeyCode::F(10) {
-            self.open_menu(0);
+        // M: the menus, whatever has the focus (before the panels' keys)
+        if k.code == KeyCode::Char('M') {
+            self.act(Action::Menus);
             return;
         }
         if self.win_focused() {
@@ -194,7 +191,7 @@ impl App {
         }
         let vol = self.vol.is_some();
         match a {
-            Open | Quit | Keys | About => true,
+            Open | Quit | Keys | About | Menus => true,
             NextFile => self.files.want.unwrap_or(self.files.idx) + 1 < self.files.list.len(),
             PrevFile => self.files.list.len() > 1 && self.files.want.unwrap_or(self.files.idx) > 0,
             HidePane => vol && self.nav.visible.iter().filter(|v| **v).count() > 1,
@@ -379,6 +376,7 @@ impl App {
                 self.panels.help_scroll = 0;
             }
             About => self.panels.show_about = true,
+            Menus => self.open_menu(0),
         }
     }
 }

@@ -175,7 +175,7 @@ pub struct Panels {
     pub show_strip: bool,
     /// A short message in the footer (a saved snapshot), until it expires.
     pub flash: Option<Flash>,
-    /// The menubar row above the header (`--no-menu` turns it off; F10 still opens the menus, over the header).
+    /// The menubar row above the header (`--no-menu` turns it off; `M` still opens the menus, over the header).
     pub show_menu: bool,
     /// The open menu, if any.
     pub menu: Option<MenuOpen>,

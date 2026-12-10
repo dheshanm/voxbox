@@ -115,7 +115,7 @@ pub struct Args {
     #[arg(long)]
     pub no_mouse: bool,
 
-    /// Hide the menubar (File, View, …) on the top row; F10 still opens the menus.
+    /// Hide the menubar (File, View, …) on the top row; M still opens the menus.
     #[arg(long)]
     pub no_menu: bool,
 

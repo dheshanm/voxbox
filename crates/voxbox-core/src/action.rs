@@ -62,6 +62,8 @@ pub enum Action {
     // Help
     Keys,
     About,
+    /// Open the menus (`M`; not a row of its own: the menus are open by then).
+    Menus,
 }
 
 impl Action {
@@ -118,6 +120,7 @@ impl Action {
             ToggleLayers => "V",
             Keys => "?",
             About => "",
+            Menus => "M",
         }
     }
 
@@ -130,6 +133,7 @@ impl Action {
             KeyCode::Char(c) => match c {
                 'q' => Quit,
                 '?' => Keys,
+                'M' => Menus,
                 'o' => Open,
                 'a' => AddLayer,
                 ':' => GoTo,
