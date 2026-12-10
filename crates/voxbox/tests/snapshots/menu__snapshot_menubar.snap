@@ -2,7 +2,7 @@
 source: tests/menu.rs
 expression: "frame(&a, 100, 24)"
 ---
- voxbox  File  View  Display  Navigate  Panels  Help                           half-blocks │ M menu
+ voxbox  File  View  Display  Layer  Navigate  Panels  Help                    half-blocks │ M menu
  phantom.nii │ 24×28×26 │ 6×7×6.5 mm │ int16 │ LAS→RAS │ gray 0 ████████ 919 nearest
 ┏ 1 Axial · Superior · 14/26 ━━━┓╭ 2 Coronal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
 ┃  ▀▀▀▀▀▀▀▀▀▀▀▀▀A▀▀▀▀▀▀▀▀▀▀▀▀▀  ┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀S▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││               S               │

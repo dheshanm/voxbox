@@ -208,6 +208,8 @@ impl App {
             Backward => self.playback.run.is_some() && self.playback.fps > -play_max(),
             Sidecar => self.vol.as_ref().is_some_and(|v| v.sidecar.is_some()),
             ToggleLayers | LayerStrip => vol && !self.stack.layers.is_empty(),
+            LayerSelectPrev | LayerSelectNext | OpacityUp | OpacityDown | LayerOutline | LayerLut | LayerFollow
+            | LayerRaise | LayerLower | LayerPromote | LayerRemove => vol && self.layer_enabled(a),
             _ => vol,
         }
     }
@@ -231,6 +233,7 @@ impl App {
             LayersPanel => self.panels.meta == Some(Meta::Layers),
             ToggleSelected => self.selected().map_or(self.stack.layers.base().visible, |l| l.visible),
             ToggleLayers => self.stack.layers.list().iter().any(|l| l.visible),
+            LayerOutline | LayerFollow => self.layer_checked(a),
             _ => return None,
         })
     }
@@ -371,6 +374,17 @@ impl App {
             // the selected image (the base too); V: every layer over it
             ToggleSelected => self.toggle_selected(),
             ToggleLayers => self.toggle_visible(None),
+            LayerSelectPrev => self.layer_select(-1),
+            LayerSelectNext => self.layer_select(1),
+            OpacityUp => self.layer_opacity(0.1),
+            OpacityDown => self.layer_opacity(-0.1),
+            LayerOutline => self.layer_outline(),
+            LayerLut => self.layer_lut(),
+            LayerFollow => self.layer_follow(),
+            LayerRaise => self.layer_shift(false),
+            LayerLower => self.layer_shift(true),
+            LayerPromote => self.layer_promote(),
+            LayerRemove => self.layer_remove(),
             Keys => {
                 self.panels.show_help = true;
                 self.panels.help_scroll = 0;

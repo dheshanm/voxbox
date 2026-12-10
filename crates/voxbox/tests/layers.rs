@@ -1821,3 +1821,189 @@ fn a_dragged_row_past_the_stack_stops_at_its_end_and_a_click_only_selects() {
     mouse(&mut a, MouseEventKind::Drag(Left), x, 0);
     assert_eq!(stack_names(&a), ["base", "two", "three"]);
 }
+
+// ---- the Layer menu: the panel's keys, from anywhere ----
+
+/// A base with a scalar map (selection 1, `zstat`) and a label map over it (selection 2, `seg`).
+fn stack_app(dir: &Path) -> App {
+    let mut a = app_with(dir);
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let z = synth::write(&dir.join("zstat.nii"), &Spec::new([24, 28, 26, 1], DType::F32, aff), |i, _, _, _| i as f64)
+        .unwrap();
+    let seg =
+        synth::write(&dir.join("seg.nii"), &Spec::new([24, 28, 26, 1], DType::U8, aff), |i, _, _, _| (i % 3) as f64)
+            .unwrap();
+    load_layer(&mut a, LayerSpec::new(z, Kind::Scalar), false);
+    load_layer(&mut a, LayerSpec::new(seg, Kind::Labels), false);
+    a
+}
+
+/// What the Layer actions change: the selection, the base, and each layer's look and place.
+fn stack_state(a: &App) -> String {
+    let b = a.stack.layers.base();
+    let layers: Vec<String> = a
+        .stack
+        .layers
+        .list()
+        .iter()
+        .map(|l| {
+            let outline = matches!(l.style, Style::Labels { outline: true, .. });
+            format!("{} {:.1} {} {outline} {:?}", l.name(), l.style.opacity(), l.visible, l.t)
+        })
+        .collect();
+    format!(
+        "sel {} · base {} {:.1} {} below {} · {}",
+        a.stack.sel,
+        a.vol.as_ref().unwrap().name(),
+        b.opacity,
+        b.visible,
+        b.below,
+        layers.join(" | ")
+    )
+}
+
+#[test]
+fn layer_menu_rows_do_what_the_panel_keys_do() {
+    use voxbox_core::action::Action as A;
+    let shift = KeyModifiers::SHIFT;
+    let none = KeyModifiers::NONE;
+    let cases: &[(usize, A, KeyCode, KeyModifiers)] = &[
+        (0, A::OpacityDown, KeyCode::Char('-'), none),
+        (1, A::OpacityDown, KeyCode::Char('-'), none),
+        (2, A::LayerOutline, KeyCode::Char('e'), none),
+        (1, A::LayerRaise, KeyCode::Down, shift),
+        (2, A::LayerLower, KeyCode::Up, shift),
+        (0, A::LayerRaise, KeyCode::Down, shift),
+        (1, A::LayerRemove, KeyCode::Char('d'), none),
+        (2, A::LayerRemove, KeyCode::Delete, none),
+        (1, A::LayerPromote, KeyCode::Char('m'), none),
+        (0, A::LayerSelectNext, KeyCode::Down, none),
+        (2, A::LayerSelectPrev, KeyCode::Up, none),
+        (1, A::ToggleSelected, KeyCode::Char(' '), none),
+    ];
+    for &(sel, action, code, mods) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        // the menu's row, with the layers panel closed
+        let mut menu = stack_app(dir.path());
+        menu.stack.sel = sel;
+        let before = stack_state(&menu);
+        assert!(menu.enabled(action), "{action:?} on selection {sel}");
+        menu.act(action);
+        // the panel's key, with the panel focused
+        let mut panel = stack_app(dir.path());
+        panel.stack.sel = sel;
+        press(&mut panel, "L");
+        assert!(panel.panels.meta_focus);
+        key(&mut panel, code, mods);
+        assert_eq!(stack_state(&menu), stack_state(&panel), "{action:?} on selection {sel}");
+        assert_ne!(stack_state(&menu), before, "{action:?} on selection {sel} changed nothing");
+        assert_eq!(menu.panels.meta, None, "the menu's row doesn't open the panel");
+    }
+    // the lookup table: the browser for tables, either way
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_app(dir.path());
+    a.stack.sel = 2;
+    a.act(A::LayerLut);
+    assert!(matches!(a.files.picker.as_ref().map(|p| p.purpose), Some(Purpose::Lut(1))));
+}
+
+#[test]
+fn layer_menu_rows_are_greyed_and_ticked_by_the_selection() {
+    use voxbox_core::action::Action as A;
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_app(dir.path());
+    let on = |a: &App, acts: &[A]| acts.iter().filter(|x| a.enabled(**x)).copied().collect::<Vec<_>>();
+    let all = [
+        A::LayerSelectPrev,
+        A::LayerSelectNext,
+        A::OpacityUp,
+        A::OpacityDown,
+        A::LayerOutline,
+        A::LayerLut,
+        A::LayerFollow,
+        A::LayerRaise,
+        A::LayerLower,
+        A::LayerPromote,
+        A::LayerRemove,
+    ];
+    // the base, first row, opaque: only down the list, fade it, raise it
+    a.stack.sel = 0;
+    assert_eq!(on(&a, &all), [A::LayerSelectNext, A::OpacityDown, A::LayerRaise]);
+    // the scalar map (3D): it can become the base or go; no outline, table or volume to follow
+    a.stack.sel = 1;
+    assert_eq!(
+        on(&a, &all),
+        [
+            A::LayerSelectPrev,
+            A::LayerSelectNext,
+            A::OpacityDown,
+            A::LayerRaise,
+            A::LayerLower,
+            A::LayerPromote,
+            A::LayerRemove
+        ]
+    );
+    // the label map, last row, 60%: outline and table; it can't be the base
+    a.stack.sel = 2;
+    assert_eq!(
+        on(&a, &all),
+        [A::LayerSelectPrev, A::OpacityUp, A::OpacityDown, A::LayerOutline, A::LayerLut, A::LayerLower, A::LayerRemove]
+    );
+    assert_eq!(a.checked(A::LayerOutline), Some(false));
+    a.act(A::LayerOutline);
+    assert_eq!(a.checked(A::LayerOutline), Some(true));
+    // no layers: nothing to do but fade the base
+    let mut b = app_with(dir.path());
+    assert_eq!(on(&b, &all), [A::OpacityDown]);
+    b.act(A::OpacityDown);
+    assert_eq!(on(&b, &all), [A::OpacityUp, A::OpacityDown]);
+}
+
+#[test]
+fn panel_keys_that_cant_apply_stay_in_the_panel_except_f_and_m() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_app(dir.path());
+    draw(&a, 140, 40);
+    press(&mut a, "L");
+    // the base on the first row, opaque: ↑ and + do nothing, rather than step a slice or zoom in
+    let cursor = a.nav.cursor;
+    press(&mut a, "Up +");
+    assert_eq!(a.nav.cursor, cursor);
+    assert!(a.layout.zoom.is_none());
+    assert_eq!(a.stack.sel, 0);
+    // e on the base: nothing (no key of the viewer either)
+    let before = stack_state(&a);
+    press(&mut a, "e d");
+    assert_eq!(stack_state(&a), before);
+    // m on the label map, which can't be the base: the viewer's m, the lightbox, as before
+    a.stack.sel = 2;
+    press(&mut a, "m");
+    assert!(a.layout.lightbox.is_some());
+}
+
+#[test]
+fn the_layer_menu_from_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_app(dir.path());
+    a.panels.show_menu = true;
+    a.stack.sel = 1;
+    draw(&a, 140, 40);
+    // M, then → to Layer; its rows show the panel's keys
+    press(&mut a, "M");
+    key(&mut a, KeyCode::Right, KeyModifiers::NONE);
+    key(&mut a, KeyCode::Right, KeyModifiers::NONE);
+    key(&mut a, KeyCode::Right, KeyModifiers::NONE);
+    let text = draw(&a, 140, 40);
+    assert!(text.contains("Remove layer") && text.contains("L d") && text.contains("L Tab"), "{text}");
+    // R goes to Remove layer (the only row starting with it), Enter removes zstat
+    press(&mut a, "R");
+    key(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(a.panels.menu.is_none());
+    assert_eq!(a.stack.layers.len(), 1);
+    assert!(a.stack.layers.list()[0].style.is_labels());
+    // selecting from the menu with the panel closed says what is selected
+    a.stack.sel = 0;
+    a.act(voxbox_core::action::Action::LayerSelectNext);
+    let flash = a.panels.flash.as_ref().map(|f| f.text.clone()).unwrap_or_default();
+    assert!(flash.contains("selected layer seg"), "{flash}");
+}

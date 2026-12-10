@@ -116,9 +116,10 @@ and the header panel says the others aren't shown.
 
 The top row is a menubar, like a desktop app's: **File** (open, add a layer, next / previous file, save a PNG,
 quit), **View** (zoom, crosshair, panes, time series, graphics, smoothing, radiological), **Display** (colormap,
-contrast, brightness, the window box, reset), **Navigate** (go to a voxel, jump, focus a plane, step slices and
-volumes), **Panels** (header, sidecar, layers, show / hide layers) and **Help** (the keys, and an About box with the
-version, how voxbox is drawing, and where to read more).
+contrast, brightness, the window box, reset), **Layer** (everything the layers panel does to the selected image:
+select, show / hide, opacity, outline, lookup table, follow, restack, make it the base, remove), **Navigate** (go to a
+voxel, jump, focus a plane, step slices and volumes), **Panels** (header, sidecar, layers) and **Help** (the keys,
+and an About box with the version, how voxbox is drawing, and where to read more).
 
 - Click a title to open its menu; with one open, moving the pointer over another title opens that one instead.
   Click an item to do it, or anywhere else to close the menu.
@@ -419,6 +420,10 @@ voxbox sub-*/anat/*MNI*T1w.nii.gz --labels atlas.nii.gz:lut=atlas.lut   # the sa
 file, grid (`same grid as the base`, or how it is resampled), volume, lookup table, value at the cursor, and
 warnings: a layer that **does not overlap** the base, or is in a **different space** (e.g. MNI over a scan in scanner
 space, from the sform / qform codes; scanner and aligned count as the same).
+
+Every key in the table below is also a row of the **Layer** menu, which acts on the selected row without the panel
+open or focused (the menu shows the key as `L e`: the panel, then the key). Selecting from the menu with the panel
+closed says in the footer which image is selected.
 
 | Key (panel focused) | Action |
 |---|---|

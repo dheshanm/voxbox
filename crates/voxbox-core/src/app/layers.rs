@@ -154,73 +154,154 @@ impl App {
         }
     }
 
-    /// Keys for the focused layers panel; false for keys it doesn't take.
+    /// Keys for the focused layers panel; false for keys it doesn't take. Each is an action on the selected row, the
+    /// same one as its row in the Layer menu (`action::from_layers_key`). A key whose action can't do anything now is
+    /// left to the viewer, as before: `f` centres the zoom view unless a 4D layer is selected, `m` opens the lightbox
+    /// unless the selected layer can become the base.
     pub(super) fn layers_key(&mut self, k: KeyEvent) -> bool {
-        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
-        let overlay = self.stack.sel.checked_sub(1).filter(|&i| i < self.stack.layers.len());
-        let row = self.stack.layers.row_of(self.stack.sel);
         let last = self.stack.layers.rows() - 1;
         match k.code {
-            // rows are listed bottom of the stack first: ⇧↑ moves the selection down the stack, ⇧↓ up
-            KeyCode::Up if shift => self.stack.sel = self.stack.layers.shift(self.stack.sel, true),
-            KeyCode::Down if shift => self.stack.sel = self.stack.layers.shift(self.stack.sel, false),
-            KeyCode::Up => self.stack.sel = self.stack.layers.sel_at(row.saturating_sub(1)),
-            KeyCode::Down => self.stack.sel = self.stack.layers.sel_at((row + 1).min(last)),
             KeyCode::Home => self.stack.sel = self.stack.layers.sel_at(0),
             KeyCode::End => self.stack.sel = self.stack.layers.sel_at(last),
-            KeyCode::Char(' ') => self.toggle_selected(),
-            KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char('-') => {
-                let d = if k.code == KeyCode::Char('-') { -0.1 } else { 0.1 };
-                let step = |o: f32| (((o + d) * 10.0).round() / 10.0).clamp(0.0, 1.0);
-                match overlay {
-                    Some(i) => {
-                        if let Some(l) = self.stack.layers.get_mut(i) {
-                            l.style.set_opacity(step(l.style.opacity()));
-                        }
-                    }
-                    None => {
-                        let b = self.stack.layers.base_mut();
-                        b.opacity = step(b.opacity);
-                    }
-                }
-            }
-            KeyCode::Char('e') => {
-                if let Some(Layer { style: Style::Labels { outline, .. }, .. }) =
-                    overlay.and_then(|i| self.stack.layers.get_mut(i))
-                {
-                    *outline = !*outline;
-                }
-            }
-            KeyCode::Char('a') if self.vol.is_some() => self.open_picker(Purpose::AddLayer),
-            // only for a 4D layer: otherwise f is the zoom view's "centre on the cursor"
-            KeyCode::Char('f') if self.sel_4d_layer().is_some() => {
-                if let Some(i) = overlay {
-                    self.toggle_follow(i);
-                }
-            }
-            KeyCode::Char('m') if overlay.is_some_and(|i| self.can_promote(i)) => {
-                if let Some(i) = overlay {
-                    self.promote(i);
-                }
-            }
-            KeyCode::Char('T') => {
-                if let Some(i) = overlay.filter(|&i| self.stack.layers.get(i).is_some_and(|l| l.style.is_labels())) {
-                    self.open_picker(Purpose::Lut(i));
-                }
-            }
-            KeyCode::Char('d') | KeyCode::Delete => {
-                // the base can't be removed (it is the image being viewed)
-                if let Some(i) = overlay {
-                    self.stack.layers.remove(i);
-                    self.stack.sel = self.stack.layers.sel_at(row.min(self.stack.layers.rows() - 1));
-                    if self.panels.show_strip {
-                        self.req.clear = self.graphics().is_some();
-                    }
-                }
-            }
-            _ => return false,
+            _ => match crate::action::from_layers_key(k) {
+                Some(a) if self.enabled(a) => self.act(a),
+                // the two panel keys that are the viewer's own keys when they can't apply here
+                Some(Action::LayerFollow | Action::LayerPromote) => return false,
+                // the others do nothing where they can't apply (↑ on the first row, + at 100%, e on an overlay, …),
+                // rather than reach the viewer (a slice step, a zoom)
+                Some(_) => {}
+                None => return false,
+            },
         }
         true
+    }
+
+    /// The selected overlay (index into `layers`); None while the base is selected.
+    pub(super) fn sel_overlay(&self) -> Option<usize> {
+        self.stack.sel.checked_sub(1).filter(|&i| i < self.stack.layers.len())
+    }
+
+    /// The selected image's name (the base's when it is selected), for messages.
+    fn sel_name(&self) -> String {
+        match self.selected() {
+            Some(l) => l.name(),
+            None => self.vol.as_ref().map_or_else(String::new, |v| v.name()),
+        }
+    }
+
+    /// The selected image's opacity (0–1).
+    fn sel_opacity(&self) -> f32 {
+        match self.selected() {
+            Some(l) => l.style.opacity(),
+            None => self.stack.layers.base().opacity,
+        }
+    }
+
+    /// Whether a Layer action can do something now (the menu greys it out otherwise; its panel key does nothing).
+    pub(super) fn layer_enabled(&self, a: Action) -> bool {
+        use Action::*;
+        let row = self.stack.layers.row_of(self.stack.sel);
+        let last = self.stack.layers.rows() - 1;
+        let labels = self.selected().is_some_and(|l| l.style.is_labels());
+        match a {
+            LayerSelectPrev => row > 0,
+            LayerSelectNext => row < last,
+            OpacityUp => self.sel_opacity() < 1.0,
+            OpacityDown => self.sel_opacity() > 0.0,
+            LayerOutline | LayerLut => labels,
+            LayerFollow => self.sel_4d_layer().is_some(),
+            // ⇧↑ moves the row up the list: down the stack
+            LayerLower => row > 0,
+            LayerRaise => row < last,
+            LayerPromote => self.sel_overlay().is_some_and(|i| self.can_promote(i)),
+            LayerRemove => self.sel_overlay().is_some(),
+            _ => true,
+        }
+    }
+
+    /// Whether a Layer setting is on (a menu tick): the selected label map's outline, the selected 4D layer following
+    /// the base's volume.
+    pub(super) fn layer_checked(&self, a: Action) -> bool {
+        match (a, self.selected()) {
+            (Action::LayerOutline, Some(Layer { style: Style::Labels { outline, .. }, .. })) => *outline,
+            (Action::LayerFollow, Some(l)) => l.vol.nt > 1 && l.t == LayerT::Follow,
+            _ => false,
+        }
+    }
+
+    /// Select the row `d` (±1) from the selected one in the layers panel's list (bottom of the stack first). With the
+    /// panel closed (from the Layer menu) a message says what is selected now, since nothing else on screen does.
+    pub(super) fn layer_select(&mut self, d: isize) {
+        let last = self.stack.layers.rows() - 1;
+        let row = self.stack.layers.row_of(self.stack.sel).saturating_add_signed(d).min(last);
+        self.stack.sel = self.stack.layers.sel_at(row);
+        if self.panels.meta != Some(Meta::Layers) {
+            let what = if self.stack.sel == 0 { "the base" } else { "layer" };
+            self.notify(format!("selected {what} {} · L shows the layers", self.sel_name()), false);
+        }
+    }
+
+    /// Move the selected row one place down the stack (`down`: towards the bottom) or up.
+    pub(super) fn layer_shift(&mut self, down: bool) {
+        self.stack.sel = self.stack.layers.shift(self.stack.sel, down);
+    }
+
+    /// The selected image's opacity by `d` (±0.1), in steps of 10%.
+    pub(super) fn layer_opacity(&mut self, d: f32) {
+        let step = |o: f32| (((o + d) * 10.0).round() / 10.0).clamp(0.0, 1.0);
+        match self.sel_overlay() {
+            Some(i) => {
+                if let Some(l) = self.stack.layers.get_mut(i) {
+                    l.style.set_opacity(step(l.style.opacity()));
+                }
+            }
+            None => {
+                let b = self.stack.layers.base_mut();
+                b.opacity = step(b.opacity);
+            }
+        }
+    }
+
+    /// The selected label map's outline on / off.
+    pub(super) fn layer_outline(&mut self) {
+        if let Some(Layer { style: Style::Labels { outline, .. }, .. }) =
+            self.sel_overlay().and_then(|i| self.stack.layers.get_mut(i))
+        {
+            *outline = !*outline;
+        }
+    }
+
+    /// Choose a lookup table for the selected label map (the file browser).
+    pub(super) fn layer_lut(&mut self) {
+        if let Some(i) = self.sel_overlay().filter(|&i| self.stack.layers.get(i).is_some_and(|l| l.style.is_labels())) {
+            self.open_picker(Purpose::Lut(i));
+        }
+    }
+
+    /// The selected 4D layer follows the base's volume, or is pinned to the one it shows.
+    pub(super) fn layer_follow(&mut self) {
+        if let Some(i) = self.sel_4d_layer() {
+            self.toggle_follow(i);
+        }
+    }
+
+    /// The selected layer becomes the base (`promote`).
+    pub(super) fn layer_promote(&mut self) {
+        if let Some(i) = self.sel_overlay() {
+            self.promote(i);
+        }
+    }
+
+    /// Remove the selected layer (the base can't be: it is the image being viewed).
+    pub(super) fn layer_remove(&mut self) {
+        if let Some(i) = self.sel_overlay() {
+            let row = self.stack.layers.row_of(self.stack.sel);
+            self.stack.layers.remove(i);
+            self.stack.sel = self.stack.layers.sel_at(row.min(self.stack.layers.rows() - 1));
+            if self.panels.show_strip {
+                self.req.clear = self.graphics().is_some();
+            }
+        }
     }
 
     /// Show or hide the selected image: a layer, or the base itself (the panes keep its grid, drawn black).

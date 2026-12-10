@@ -53,12 +53,25 @@ pub enum Action {
     Play,
     Forward,
     Backward,
+    // Layer: the selected row of the layers panel (the base, or a layer over it). Their keys are the panel's
+    // (`from_layers_key`); the menu does them from anywhere
+    ToggleSelected,
+    ToggleLayers,
+    LayerSelectPrev,
+    LayerSelectNext,
+    OpacityUp,
+    OpacityDown,
+    LayerOutline,
+    LayerLut,
+    LayerFollow,
+    LayerRaise,
+    LayerLower,
+    LayerPromote,
+    LayerRemove,
     // Panels
     HeaderInfo,
     Sidecar,
     LayersPanel,
-    ToggleSelected,
-    ToggleLayers,
     // Help
     Keys,
     About,
@@ -67,7 +80,8 @@ pub enum Action {
 }
 
 impl Action {
-    /// The key that does it, as the menus show it (empty: no key).
+    /// The key that does it, as the menus show it (empty: no key). A key of the layers panel is shown with the way
+    /// there, `L` then the key (`L e`), as the window box is `L Tab`.
     pub fn key(self) -> &'static str {
         use Action::*;
         match self {
@@ -99,7 +113,7 @@ impl Action {
             LessContrast => "W",
             Brighter => "b",
             Darker => "B",
-            WindowBox => "",
+            WindowBox => "L Tab",
             ResetWindow => "r",
             GoTo => ":",
             Jump => "'",
@@ -118,6 +132,18 @@ impl Action {
             LayersPanel => "L",
             ToggleSelected => "v",
             ToggleLayers => "V",
+            LayerSelectPrev => "L ↑",
+            LayerSelectNext => "L ↓",
+            OpacityUp => "L +",
+            OpacityDown => "L -",
+            LayerOutline => "L e",
+            LayerLut => "L T",
+            LayerFollow => "L f",
+            // rows are listed bottom of the stack first: ⇧↓ moves a row down the list, up the stack
+            LayerRaise => "L ⇧↓",
+            LayerLower => "L ⇧↑",
+            LayerPromote => "L m",
+            LayerRemove => "L d",
             Keys => "?",
             About => "",
             Menus => "M",
@@ -185,6 +211,34 @@ impl Action {
             _ => return None,
         })
     }
+}
+
+/// The action a key does in the focused layers panel (`App::layers_key`), on the selected row; None for keys the
+/// panel leaves to the viewer (`Home` / `End` it keeps itself). Some of these keys mean something else outside the
+/// panel (`f`, `m`, `+ -`, `Space`).
+pub fn from_layers_key(k: KeyEvent) -> Option<Action> {
+    use Action::*;
+    let shift = k.modifiers.contains(crate::input::KeyModifiers::SHIFT);
+    Some(match k.code {
+        KeyCode::Up if shift => LayerLower,
+        KeyCode::Down if shift => LayerRaise,
+        KeyCode::Up => LayerSelectPrev,
+        KeyCode::Down => LayerSelectNext,
+        KeyCode::Delete => LayerRemove,
+        KeyCode::Char(c) => match c {
+            ' ' => ToggleSelected,
+            '+' | '=' => OpacityUp,
+            '-' => OpacityDown,
+            'e' => LayerOutline,
+            'T' => LayerLut,
+            'f' => LayerFollow,
+            'm' => LayerPromote,
+            'd' => LayerRemove,
+            'a' => AddLayer,
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// A row of a menu.
@@ -261,6 +315,29 @@ pub const MENUS: &[(&str, &[Item])] = &[
         ],
     ),
     (
+        "Layer",
+        &[
+            Act("Add layer…", A::AddLayer),
+            Act("Select previous layer", A::LayerSelectPrev),
+            Act("Select next layer", A::LayerSelectNext),
+            Sep,
+            Act("Show selected image", A::ToggleSelected),
+            Act("Show layers", A::ToggleLayers),
+            Act("More opacity", A::OpacityUp),
+            Act("Less opacity", A::OpacityDown),
+            Act("Outline (label maps)", A::LayerOutline),
+            Act("Lookup table…", A::LayerLut),
+            Act("Follow the base's volume", A::LayerFollow),
+            Sep,
+            Act("Move up the stack", A::LayerRaise),
+            Act("Move down the stack", A::LayerLower),
+            Act("Make it the base", A::LayerPromote),
+            Act("Remove layer", A::LayerRemove),
+            Sep,
+            Act("Window / level…", A::WindowBox),
+        ],
+    ),
+    (
         "Navigate",
         &[
             Act("Go to coordinate…", A::GoTo),
@@ -279,17 +356,7 @@ pub const MENUS: &[(&str, &[Item])] = &[
             Act("Slower / backward", A::Backward),
         ],
     ),
-    (
-        "Panels",
-        &[
-            Act("Header info", A::HeaderInfo),
-            Act("Sidecar JSON", A::Sidecar),
-            Act("Layers", A::LayersPanel),
-            Sep,
-            Act("Show selected image", A::ToggleSelected),
-            Act("Show layers", A::ToggleLayers),
-        ],
-    ),
+    ("Panels", &[Act("Header info", A::HeaderInfo), Act("Sidecar JSON", A::Sidecar), Act("Layers", A::LayersPanel)]),
     ("Help", &[Act("Keyboard shortcuts", A::Keys), Act("About voxbox", A::About)]),
 ];
 

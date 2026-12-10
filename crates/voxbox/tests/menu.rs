@@ -488,7 +488,7 @@ fn the_bar_says_m() {
     let text = frame(&a, 100, 24);
     assert!(text.lines().next().unwrap().ends_with("│ M menu"), "{text}");
     key(&mut a, KeyCode::Char('M'));
-    assert!(frame(&a, 100, 24).lines().next().unwrap().contains("letter Enter"));
+    assert!(frame(&a, 100, 24).lines().next().unwrap().ends_with("│ ↑↓←→ Enter · Esc close"));
 }
 
 // ---- menus over the picker ----

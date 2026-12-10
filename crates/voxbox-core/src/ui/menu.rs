@@ -83,7 +83,7 @@ pub fn bar(f: &mut Frame, app: &App, r: Rect) {
     // on the right: how the terminal draws images (about the terminal, not the image), then the keys; the hint goes
     // first when there is no room for both
     let used: u16 = spans.iter().map(|s| s.width() as u16).sum();
-    let hint = if app.panels.menu.is_some() { "↑↓←→ letter Enter · Esc close " } else { "M menu " };
+    let hint = if app.panels.menu.is_some() { "↑↓←→ Enter · Esc close " } else { "M menu " };
     let renderer = app.graphics().map_or("half-blocks", |g| g.name());
     let sep = Span::styled(" │ ", Style::new().fg(theme::faint()));
     let right = [

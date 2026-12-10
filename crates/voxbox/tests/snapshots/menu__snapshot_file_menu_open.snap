@@ -2,7 +2,7 @@
 source: tests/menu.rs
 expression: "frame(&a, 100, 24)"
 ---
- voxbox  File  View  Display  Navigate  Panels  Help    half-blocks │ ↑↓←→ letter Enter · Esc close
+ voxbox  File  View  Display  Layer  Navigate  Panels  Help    half-blocks │ ↑↓←→ Enter · Esc close
  phantom╭──────────────────────────────╮nt16 │ LAS→RAS │ gray 0 ████████ 919 nearest
 ┏ 1 Axia│   Open…                    o │onal · Anterior · 15/28 ──╮╭ 3 Sagittal · Right · 13/24 ───╮
 ┃  ▀▀▀▀▀│   Add layer…               a │▀▀▀▀▀▀▀▀▀▀S▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││               S               │
