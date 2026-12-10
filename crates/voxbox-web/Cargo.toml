@@ -1,6 +1,6 @@
 [package]
 name = "voxbox-web"
-description = "voxbox in the browser: NIfTI / MGH files dropped on the page, viewed with the terminal app's UI"
+description = "voxbox in the browser: NIfTI, MGH, NRRD and DICOM images dropped on the page (or on voxbox-server), viewed with the terminal app's UI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

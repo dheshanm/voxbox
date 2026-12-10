@@ -11,12 +11,14 @@ use voxbox_core::link::{Link, Share};
 use voxbox_core::render::cmap::{ColorMode, Colormap};
 use voxbox_core::render::layer::{Kind, LayerSpec};
 
-/// View a NIfTI volume in the terminal: axial, coronal and sagittal panes through one cursor; step slices and
-/// volumes, show/hide/maximise panes. Reads .nii, .nii.gz and .hdr/.img (NIfTI-1, NIfTI-2, Analyze).
+/// View a neuroimaging volume in the terminal: axial, coronal and sagittal panes through one cursor; step slices and
+/// volumes, show/hide/maximise panes. Reads .nii, .nii.gz and .hdr/.img (NIfTI-1, NIfTI-2, Analyze), FreeSurfer
+/// .mgz/.mgh, NRRD .nrrd/.nhdr and DICOM series (any file of a series opens all of it).
 #[derive(Parser, Debug)]
 #[command(name = "voxbox", version = voxbox_core::VERSION, about)]
 pub struct Args {
-    /// Images to open (.nii, .nii.gz, .hdr, .img), directories (searched recursively) or quoted globs
+    /// Images to open (.nii, .nii.gz, .hdr, .img, .mgz, .mgh, .nrrd, .nhdr, a DICOM file), directories (searched
+    /// recursively; DICOM folders give one file per series) or quoted globs
     /// ('sub-*/anat/*T1w.nii.gz', '**' included). With several, `n` / `p` switch and `o` picks one. With none,
     /// voxbox starts on its welcome screen (`o` opens a file browser).
     #[arg(value_name = "FILE", value_hint = clap::ValueHint::AnyPath)]

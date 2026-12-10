@@ -24,7 +24,7 @@ pub struct Spec {
     pub pair: bool,
     pub slope: f64,
     pub inter: f64,
-    /// Repetition time (pixdim[4], seconds) for 4D files.
+    /// Repetition time (`pixdim[4]`, seconds) for 4D files.
     pub tr: f64,
     pub descrip: String,
 }

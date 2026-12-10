@@ -9,7 +9,7 @@
 pub const VERSION: &str = env!("VOXBOX_VERSION");
 
 /// What voxbox is, in a line (the About box; the terminal app's package description starts with it).
-pub const TAGLINE: &str = "Terminal viewer for NIfTI neuroimaging volumes";
+pub const TAGLINE: &str = "Terminal viewer for neuroimaging volumes";
 
 pub mod action;
 pub mod app;

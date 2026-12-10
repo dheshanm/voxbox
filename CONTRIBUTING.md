@@ -28,6 +28,13 @@ to the identical RAS volume, with the left marker on the correct side of the scr
 - little and big endian
 - single files and `.hdr`/`.img` pairs, gzipped and plain
 
+`nrrd.rs` does the same for NRRD (raw, gzip and ASCII data; attached and in a file of its own; RAS, LAS and LPS; the
+volume axis first or last; a `.nhdr` over a `.nii.gz`) and checks `DWMRI_*` gradient tables. `dicom.rs` writes DICOM
+with dicom-rs (classic slices in explicit and implicit VR, echoes, per-slice rescaling, a Siemens mosaic, an enhanced
+multi-frame file with diffusion encoding, several series in one folder) and checks that every voxel is the phantom at
+the world position voxbox gives it; also the browser's one row per series, and that compressed data and DICOMDIRs are
+refused with a reason.
+
 `crates/voxbox/tests/render.rs` snapshots whole frames as text (image cells show as half blocks, so these pin
 layout, titles, labels and status lines; image content is covered by `vol.rs`). UI changes show up as insta snapshot diffs:
 review them with `cargo insta review` (or accept the `.snap.new` files once you have checked them).
@@ -37,13 +44,30 @@ plane and both conventions, plus label tables, the layers panel keys, loading an
 
 ## Testing against real data
 
-To check every NIfTI under a directory tree (a BIDS dataset, say) loads and renders every plane:
+To check every image under a directory tree (a BIDS dataset, say: NIfTI, MGH, NRRD, and one file per DICOM series)
+loads and renders every plane:
 
 ```sh
-VOXBOX_DATA=/path/to/bids cargo test --release --test real -- --nocapture
+VOXBOX_DATA=/path/to/data cargo test --release --test real -- --nocapture
 ```
 
-Nothing is copied, and the test passes (skips) when `VOXBOX_DATA` is unset. Real data never goes into the repo.
+Two more checks run on the same tree when it has what they compare against:
+
+- **NRRD gradients**: a NRRD whose `DWMRI_*` table has FSL `.bval` / `.bvec` files beside it must agree with them
+  (b-values, and directions up to sign in the voxel frame).
+- **DICOM against dcm2niix**: a folder of DICOM series with dcm2niix's conversions in a `dcm2niix/` folder beside
+  them, named by series number first, must read as the same image: the same grid in the same place, every voxel of the
+  first and last volume, and the gradients. dcm2niix splits echoes into files of their own; they are matched one per
+  echo. To make the references:
+
+  ```sh
+  dcm2niix -z y -b y -f '%s_%d_%e' -o dcm2niix <the DICOM folder>
+  ```
+
+  A conversion known to be wrong (dcm2niix stacks a 3-plane localizer's planes as parallel slices) can be kept in a
+  folder below `dcm2niix/`, where it isn't compared.
+
+Nothing is copied, and the tests pass (skip) when `VOXBOX_DATA` is unset. Real data never goes into the repo.
 
 ## Looking at a frame without a terminal
 

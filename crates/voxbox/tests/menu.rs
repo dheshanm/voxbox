@@ -404,7 +404,7 @@ fn help_about_opens_a_box_that_any_key_or_click_closes() {
     for want in [
         "╭ about ",
         &format!("voxbox {}", voxbox_core::VERSION),
-        "Terminal viewer for NIfTI neuroimaging volumes",
+        "Terminal viewer for neuroimaging volumes",
         "drawing with half blocks",
         "any key or click closes",
     ] {

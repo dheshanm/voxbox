@@ -265,7 +265,7 @@ fn every_nrrd_variant_canonicalises_to_the_same_volume_as_nifti() {
     }
 }
 
-/// A `.nhdr` over a `.nii.gz` (pnlpipe's): `byteskip: -1` with gzip takes the last bytes of the decompressed file,
+/// A `.nhdr` written over a `.nii.gz`: `byteskip: -1` with gzip takes the last bytes of the decompressed file,
 /// skipping the NIfTI header. And `resolve` names the data file, so it is fetched and counted for progress.
 #[test]
 fn nhdr_over_a_gzipped_nifti_skips_its_header() {

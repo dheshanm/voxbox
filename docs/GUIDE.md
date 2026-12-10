@@ -23,7 +23,9 @@ voxbox                                  # no file: the welcome screen (o opens t
 voxbox sub-01_T1w.nii.gz                 # one image
 voxbox sub-*/anat/*T1w.nii.gz            # several: the shell expands the glob
 voxbox 'derivatives/**/*_mask.nii.gz'    # quoted: voxbox expands it, ** included
-voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hdr and .mgz below it
+voxbox ~/data/bids                       # a directory: every image below it (one entry per DICOM series)
+voxbox dwi.nhdr                          # a NRRD header (its data file is found beside it)
+voxbox /scans/T1_MPRAGE/IM0001           # any file of a DICOM series opens the whole series
 ```
 
 - `n` / `p` open the next / previous file. The cursor stays at the same world position (mm) and the same volume
@@ -44,10 +46,16 @@ voxbox ~/data/bids                       # a directory: every .nii, .nii.gz, .hd
     list; `Enter` then opens every marked image at once, adding those not yet there to the end of the file list and
     showing the first. While a filter is typed, `Space` types a space (filter words are separated by spaces):
     `Ctrl-Space` marks then;
+  - a folder's DICOM files are one row per series, in series-number order: `#2 AAHScout · 1 file`. `Enter` opens
+    the series, and a typed filter matches the series' description as well as its file names (`dmri` finds the
+    diffusion series). The series are found from the start of each file's header, on several threads, when the folder
+    is listed, and remembered while it doesn't change. In the browser, voxbox-server sends them with its listing; in a
+    folder dropped on the page, where nothing can tell, every DICOM file is a row of its own;
   - with the mouse: click a row to select it, double-click to go into a folder or open a file, click a folder name
     in the title to jump back up to it, and click the keys along the bottom (`← up`, `Tab`, `Esc close`, …).
 - Directories are searched recursively, skipping hidden entries, up to 20,000 files. `.img` files are only opened
-  when named directly (their `.hdr` is what gets listed).
+  when named directly (their `.hdr` is what gets listed). A folder's DICOM files give one entry per series (its first
+  file by name), and DICOM files without an extension are recognised by their content.
 - Only one file is in memory at a time, so stepping through large 4D series is fine; each one loads in the
   background, with a progress bar, as you get to it.
 
@@ -82,6 +90,23 @@ FreeSurfer's `.mgz` / `.mgh` (uint8, int16, int32 and float32; the vox2ras becom
 datatypes: integers from 8 to 64 bits, `float32` and `float64`, complex (shown as magnitude) and RGB (shown as
 luminance). Dimensions 5–7 are flattened into the volume axis. Voxels stay in their stored type, so a 4D series takes
 its on-disk (uncompressed) size in memory.
+
+**NRRD**: a `.nrrd`, or a `.nhdr` whose data is in a file of its own (named by `data file:`, beside it). Raw, gzip
+or ASCII data, any integer or float type, either endianness; `byte skip: -1` takes the data from the end of the
+(decompressed) file, as a `.nhdr` written over a `.nii.gz` does. The axes with `space directions` are x, y and z; any
+other axis (a DWI's `list`, wherever it comes) becomes the volume axis. `space directions` and `space origin` give the
+sform, turned into RAS from the header's `space` (LPS, LAS, RAS). A DWI's `DWMRI_b-value` and `DWMRI_gradient_NNNN`
+give its gradient table.
+
+**DICOM**: opening any file of a series opens all of it, from the files beside it with the same Series Instance UID
+and image orientation. Classic images (one per file, with `.dcm`, `.IMA` or no extension), Siemens mosaics (a volume's
+slices as tiles in one file) and enhanced multi-frame files (many frames in one file) all work. Slices are sorted along
+the slice normal; images at the same position (echoes, time points, diffusion directions) become volumes, in echo
+then time order. The sform comes from the image position and orientation (LPS, turned into RAS); a rescale that
+differs between images makes the values float32. Only uncompressed transfer syntaxes are read: a compressed series
+(JPEG, JPEG 2000, RLE, …) is refused with its transfer syntax named, and a `DICOMDIR` with a note to open one of the
+images it lists. A series in several orientations (a 3-plane localizer) opens in the orientation of the file you chose,
+and the header panel says the others aren't shown.
 
 ## Keys and mouse
 
@@ -133,7 +158,7 @@ version, how voxbox is drawing, and where to read more).
 | `r` | reset the window to the automatic range |
 | `L`, then `Tab` | the window box under the layers panel: fine steps and exact values (see [The window box](#the-window-box)) |
 | `R` | radiological ↔ neurological convention |
-| `i` | NIfTI header panel |
+| `i` | header panel (NIfTI / MGH fields, a NRRD's fields, a DICOM series' attributes) |
 | `J` | JSON sidecar panel |
 | `L` | layers panel |
 | `v` / `V` | show / hide the selected layer (the base too) / all layers over the base |
@@ -298,7 +323,9 @@ quick way to spot head motion, signal dropout or a bad diffusion volume.
 ### Diffusion: b-values and directions
 
 When the image has a gradient table next to it (`sub-01_dwi.bval` and `sub-01_dwi.bvec` for `sub-01_dwi.nii.gz`, the
-FSL text format that dcm2niix and BIDS use), a **gradients** strip sits under the plot, on the same columns:
+FSL text format that dcm2niix and BIDS use), or in it (a NRRD's `DWMRI_*` keys; a DICOM series' b-values and
+directions, from the standard diffusion attributes or Siemens' own), a **gradients** strip sits under the plot, on the
+same columns. A `.bval` / `.bvec` beside the image wins over a table in it:
 
 - a **b-value bar** for every volume, coloured by shell. Shells group the stored values: up to 50 is b0, anything else
   goes to the nearest 100 (so 1485 … 1505 are all the 1500 shell). The title lists the shells and how many volumes
@@ -334,13 +361,17 @@ closes it when it has the focus already; the ticked row in the Panels menu close
 
 ![sidecar panel](metadata.png)
 
-- **Header (`i`).** Every NIfTI header field with its code spelled out:
+- **Header (`i`).** Every NIfTI header field with its code spelled out (for an MGH, NRRD or DICOM image, the fields
+  voxbox derives from its own header), and then that format's own header:
   - format, dimensions, units, datatype, scaling, cal range
   - sform and qform: code names, both matrices, quaternion and qfac, and how voxbox orients the image (with its
     obliquity)
   - `dim_info` (frequency, phase and slice axes), slice order and timing
   - intent, descrip and aux_file, and header extensions (readable ones previewed)
   - file sizes on disk and in memory
+  - for a NRRD, its header's fields and `key:=value` pairs; for a DICOM series, its main attributes (modality, scanner,
+    series description, protocol, TR, TE, flip angle, transfer syntax, how many files and how they are laid out),
+    never patient identifiers
 - **Sidecar (`J`).** Starts with the BIDS fields people check first, with units:
   - TR, TE, flip angle, field strength and scanner
   - phase-encoding direction, echo spacing and readout time

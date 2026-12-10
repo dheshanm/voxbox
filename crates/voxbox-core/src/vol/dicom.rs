@@ -11,7 +11,8 @@
 //! - enhanced (multi-frame) images: one file holds many frames, each with its position, orientation, spacing,
 //!   rescale and diffusion encoding in the per-frame (or shared) functional groups.
 //!
-//! Only uncompressed transfer syntaxes are read (all of PNL's data is); compressed ones are reported by name.
+//! Only uncompressed transfer syntaxes are read (as research MRI exports usually are); compressed ones are reported by
+//! name.
 //! Patient identifiers are never copied into the header fields voxbox shows.
 //!
 //! Geometry: voxel x runs along a row (Image Orientation's first vector, column spacing), y down the columns (the

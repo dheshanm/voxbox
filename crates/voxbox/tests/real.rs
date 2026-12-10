@@ -106,8 +106,8 @@ fn every_real_image_loads_and_renders() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A NRRD's own `DWMRI_*` gradient table must say what the FSL `.bval` / `.bvec` files beside it say (pnlpipe writes
-/// both): the same b-values, and the same directions (up to sign, which diffusion doesn't see) once turned into the
+/// A NRRD's own `DWMRI_*` gradient table must say what the FSL `.bval` / `.bvec` files beside it say (some pipelines
+/// write both): the same b-values, and the same directions (up to sign, which diffusion doesn't see) once turned into the
 /// voxel frame.
 #[test]
 fn nrrd_gradient_tables_agree_with_the_bvec_files_beside_them() {

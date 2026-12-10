@@ -1,7 +1,7 @@
 # <img src="https://raw.githubusercontent.com/dheshanm/voxbox/master/docs/logo.svg" alt="" width="36" height="36"> voxbox
 
-**A NIfTI viewer for the terminal.** voxbox displays neuroimaging data over ssh, on HPC login nodes and inside
-containers, without X11 forwarding, a desktop session or a Python environment.
+**A neuroimaging viewer for the terminal.** voxbox displays NIfTI, MGH, NRRD and DICOM data over ssh, on HPC login
+nodes and inside containers, without X11 forwarding, a desktop session or a Python environment.
 
 [![release](https://img.shields.io/github/v/release/dheshanm/voxbox)](https://github.com/dheshanm/voxbox/releases/latest)
 [![crates.io](https://img.shields.io/crates/v/voxbox)](https://crates.io/crates/voxbox)
@@ -45,7 +45,8 @@ locally and are never uploaded.
   even when their voxel grid differs from that of the underlying image.
 - **4D and diffusion data**: the time series at the cursor (with mean, SD and tSNR), playback through volumes,
   b-value shells and gradient directions.
-- **Metadata**: all NIfTI header fields, and the BIDS JSON sidecar, including sidecars inherited through the dataset
+- **Metadata**: every header field (NIfTI and MGH; a NRRD's fields; a DICOM series' main attributes, never patient
+  identifiers), and the BIDS JSON sidecar, including sidecars inherited through the dataset
   hierarchy.
 - **Quality control across files**: navigation between files at a fixed world position, and an integrated file
   picker.

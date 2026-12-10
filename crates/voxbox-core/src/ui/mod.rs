@@ -833,7 +833,7 @@ fn about(f: &mut Frame, app: &App, area: Rect) {
     let row = |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:>9}  "), theme::dim()), Span::raw(v)]);
     let mut lines = vec![
         Line::from(vec![Span::styled("voxbox ", theme::heading()), Span::styled(crate::VERSION, theme::bold())]),
-        // the package description up to its colon: "Terminal viewer for NIfTI neuroimaging volumes"
+        // the package description up to its colon: "Terminal viewer for neuroimaging volumes"
         Line::from(crate::TAGLINE),
         Line::from(""),
         row("display", renderer(app)),

@@ -13,7 +13,7 @@ expression: text
 ┃▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┃│▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀││▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄│
 ┃▀▀╭ about ──────────────────────────────────────────────────────────────────────────────────────╮▀│
 ┃▀▀│      ▄▄▀▀▄▄        voxbox <version>                                                         │▀│
-┃▀▀│  ▄▄▀▀▀▀▀▀▀▀▀▀▄▄    Terminal viewer for NIfTI neuroimaging volumes                           │▀│
+┃▀▀│  ▄▄▀▀▀▀▀▀▀▀▀▀▄▄    Terminal viewer for neuroimaging volumes                                 │▀│
 ┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                                            │▀│
 ┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀     display  drawing with half blocks (no terminal image support detected) │▀│
 ┃▀▀│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀        keys  ? in the viewer, or the menus (F10)                           │▀│

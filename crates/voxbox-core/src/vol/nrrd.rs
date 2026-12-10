@@ -200,7 +200,7 @@ impl Nrrd {
         if byte_skip < -1 {
             return Err(format!("NRRD byte skip {byte_skip}"));
         }
-        // -1 with gzip is teem's too, and what pnlpipe's `.nhdr`s over a `.nii.gz` use (the NIfTI header is skipped)
+        // -1 with gzip is teem's too, and what a `.nhdr` written over a `.nii.gz` uses (the NIfTI header is skipped)
         if byte_skip == -1 && encoding == Encoding::Ascii {
             return Err("NRRD byte skip -1 with ascii encoding".into());
         }
