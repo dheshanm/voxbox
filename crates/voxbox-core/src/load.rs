@@ -53,9 +53,19 @@ pub fn start_layer(path: PathBuf, id: u64, tx: Sender<Msg>) -> Loading {
 }
 
 /// List `dir` on a background thread (a network mount can take a while); the result arrives on `tx` as `Listed`.
+/// The DICOM series among its files are found first (`vol::dicom::dir_series`), so the browser shows a row per
+/// series. (In the browser the server sends them with its listing: the files aren't here to look into.)
 pub fn start_listing(dir: PathBuf, id: u64, tx: Sender<Msg>) {
     background("list", move || {
         let r = crate::files::list_dir(&dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(entries) = &r {
+            let files: Vec<PathBuf> = entries.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+            let groups = crate::vol::dicom::series_in(&dir, &files);
+            if !groups.is_empty() {
+                crate::vol::dicom::set_dir_series(&dir, groups);
+            }
+        }
         let _ = tx.send(Msg::Listed(id, dir, r));
     });
 }

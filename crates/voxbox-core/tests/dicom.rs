@@ -447,3 +447,162 @@ fn compressed_data_and_dicomdirs_are_refused_with_a_reason() {
     let e = try_open(&p).err().unwrap();
     assert!(e.contains("DICOMDIR"), "{e}");
 }
+
+/// A flat folder of three series (one without file extensions) and a file that isn't DICOM.
+fn three_series(dir: &Path) -> [Vec<PathBuf>; 3] {
+    let g = axial();
+    let desc = |d: &'static str, n: &'static str| {
+        move |o: &mut InMemDicomObject, _: usize, _: usize| {
+            s(o, (0x0008, 0x103E), VR::LO, d);
+            s(o, (0x0020, 0x0011), VR::IS, n);
+        }
+    };
+    let a = classic(
+        dir,
+        |k, _| format!("A_{k:02}.dcm"),
+        "1.2.3.7",
+        &g,
+        1,
+        desc("T1 sagittal", "7"),
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    let b = classic(
+        dir,
+        |k, _| format!("B_{k:02}.dcm"),
+        "1.2.3.3",
+        &g,
+        1,
+        desc("T2 axial", "3"),
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    let c = classic(
+        dir,
+        |k, _| format!("{}", 9000 + k),
+        "1.2.3.12",
+        &g,
+        1,
+        desc("rest bold", "12"),
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+    [a, b, c]
+}
+
+#[test]
+fn a_folders_series_are_found_and_remembered() {
+    use voxbox_core::vol::dicom::series_in;
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, c] = three_series(dir.path());
+    let files: Vec<PathBuf> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path()).collect();
+    let groups = series_in(dir.path(), &files);
+    let summary: Vec<(i64, &str, usize)> =
+        groups.iter().map(|g| (g.number, g.description.as_str(), g.files.len())).collect();
+    assert_eq!(summary, [(3, "T2 axial", 22), (7, "T1 sagittal", 22), (12, "rest bold", 22)]);
+    assert_eq!(groups[0].files[0], *b.iter().min().unwrap());
+    assert_eq!(groups[1].files.iter().collect::<std::collections::HashSet<_>>(), a.iter().collect());
+    assert_eq!(groups[2].files.len(), c.len());
+    assert_eq!(groups[1].label(), "#7 T1 sagittal · 22 files");
+    // asked again: the same (remembered); a series added to the folder is found
+    assert_eq!(series_in(dir.path(), &files), groups);
+    let g = axial();
+    let d = classic(
+        dir.path(),
+        |k, _| format!("D_{k:02}.dcm"),
+        "1.2.3.1",
+        &g,
+        1,
+        |o, _, _| s(o, (0x0020, 0x0011), VR::IS, "1"),
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    let files: Vec<PathBuf> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path()).collect();
+    let again = series_in(dir.path(), &files);
+    assert_eq!(again.len(), 4);
+    assert_eq!(again[0].files.len(), d.len());
+}
+
+/// The browser lists a row per series (not the first file of the folder only): each opens its own series, and a
+/// typed filter finds a series by its description.
+#[test]
+fn the_browser_lists_a_row_per_series() {
+    use voxbox_core::app::{App, Purpose, Row};
+    use voxbox_core::input::{KeyCode, KeyEvent};
+    let dir = tempfile::tempdir().unwrap();
+    let root = voxbox_core::app::absolute(&dir.path().join("scans"));
+    std::fs::create_dir(&root).unwrap();
+    let [_, b, _] = three_series(&root);
+    std::fs::write(root.join("t1.nii"), "").unwrap();
+
+    let mut a = App::new(String::new(), voxbox_core::render::cmap::ColorMode::TrueColor, 2.0);
+    a.set_files(Vec::new());
+    a.open_picker(Purpose::Open);
+    let list = |a: &mut App| {
+        let (d, id) = a.req.listing.take().expect("a listing was asked for");
+        let (tx, rx) = crossbeam_channel::unbounded();
+        voxbox_core::load::start_listing(d, id, tx);
+        a.on_msg(rx.recv().unwrap());
+    };
+    list(&mut a);
+    for c in format!("{}/", root.display()).chars() {
+        a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    a.handle_key(KeyEvent::from(KeyCode::Enter));
+    list(&mut a);
+    let labels = |a: &App| -> Vec<String> {
+        let p = a.files.picker.as_ref().unwrap();
+        let entries = p.browse.entries.as_deref().unwrap_or_default();
+        a.browse_rows()
+            .iter()
+            .map(|r| match r {
+                Row::Series(k) => a.browse_series().unwrap()[*k].label(),
+                Row::Entry(i) => entries[*i].name.clone(),
+                Row::Parent => "../".into(),
+                _ => "?".into(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        labels(&a),
+        ["../", "#3 T2 axial · 22 files", "#7 T1 sagittal · 22 files", "#12 rest bold · 22 files", "t1.nii"]
+    );
+    // a description finds its series
+    for c in "bold".chars() {
+        a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    assert_eq!(labels(&a), ["#12 rest bold · 22 files"]);
+    for _ in 0..4 {
+        a.handle_key(KeyEvent::from(KeyCode::Backspace));
+    }
+    // Enter on series 3 opens it (by its first file)
+    let i = labels(&a).iter().position(|l| l.starts_with("#3 ")).unwrap();
+    a.files.picker.as_mut().unwrap().sel = i;
+    a.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert!(a.files.picker.is_none());
+    assert_eq!(a.files.list, [b.iter().min().unwrap().clone()]);
+    // and the series' files are known: opening reads them, not the folder
+    assert_eq!(voxbox_core::vol::files(&a.files.list[0]).len(), 22);
+    let v = open(&a.files.list[0]);
+    assert!(v.hdr.fields.iter().any(|(k, x)| k == "SeriesDescription" && x == "T2 axial"));
+}
+
+/// The browser's series come from the server's listing (the page can't read the files): as JSON.
+#[test]
+fn series_from_a_server_listing() {
+    use voxbox_core::vol::dicom::{dir_series, known_series, set_dir_series_json};
+    let dir = Path::new("/srv/scans-from-json");
+    set_dir_series_json(
+        dir,
+        r#"[{"number":2,"description":"AAHScout","files":["s.2.1.dcm"]},
+        {"number":null,"description":"","files":["x.1","x.2"]},{"number":5,"files":[]},"junk"]"#,
+    );
+    let g = dir_series(dir).unwrap();
+    assert_eq!(g.len(), 2, "the empty and malformed ones are left out");
+    assert_eq!(g[0].label(), "#2 AAHScout · 1 file");
+    assert_eq!(g[1].label(), "#? (no description) · 2 files");
+    assert_eq!(known_series(&dir.join("x.1")).unwrap(), [dir.join("x.1"), dir.join("x.2")]);
+    set_dir_series_json(Path::new("/srv/other"), "not json");
+    assert!(dir_series(Path::new("/srv/other")).is_none());
+}

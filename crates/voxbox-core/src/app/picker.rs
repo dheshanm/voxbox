@@ -56,6 +56,8 @@ pub enum Row {
     Parent,
     /// `Browser::entries[i]`.
     Entry(usize),
+    /// A DICOM series among the folder's files: `App::browse_series()[k]` (its files aren't rows of their own).
+    Series(usize),
     /// Files from the user's computer, through the host's own chooser (the browser: `App::device_files`).
     Device(Device),
 }
@@ -134,21 +136,44 @@ impl App {
             rows.push(Row::Parent);
         }
         let hidden = q.starts_with('.');
-        // a folder of DICOM slices is one series (or a few): one row opens it, the first file's
-        let mut dicom_shown = false;
-        for (i, e) in entries.iter().enumerate() {
-            if !e.is_dir && crate::vol::dicom::has_dicom_extension(&e.path) && q.is_empty() {
-                if dicom_shown {
-                    continue;
+        // a folder's DICOM files, once its series are known (`vol::dicom::dir_series`), are a row per series, after
+        // the folders; until then (or if they never are) each file is a row of its own, so every one can be reached
+        let series = if matches!(p.purpose, Purpose::Lut(_)) { None } else { self.browse_series() };
+        let in_series: std::collections::HashSet<&Path> =
+            series.iter().flat_map(|s| s.iter().flat_map(|g| g.files.iter().map(PathBuf::as_path))).collect();
+        let mut series_shown = series.is_none();
+        let push_series = |rows: &mut Vec<Row>| {
+            for (k, g) in series.iter().flat_map(|s| s.iter().enumerate()) {
+                let label = g.label();
+                let names = g.files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy());
+                if q.is_empty() || words_match(q, &label) || names.into_iter().any(|n| words_match(q, &n)) {
+                    rows.push(Row::Series(k));
                 }
-                dicom_shown = true;
+            }
+        };
+        for (i, e) in entries.iter().enumerate() {
+            if !e.is_dir && !series_shown {
+                push_series(&mut rows);
+                series_shown = true;
+            }
+            if !e.is_dir && in_series.contains(e.path.as_path()) {
+                continue;
             }
             let wanted = e.is_dir || wanted_file(p.purpose, &e.path);
             if wanted && (hidden || !e.hidden()) && words_match(q, &e.name) {
                 rows.push(Row::Entry(i));
             }
         }
+        if !series_shown {
+            push_series(&mut rows);
+        }
         rows
+    }
+
+    /// The DICOM series among the files of the folder the browser shows, if they are known.
+    pub fn browse_series(&self) -> Option<std::sync::Arc<Vec<crate::vol::dicom::SeriesGroup>>> {
+        let p = self.files.picker.as_ref()?;
+        crate::vol::dicom::dir_series(&p.browse.dir).filter(|s| !s.is_empty())
     }
 
     /// Rows in the picker's current tab.
@@ -240,14 +265,23 @@ impl App {
         }
         let target = p.browse.reselect.take();
         let rows = self.browse_rows();
+        let series = self.browse_series();
         let Some(p) = self.files.picker.as_mut() else { return };
         let entries = p.browse.entries.as_deref().unwrap_or_default();
-        let found = target.and_then(|t| rows.iter().position(|r| matches!(r, Row::Entry(i) if entries[*i].path == t)));
+        let found = target.and_then(|t| {
+            rows.iter().position(|r| match r {
+                Row::Entry(i) => entries[*i].path == t,
+                Row::Series(k) => series.as_ref().is_some_and(|s| s[*k].files.contains(&t)),
+                _ => false,
+            })
+        });
         // the directory we came from; else the first entry rather than `..` (or the rows for the computer's files),
         // so `→ → →` goes down (unless a key has already moved the selection)
         match found {
             Some(r) => p.sel = r,
-            None if p.sel == 0 => p.sel = rows.iter().position(|r| matches!(r, Row::Entry(_))).unwrap_or(0),
+            None if p.sel == 0 => {
+                p.sel = rows.iter().position(|r| matches!(r, Row::Entry(_) | Row::Series(_))).unwrap_or(0)
+            }
             None => {}
         }
     }
@@ -268,6 +302,12 @@ impl App {
         let entry = match rows.get(p.sel) {
             Some(Row::Parent) => return self.browse_up(),
             Some(Row::Entry(i)) => p.browse.entries.as_ref().map(|e| e[*i].clone()),
+            Some(Row::Series(k)) => {
+                if let Some(first) = self.browse_series().and_then(|s| s.get(*k)?.files.first().cloned()) {
+                    self.choose(first);
+                }
+                return;
+            }
             Some(Row::Device(d)) => {
                 self.req.device = Some(*d);
                 return;
@@ -357,6 +397,7 @@ impl App {
         match p.tab {
             Tab::Browse => match self.browse_rows().get(p.sel)? {
                 Row::Entry(i) => p.browse.entries.as_ref()?.get(*i).filter(|e| !e.is_dir).map(|e| e.path.clone()),
+                Row::Series(k) => self.browse_series()?.get(*k)?.files.first().cloned(),
                 Row::Parent | Row::Device(_) => None,
             },
             Tab::Files => self.picker_matches().get(p.sel).map(|&i| absolute(&self.picker_files()[i])),

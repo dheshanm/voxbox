@@ -31,6 +31,7 @@ use super::nifti::{self, DType, Header, Source};
 
 const SERIES_UID: Tag = Tag(0x0020, 0x000E);
 const SERIES_NUMBER: Tag = Tag(0x0020, 0x0011);
+const SERIES_DESCRIPTION: Tag = Tag(0x0008, 0x103E);
 const IMAGE_TYPE: Tag = Tag(0x0008, 0x0008);
 const ROWS: Tag = Tag(0x0028, 0x0010);
 const COLUMNS: Tag = Tag(0x0028, 0x0011);
@@ -80,7 +81,7 @@ const SHOWN: &[(Tag, &str)] = &[
     (Tag(0x0008, 0x1090), "ManufacturerModelName"),
     (Tag(0x0018, 0x0087), "MagneticFieldStrength"),
     (SERIES_NUMBER, "SeriesNumber"),
-    (Tag(0x0008, 0x103E), "SeriesDescription"),
+    (SERIES_DESCRIPTION, "SeriesDescription"),
     (Tag(0x0018, 0x1030), "ProtocolName"),
     (IMAGE_TYPE, "ImageType"),
     (Tag(0x0018, 0x0020), "ScanningSequence"),
@@ -267,20 +268,177 @@ pub fn known_series(image: &Path) -> Option<Vec<PathBuf>> {
 /// A DICOM image's Series Instance UID, from the start of its header; None if it isn't a DICOM image (or a
 /// DICOMDIR, or can't be read).
 pub fn series_uid(p: &Path) -> Option<String> {
-    series_head(p, &Arc::new(AtomicU64::new(0))).map(|(uid, _)| uid)
+    series_head(p, &Arc::new(AtomicU64::new(0))).map(|h| h.uid)
 }
 
-/// Series Instance UID and Series Number: they come early, so reading stops before the image's private groups.
-fn series_head(p: &Path, counter: &Arc<AtomicU64>) -> Option<(String, i64)> {
+/// What the start of an image's header says about its series.
+struct Head {
+    uid: String,
+    number: i64,
+    description: String,
+}
+
+/// Series Instance UID, Number and Description: they come early, so reading stops before the image's private
+/// groups (and its pixels).
+fn series_head(p: &Path, counter: &Arc<AtomicU64>) -> Option<Head> {
     if !has_dicom_extension(p) && !(maybe_dicom_name(p) && has_magic(p)) {
         return None;
     }
-    let r = nifti::open_plain(p, counter).ok()?;
+    let r = nifti::open_buffered(p, counter, HEADER_BUFFER).ok()?;
     let obj = OpenFileOptions::new().read_until(Tag(0x0020, 0x0012)).from_reader(r).ok()?;
     if obj.meta().media_storage_sop_class_uid().trim_end_matches('\0') == DIRECTORY_SOP_CLASS {
         return None;
     }
-    Some((text(&obj, SERIES_UID).unwrap_or_default(), int(&obj, SERIES_NUMBER).unwrap_or(i64::MAX)))
+    Some(Head {
+        uid: text(&obj, SERIES_UID).unwrap_or_default(),
+        number: int(&obj, SERIES_NUMBER).unwrap_or(i64::MAX),
+        description: text(&obj, SERIES_DESCRIPTION).unwrap_or_default(),
+    })
+}
+
+/// One DICOM series among a folder's files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeriesGroup {
+    /// Series Number (`i64::MAX` without one).
+    pub number: i64,
+    pub description: String,
+    /// Its files, by name: the first is the one the browser opens it by.
+    pub files: Vec<PathBuf>,
+}
+
+impl SeriesGroup {
+    /// `#2 AAHScout · 1 file`.
+    pub fn label(&self) -> String {
+        let n = self.files.len();
+        let number = if self.number == i64::MAX { "#?".to_string() } else { format!("#{}", self.number) };
+        let desc = if self.description.is_empty() { "(no description)" } else { &self.description };
+        format!("{number} {desc} · {n} file{}", if n == 1 { "" } else { "s" })
+    }
+}
+
+/// Folders scanned lately: (folder, its modification time, how many files were given) → its series. A folder
+/// whose files change gets a new modification time, so it is scanned again.
+type ScanKey = (PathBuf, Option<std::time::SystemTime>, usize);
+static SCANNED: std::sync::Mutex<Vec<(ScanKey, Arc<Vec<SeriesGroup>>)>> = std::sync::Mutex::new(Vec::new());
+const SCANNED_MAX: usize = 256;
+
+/// Reading headers on this many threads: on a network mount each one waits on a round trip, not on the disk
+/// (measured on an NFS mount: one thread reads about 50 headers a second, 32 about 900).
+#[cfg(not(target_arch = "wasm32"))]
+const SCAN_THREADS: usize = 32;
+
+/// Headers are read this much at a time (not the 1 MiB images are): a network mount fetches what is asked for.
+const HEADER_BUFFER: usize = 64 << 10;
+
+/// The DICOM series among `files` (those in folder `dir`; files that aren't DICOM images are left out), in
+/// series-number order. Only the start of each header is read, on several threads; the result is remembered
+/// for the folder as long as it doesn't change.
+pub fn series_in(dir: &Path, files: &[PathBuf]) -> Vec<SeriesGroup> {
+    let candidates: Vec<&PathBuf> = files.iter().filter(|p| has_dicom_extension(p) || maybe_dicom_name(p)).collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mtime = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+    #[cfg(target_arch = "wasm32")]
+    let mtime: Option<std::time::SystemTime> = None;
+    let key: ScanKey = (dir.to_path_buf(), mtime, candidates.len());
+    if mtime.is_some()
+        && let Some((_, g)) = SCANNED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key)
+    {
+        return g.to_vec();
+    }
+    let heads = read_heads(&candidates);
+    let mut groups: Vec<(String, SeriesGroup)> = Vec::new();
+    for (p, h) in candidates.iter().zip(heads) {
+        let Some(h) = h else { continue };
+        match groups.iter_mut().find(|(u, _)| *u == h.uid) {
+            Some((_, g)) => {
+                g.number = g.number.min(h.number);
+                if g.description.is_empty() {
+                    g.description = h.description;
+                }
+                g.files.push((*p).clone());
+            }
+            None => groups
+                .push((h.uid, SeriesGroup { number: h.number, description: h.description, files: vec![(*p).clone()] })),
+        }
+    }
+    let mut groups: Vec<SeriesGroup> = groups.into_iter().map(|(_, g)| g).collect();
+    for g in &mut groups {
+        g.files.sort();
+    }
+    groups.sort_by(|a, b| a.number.cmp(&b.number).then(a.files[0].cmp(&b.files[0])));
+    if mtime.is_some() {
+        let mut s = SCANNED.lock().unwrap_or_else(|e| e.into_inner());
+        s.retain(|(k, _)| k.0 != key.0);
+        if s.len() >= SCANNED_MAX {
+            s.remove(0);
+        }
+        s.push((key, Arc::new(groups.clone())));
+    }
+    groups
+}
+
+/// `series_head` of each file, in order: on several threads, natively.
+fn read_heads(files: &[&PathBuf]) -> Vec<Option<Head>> {
+    let counter = Arc::new(AtomicU64::new(0));
+    #[cfg(not(target_arch = "wasm32"))]
+    if files.len() > 1 {
+        let chunk = files.len().div_ceil(SCAN_THREADS);
+        return std::thread::scope(|s| {
+            let handles: Vec<_> = files
+                .chunks(chunk)
+                .map(|part| {
+                    let counter = counter.clone();
+                    s.spawn(move || part.iter().map(|p| series_head(p, &counter)).collect::<Vec<_>>())
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+    }
+    files.iter().map(|p| series_head(p, &counter)).collect()
+}
+
+/// The series of folders listed so far (`set_dir_series`): the browser shows a row per series.
+static DIRS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Arc<Vec<SeriesGroup>>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Record folder `dir`'s series (and so each series' members, for opening them: `set_series`).
+pub fn set_dir_series(dir: &Path, groups: Vec<SeriesGroup>) {
+    for g in &groups {
+        if let Some(first) = g.files.first() {
+            set_series(first, g.files.clone());
+        }
+    }
+    DIRS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), Arc::new(groups));
+}
+
+/// `set_dir_series` from a server listing's `series`: `[{number, description, files: [names in dir]}]`. Anything
+/// malformed is left out.
+pub fn set_dir_series_json(dir: &Path, json: &str) {
+    let Ok(serde_json::Value::Array(groups)) = serde_json::from_str::<serde_json::Value>(json) else { return };
+    let groups = groups
+        .iter()
+        .map(|g| SeriesGroup {
+            number: g["number"].as_i64().unwrap_or(i64::MAX),
+            description: g["description"].as_str().unwrap_or_default().to_string(),
+            files: g["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.as_str())
+                .map(|f| dir.join(f))
+                .collect(),
+        })
+        .filter(|g| !g.files.is_empty())
+        .collect();
+    set_dir_series(dir, groups);
+}
+
+/// What `set_dir_series` recorded for folder `dir`, if anything.
+pub fn dir_series(dir: &Path) -> Option<Arc<Vec<SeriesGroup>>> {
+    DIRS.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned()
 }
 
 /// The files opening `image` reads: its series' files when known (`set_series`), else those beside it that could
@@ -377,7 +535,11 @@ fn open_dicom(
     counter: &Arc<AtomicU64>,
     header_only: bool,
 ) -> Result<dicom_object::DefaultDicomObject, String> {
-    let r = nifti::open_plain(path, counter)?;
+    let r = if header_only {
+        nifti::open_buffered(path, counter, HEADER_BUFFER)?
+    } else {
+        nifti::open_plain(path, counter)?
+    };
     let mut opts = OpenFileOptions::new();
     if header_only {
         opts = opts.read_until(PIXEL_DATA);
@@ -553,17 +715,19 @@ pub struct Series {
 
 /// Read the series `image` belongs to (with the files beside it).
 pub fn read(image: &Path, counter: &Arc<AtomicU64>) -> Result<Series, String> {
-    let files = folder_files(image);
-    // a cheap first look (the series uid) keeps a flat folder of many series from being scanned in full
-    let uid = series_head(image, counter).map(|(u, _)| u);
+    // the series' files: known (from a listing), else found by a quick look at the start of each header in the
+    // folder, so a flat folder of many series isn't scanned in full
+    let files = match known_series(image).filter(|f| !f.is_empty()) {
+        Some(f) => f,
+        None => {
+            let dir = image.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let group = series_in(dir, &folder_files(image)).into_iter().find(|g| g.files.iter().any(|f| f == image));
+            group.map(|g| g.files).unwrap_or_else(|| vec![image.to_path_buf()])
+        }
+    };
     let mut scans: Vec<Scanned> = Vec::new();
     let mut own = None;
-    for p in &files {
-        // files of other series, or that aren't DICOM images (or can't be read), are skipped; the one asked for
-        // must be one
-        if p != image && (uid.is_none() || series_head(p, counter).map(|(u, _)| u) != uid) {
-            continue;
-        }
+    for p in files.iter().chain((!files.iter().any(|f| f == image)).then_some(&image.to_path_buf())) {
         match scan(p, scans.len(), counter) {
             Ok(s) => {
                 if p == image {
@@ -813,14 +977,6 @@ fn decode(b: &[u8], t: DType) -> f64 {
 /// One file per series among `files` (the first by name), for listing a folder: series in the order of their
 /// series number. Files that aren't DICOM are left out.
 pub fn one_per_series(files: &[PathBuf]) -> Vec<PathBuf> {
-    let counter = Arc::new(AtomicU64::new(0));
-    let mut seen: Vec<(i64, String, PathBuf)> = Vec::new();
-    for p in files {
-        let Some((uid, number)) = series_head(p, &counter) else { continue };
-        if !seen.iter().any(|(_, u, _)| *u == uid) {
-            seen.push((number, uid, p.clone()));
-        }
-    }
-    seen.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
-    seen.into_iter().map(|(_, _, p)| p).collect()
+    let dir = files.first().and_then(|p| p.parent()).unwrap_or(Path::new("."));
+    series_in(dir, files).into_iter().filter_map(|g| g.files.into_iter().next()).collect()
 }

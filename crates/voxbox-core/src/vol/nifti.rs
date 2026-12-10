@@ -419,8 +419,18 @@ fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, S
 
 /// The file at `path` as it is (never decompressed), counting the bytes read in `counter`.
 pub(super) fn open_plain(path: &Path, counter: &Arc<AtomicU64>) -> Result<Box<dyn Read + Send>, String> {
+    open_buffered(path, counter, 1 << 20)
+}
+
+/// The same, read `capacity` bytes at a time: small for reading only a header (on a network mount each read
+/// fetches what it asks for, so a large buffer fetches much of the file).
+pub(super) fn open_buffered(
+    path: &Path,
+    counter: &Arc<AtomicU64>,
+    capacity: usize,
+) -> Result<Box<dyn Read + Send>, String> {
     let f = crate::vfs::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Box::new(BufReader::with_capacity(1 << 20, Counting { inner: f, n: counter.clone() })))
+    Ok(Box::new(BufReader::with_capacity(capacity, Counting { inner: f, n: counter.clone() })))
 }
 
 fn lower_name(p: &Path) -> String {

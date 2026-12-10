@@ -51,11 +51,12 @@ fn frame(a: &App, cols: u16, rows: u16) -> String {
         .join("\n")
 }
 
-/// Feed the browser the listing it asked for, as the main loop does (synchronously).
+/// Feed the browser the listing it asked for, as the main loop does (`load::start_listing`, then its message).
 fn list(a: &mut App) {
     let (dir, id) = a.req.listing.take().expect("a listing was asked for");
-    let r = voxbox_core::files::list_dir(&dir);
-    a.on_msg(Msg::Listed(id, dir, r));
+    let (tx, rx) = crossbeam_channel::unbounded();
+    voxbox_core::load::start_listing(dir, id, tx);
+    a.on_msg(rx.recv().expect("a listing"));
 }
 
 /// Names of the browser's rows (directories end in `/`).
@@ -70,6 +71,7 @@ fn rows(a: &App) -> Vec<String> {
             Row::Device(Device::Folder) => "[folder]".to_string(),
             Row::Entry(i) if entries[*i].is_dir => format!("{}/", entries[*i].name),
             Row::Entry(i) => entries[*i].name.clone(),
+            Row::Series(k) => a.browse_series().unwrap()[*k].label(),
         })
         .collect()
 }

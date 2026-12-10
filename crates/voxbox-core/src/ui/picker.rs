@@ -155,6 +155,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     if browse {
         let b = &p.browse;
         let entries = b.entries.as_deref().unwrap_or_default();
+        let series = app.browse_series();
         let shown = (p.purpose == Purpose::Open && app.vol.is_some())
             .then(|| app.files.list.get(app.files.idx).map(|f| crate::app::absolute(f)))
             .flatten();
@@ -179,6 +180,14 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                     };
                     (what.to_string(), Style::new().fg(theme::accent()), false, false)
                 }
+                Row::Series(k) => match series.as_ref().and_then(|s| s.get(k)) {
+                    Some(g) => {
+                        let current = shown.as_ref().is_some_and(|f| g.files.contains(f));
+                        let mark = g.files.first().is_some_and(|f| marked.contains(f.as_path()));
+                        (g.label(), Style::new(), current, mark)
+                    }
+                    None => (String::new(), Style::new(), false, false),
+                },
                 Row::Entry(j) => {
                     let e = &entries[j];
                     if e.is_dir {
