@@ -422,8 +422,10 @@ warnings: a layer that **does not overlap** the base, or is in a **different spa
 space, from the sform / qform codes; scanner and aligned count as the same).
 
 Every key in the table below is also a row of the **Layer** menu, which acts on the selected row without the panel
-open or focused (the menu shows the key as `L e`: the panel, then the key). Selecting from the menu with the panel
-closed says in the footer which image is selected.
+open or focused (the menu shows the key as `L e`: the panel, then the key). Each of them says in the footer what it
+did (`opacity 70% · zstat1.nii.gz`, `seg.nii moved down the stack`, `zstat1.nii.gz is now the base`). That matters
+most for the four keys that mean something else outside the panel: `Space` (play), `+` `-` (zoom), `f` (centre) and
+`m` (lightbox). The footer's hints also change with the focus.
 
 | Key (panel focused) | Action |
 |---|---|

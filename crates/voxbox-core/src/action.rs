@@ -213,6 +213,13 @@ impl Action {
     }
 }
 
+/// The printable keys that do one thing in the viewer and another in the focused layers panel: `Space` plays / shows
+/// the selected image, `+ = -` zoom / change its opacity, `f` centres / makes a 4D layer follow, `m` opens the
+/// lightbox / makes the layer the base. Each panel action says in the footer what it did, and the footer's hints
+/// change with the focus. A test keeps this list equal to what `from_key` and `from_layers_key` do, so a new key
+/// with two meanings is a decision written down here, not an accident: prefer a key the viewer doesn't use.
+pub const PANEL_OVERLOADS: &[char] = &[' ', '+', '-', '=', 'f', 'm'];
+
 /// The action a key does in the focused layers panel (`App::layers_key`), on the selected row; None for keys the
 /// panel leaves to the viewer (`Home` / `End` it keeps itself). Some of these keys mean something else outside the
 /// panel (`f`, `m`, `+ -`, `Space`).

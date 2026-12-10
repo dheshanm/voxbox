@@ -189,6 +189,12 @@ impl App {
         }
     }
 
+    /// The selected image's name, with `(the base)` after the base's, for messages about the selection itself.
+    fn sel_label(&self) -> String {
+        let name = self.sel_name();
+        if self.stack.sel == 0 { format!("{name} (the base)") } else { name }
+    }
+
     /// The selected image's opacity (0–1).
     fn sel_opacity(&self) -> f32 {
         match self.selected() {
@@ -236,14 +242,18 @@ impl App {
         let row = self.stack.layers.row_of(self.stack.sel).saturating_add_signed(d).min(last);
         self.stack.sel = self.stack.layers.sel_at(row);
         if self.panels.meta != Some(Meta::Layers) {
-            let what = if self.stack.sel == 0 { "the base" } else { "layer" };
-            self.notify(format!("selected {what} {} · L shows the layers", self.sel_name()), false);
+            self.notify(format!("selected {} · L shows the layers", self.sel_label()), false);
         }
     }
 
     /// Move the selected row one place down the stack (`down`: towards the bottom) or up.
     pub(super) fn layer_shift(&mut self, down: bool) {
+        let row = self.stack.layers.row_of(self.stack.sel);
         self.stack.sel = self.stack.layers.shift(self.stack.sel, down);
+        if self.stack.layers.row_of(self.stack.sel) != row {
+            let way = if down { "down the stack (drawn under more)" } else { "up the stack (drawn over more)" };
+            self.notify(format!("{} moved {way}", self.sel_name()), false);
+        }
     }
 
     /// The selected image's opacity by `d` (±0.1), in steps of 10%.
@@ -260,6 +270,8 @@ impl App {
                 b.opacity = step(b.opacity);
             }
         }
+        // `+ -` zoom outside the panel: say what they did here
+        self.notify(format!("opacity {:.0}% · {}", self.sel_opacity() * 100.0, self.sel_name()), false);
     }
 
     /// The selected label map's outline on / off.
@@ -268,6 +280,11 @@ impl App {
             self.sel_overlay().and_then(|i| self.stack.layers.get_mut(i))
         {
             *outline = !*outline;
+            let on = *outline;
+            self.notify(
+                format!("{} · {}", if on { "outline: boundaries only" } else { "filled labels" }, self.sel_name()),
+                false,
+            );
         }
     }
 
@@ -282,21 +299,35 @@ impl App {
     pub(super) fn layer_follow(&mut self) {
         if let Some(i) = self.sel_4d_layer() {
             self.toggle_follow(i);
+            // `f` centres the zoom view outside the panel: say what it did here
+            let msg = match self.stack.layers.get(i).map(|l| l.t) {
+                Some(LayerT::Follow) => format!("{} follows the base's volume", self.sel_name()),
+                Some(LayerT::Fixed(t)) => format!("{} pinned to vol {t} (← → step it)", self.sel_name()),
+                None => return,
+            };
+            self.notify(msg, false);
         }
     }
 
     /// The selected layer becomes the base (`promote`).
     pub(super) fn layer_promote(&mut self) {
         if let Some(i) = self.sel_overlay() {
+            let name = self.sel_name();
             self.promote(i);
+            // `m` is the lightbox outside the panel: say what it did here (when it did: `promote` may refuse)
+            if self.stack.sel == 0 && self.vol.as_ref().is_some_and(|v| v.name() == name) {
+                self.notify(format!("{name} is now the base"), false);
+            }
         }
     }
 
     /// Remove the selected layer (the base can't be: it is the image being viewed).
     pub(super) fn layer_remove(&mut self) {
         if let Some(i) = self.sel_overlay() {
+            let name = self.sel_name();
             let row = self.stack.layers.row_of(self.stack.sel);
             self.stack.layers.remove(i);
+            self.notify(format!("removed {name} · a adds a layer"), false);
             self.stack.sel = self.stack.layers.sel_at(row.min(self.stack.layers.rows() - 1));
             if self.panels.show_strip {
                 self.req.clear = self.graphics().is_some();
@@ -305,14 +336,20 @@ impl App {
     }
 
     /// Show or hide the selected image: a layer, or the base itself (the panes keep its grid, drawn black).
+    /// `v` anywhere, `Space` in the layers panel (where it doesn't play), and the Layer menu: a message says which.
     pub(super) fn toggle_selected(&mut self) {
-        match self.stack.sel.checked_sub(1) {
-            Some(i) => self.toggle_visible(Some(i)),
+        let shown = match self.stack.sel.checked_sub(1) {
+            Some(i) => {
+                self.toggle_visible(Some(i));
+                self.stack.layers.get(i).is_some_and(|l| l.visible)
+            }
             None => {
                 let b = self.stack.layers.base_mut();
                 b.visible = !b.visible;
+                b.visible
             }
-        }
+        };
+        self.notify(format!("{} {}", self.sel_label(), if shown { "shown" } else { "hidden" }), false);
     }
 
     /// The selected layer (index into `layers`), if it has more than one volume.

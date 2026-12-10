@@ -2005,5 +2005,67 @@ fn the_layer_menu_from_the_keyboard() {
     a.stack.sel = 0;
     a.act(voxbox_core::action::Action::LayerSelectNext);
     let flash = a.panels.flash.as_ref().map(|f| f.text.clone()).unwrap_or_default();
-    assert!(flash.contains("selected layer seg"), "{flash}");
+    assert_eq!(flash, "selected seg.nii · L shows the layers");
+}
+
+/// The footer message after a key or action, if any.
+fn flash(a: &App) -> String {
+    a.panels.flash.as_ref().map(|f| f.text.clone()).unwrap_or_default()
+}
+
+/// The panel's keys that mean something else in the viewer (`+ -`, `Space`, `f`, `m`), and the Layer menu's rows,
+/// say in the footer what they did.
+#[test]
+fn panel_actions_say_what_they_did() {
+    use voxbox_core::action::Action as A;
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = stack_app(dir.path());
+    press(&mut a, "L");
+    // the base: + would zoom outside the panel; here it fades the base
+    press(&mut a, "-");
+    assert_eq!(flash(&a), "opacity 90% · base.nii");
+    // Space would play outside the panel; here it hides the selected image
+    press(&mut a, "Space");
+    assert_eq!(flash(&a), "base.nii (the base) hidden");
+    press(&mut a, "Space");
+    // the label map: outline, and moving it in the stack
+    a.stack.sel = 2;
+    press(&mut a, "e");
+    assert_eq!(flash(&a), "outline: boundaries only · seg.nii");
+    press(&mut a, "e");
+    assert_eq!(flash(&a), "filled labels · seg.nii");
+    key(&mut a, KeyCode::Up, KeyModifiers::SHIFT);
+    assert_eq!(flash(&a), "seg.nii moved down the stack (drawn under more)");
+    // the scalar map: m would open the lightbox outside the panel; here zstat becomes the base
+    a.stack.sel = a.stack.layers.list().iter().position(|l| l.name() == "zstat.nii").unwrap() + 1;
+    press(&mut a, "m");
+    assert_eq!(flash(&a), "zstat.nii is now the base");
+    assert!(a.layout.lightbox.is_none());
+    // removing, from the menu's row with the panel closed
+    press(&mut a, "Esc");
+    a.stack.sel = 1;
+    let name = a.selected().unwrap().name();
+    a.act(A::LayerRemove);
+    assert_eq!(flash(&a), format!("removed {name} · a adds a layer"));
+    // v (anywhere) says it too
+    a.stack.sel = 0;
+    press(&mut a, "v");
+    assert_eq!(flash(&a), "zstat.nii (the base) hidden");
+}
+
+/// A 4D layer that follows the base, pinned and freed with `f` in the panel (the zoom view's centring outside it).
+#[test]
+fn following_the_base_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_with(dir.path());
+    let aff = a.vol.as_ref().unwrap().canon.affine;
+    let run = synth::write(&dir.path().join("run.nii"), &Spec::new([24, 28, 26, 3], DType::F32, aff), |i, _, _, t| {
+        (i + t) as f64
+    })
+    .unwrap();
+    load_layer(&mut a, LayerSpec::new(run, Kind::Scalar), true);
+    press(&mut a, "L f");
+    assert_eq!(flash(&a), "run.nii pinned to vol 0 (← → step it)");
+    press(&mut a, "f");
+    assert_eq!(flash(&a), "run.nii follows the base's volume");
 }
