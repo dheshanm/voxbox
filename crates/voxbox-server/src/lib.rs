@@ -9,6 +9,8 @@
 //! - `GET /api/v1/list?path=P[&ancestors=N][&recursive=1]`: listings for the page (`share::Fs::listings`).
 //! - `GET /api/v1/raw?path=P`: a file's bytes as stored (a `.gz` stays compressed: the page decompresses it), with
 //!   Range requests and ETags.
+//! - `GET /api/v1/series?path=P`: the files of the DICOM series P belongs to, in its folder (the page can't read
+//!   their headers without fetching them all, and a folder may hold many series).
 //! - anything else: the web viewer.
 
 pub mod share;
@@ -52,6 +54,7 @@ pub fn router(cfg: Config) -> Router {
         .route("/api/v1/info", get(info))
         .route("/api/v1/list", get(list))
         .route("/api/v1/raw", get(raw))
+        .route("/api/v1/series", get(series))
         .fallback(web::serve)
         .with_state(cfg)
 }
@@ -128,6 +131,47 @@ async fn raw(State(cfg): State<Shared>, Query(q): Query<RawQuery>, req: Request)
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     res.into_response()
+}
+
+#[derive(Serialize)]
+struct SeriesReply {
+    files: Vec<String>,
+}
+
+/// The files of the DICOM series `path` belongs to, among those in its folder (it among them): the browser can't
+/// tell without fetching every file there, and a folder can hold many series. Just `path` if it isn't DICOM.
+async fn series(State(cfg): State<Shared>, headers: HeaderMap, Query(q): Query<RawQuery>) -> Response {
+    log(&cfg, &headers, "series", &q.path);
+    let c = cfg.clone();
+    let path = q.path.clone();
+    let r = tokio::task::spawn_blocking(move || -> Result<Vec<String>, share::Error> {
+        let (real, _) = c.fs.file(&path)?;
+        let Some(uid) = voxbox_core::vol::dicom::series_uid(&real) else { return Ok(vec![path]) };
+        let (_, dirs, _) = c.fs.listings(&path, 0, false)?;
+        let mut files = Vec::new();
+        if let Some(d) = dirs.first() {
+            let at = if d.path == "/" { "" } else { d.path.as_str() };
+            for e in d.entries.iter().filter(|e| !e.dir) {
+                let served = format!("{at}/{}", e.name);
+                let same =
+                    c.fs.file(&served)
+                        .is_ok_and(|(r, _)| voxbox_core::vol::dicom::series_uid(&r).as_ref() == Some(&uid));
+                if same || served == path {
+                    files.push(served);
+                }
+            }
+        }
+        if !files.contains(&path) {
+            files.push(path);
+        }
+        Ok(files)
+    })
+    .await;
+    match r {
+        Ok(Ok(files)) => no_store(Json(SeriesReply { files }).into_response()),
+        Ok(Err(e)) => error(e),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 fn error(e: share::Error) -> Response {

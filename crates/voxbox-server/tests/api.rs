@@ -90,3 +90,55 @@ async fn the_viewer_or_why_it_isnt_there() {
         assert!(String::from_utf8_lossy(&body).contains("--web-dir"));
     }
 }
+
+/// A minimal DICOM image of series `uid` (one 2×2 slice).
+fn dicom_file(path: &std::path::Path, uid: &str, n: u32) {
+    use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
+    let mut o = dicom_object::InMemDicomObject::new_empty();
+    let mut put = |g, e, vr, v: PrimitiveValue| o.put(DataElement::new(Tag(g, e), vr, v));
+    put(0x0008, 0x0016, VR::UI, "1.2.840.10008.5.1.4.1.1.4".into());
+    put(0x0008, 0x0018, VR::UI, format!("1.2.826.0.1.3680043.10.9.{n}").into());
+    put(0x0020, 0x000E, VR::UI, uid.into());
+    put(0x0028, 0x0010, VR::US, 2u16.into());
+    put(0x0028, 0x0011, VR::US, 2u16.into());
+    put(0x7FE0, 0x0010, VR::OW, vec![0u8; 8].into());
+    let f = o.with_meta(dicom_object::FileMetaTableBuilder::new().transfer_syntax("1.2.840.10008.1.2.1")).unwrap();
+    f.write_to_file(path).unwrap();
+}
+
+/// A flat folder of two DICOM series (and a file that isn't one): the series route names only the files of the
+/// one asked about, so the viewer fetches those and not the whole folder.
+#[tokio::test]
+async fn a_dicom_series_among_others_in_its_folder() {
+    let (t, app) = app();
+    let dir = t.path().join("scans");
+    std::fs::create_dir(&dir).unwrap();
+    for (i, name) in ["a.1.dcm", "a.2.dcm", "a.3.dcm"].iter().enumerate() {
+        dicom_file(&dir.join(name), "1.2.3.1", i as u32);
+    }
+    for (i, name) in ["b.1", "b.2"].iter().enumerate() {
+        dicom_file(&dir.join(name), "1.2.3.2", 10 + i as u32);
+    }
+    std::fs::write(dir.join("notes.txt"), b"not an image").unwrap();
+    let files = |uri: &str| {
+        let app = app.clone();
+        let uri = uri.to_string();
+        async move {
+            let (s, _, body) = get(&app, &uri, None).await;
+            assert_eq!(s, StatusCode::OK, "{uri}");
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let mut f: Vec<String> =
+                v["files"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+            f.sort();
+            f
+        }
+    };
+    assert_eq!(
+        files("/api/v1/series?path=/d/scans/a.2.dcm").await,
+        ["/d/scans/a.1.dcm", "/d/scans/a.2.dcm", "/d/scans/a.3.dcm"]
+    );
+    assert_eq!(files("/api/v1/series?path=/d/scans/b.1").await, ["/d/scans/b.1", "/d/scans/b.2"]);
+    // not DICOM: just itself
+    assert_eq!(files("/api/v1/series?path=/d/sub-01/anat/t1.nii.gz").await, ["/d/sub-01/anat/t1.nii.gz"]);
+    assert_eq!(get(&app, "/api/v1/series?path=/etc/hosts", None).await.0, StatusCode::NOT_FOUND);
+}

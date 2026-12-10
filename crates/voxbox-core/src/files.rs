@@ -11,10 +11,18 @@ use crate::vfs;
 pub const MAX_FILES: usize = 20_000;
 
 /// File names voxbox lists when searching directories and globs. (`.img` is left out: it is the data half of a
-/// `.hdr` pair. A file named directly is always opened, whatever its name.)
+/// `.hdr` pair. A file named directly is always opened, whatever its name. DICOM files without an extension are
+/// found by looking inside: see `walk`.)
 pub fn is_image(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh", ".nrrd", ".nhdr"].iter().any(|e| name.ends_with(e))
+    [".nii", ".nii.gz", ".hdr", ".hdr.gz", ".mgz", ".mgh", ".nrrd", ".nhdr", ".dcm", ".ima"]
+        .iter()
+        .any(|e| name.ends_with(e))
+}
+
+/// Something voxbox can open: an image by its name, or a DICOM file by its content.
+pub fn is_openable(p: &Path) -> bool {
+    is_image(p) || crate::vol::dicom::is_dicom(p)
 }
 
 /// Colour tables (lookup tables) a labels layer can use: FreeSurfer `.txt` / `.ctbl`, FSLeyes `.lut`.
@@ -46,11 +54,13 @@ fn hidden(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
-/// Images under `dir`, recursively, sorted per directory, at most `MAX_FILES` in `out`.
+/// Images under `dir`, recursively, sorted per directory, at most `MAX_FILES` in `out`. A folder's DICOM files
+/// (by extension, or without one and with the DICOM magic) are listed one per series.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = vfs::read_dir(dir) else { return };
     let mut entries: Vec<vfs::DirEntry> = rd.into_iter().filter(|e| !hidden(&e.path)).collect();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut dicom = Vec::new();
     for e in entries {
         if out.len() >= MAX_FILES {
             return;
@@ -60,9 +70,15 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             if !is_symlink(&e.path) {
                 walk(&e.path, out);
             }
+        } else if crate::vol::dicom::has_dicom_extension(&e.path) || crate::vol::dicom::maybe_dicom_name(&e.path) {
+            dicom.push(e.path);
         } else if is_image(&e.path) && vfs::is_file(&e.path) {
             out.push(e.path);
         }
+    }
+    if !dicom.is_empty() {
+        let room = MAX_FILES.saturating_sub(out.len());
+        out.extend(crate::vol::dicom::one_per_series(&dicom).into_iter().take(room));
     }
 }
 
@@ -77,7 +93,7 @@ pub fn expand(arg: &str) -> Result<Vec<PathBuf>, String> {
     if vfs::is_dir(&p) {
         walk(&p, &mut out);
         if out.is_empty() {
-            return Err(format!("{arg}: no NIfTI files in this directory"));
+            return Err(format!("{arg}: no images in this directory"));
         }
     } else if vfs::is_file(&p) {
         out.push(p);
@@ -98,7 +114,7 @@ pub fn expand(arg: &str) -> Result<Vec<PathBuf>, String> {
             }
         }
         if out.is_empty() {
-            return Err(format!("{arg}: no NIfTI files match"));
+            return Err(format!("{arg}: no images match"));
         }
     } else {
         return Err(format!("{arg}: no such file"));

@@ -52,8 +52,11 @@ locally and are never uploaded.
 - **Scripting**: batch PNG snapshots and JSON output of header information.
 - **Shareable views**: links that reproduce the file, cursor position and layers in the web viewer.
 
-Supported formats: `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), FreeSurfer `.mgz`/`.mgh`, and
-NRRD `.nrrd`/`.nhdr` (raw, gzip or ASCII data, attached or in a file of its own; a DWI's `DWMRI_*` gradients are read).
+Supported formats: `.nii`, `.nii.gz` and `.hdr`/`.img` (NIfTI-1, NIfTI-2, Analyze), FreeSurfer `.mgz`/`.mgh`,
+NRRD `.nrrd`/`.nhdr` (raw, gzip or ASCII data, attached or in a file of its own; a DWI's `DWMRI_*` gradients are read),
+and DICOM series (uncompressed: classic slices with or without a file extension, Siemens mosaics and enhanced
+multi-frame files; echoes and time points become volumes, and diffusion b-values and directions are read). Opening
+any file of a DICOM series opens the whole series; a folder lists one entry per series.
 
 | Layers: segmentation on the T1w | Time series (BOLD) | Diffusion: shells and directions |
 |---|---|---|

@@ -127,6 +127,7 @@
           window.voxbox_progress(m.id, m.read);
         } else {
           busy--;
+          fetchDone();
           if (m.error !== undefined) window.voxbox_fetch_failed(m.id, m.error);
           else {
             window.voxbox_fetched(m.id, new Uint8Array(m.data));
@@ -150,6 +151,8 @@
         window.voxbox_fetched(id, new Uint8Array(await file.arrayBuffer()));
       } catch (e) {
         window.voxbox_fetch_failed(id, String(e));
+      } finally {
+        fetchDone();
       }
     }
 
@@ -161,19 +164,56 @@
         window.voxbox_fetched(id, new Uint8Array(await r.arrayBuffer()));
       } catch (e) {
         window.voxbox_fetch_failed(id, String(e.message || e));
+      } finally {
+        fetchDone();
       }
     }
 
+    // A few files are read at a time, the rest wait their turn: a DICOM series can be thousands of files, and a
+    // browser asked for them all at once refuses ("Failed to fetch").
+    const MAX_FETCHES = 6;
+    let fetching = 0;
+    const fetchQueue = [];
+    function fetchDone() {
+      fetching = Math.max(0, fetching - 1);
+      while (fetching < MAX_FETCHES && fetchQueue.length) startFetch(...fetchQueue.shift());
+    }
+
     window.voxbox_fetch = (id, path) => {
+      if (fetching >= MAX_FETCHES) return void fetchQueue.push([id, path]);
+      startFetch(id, path);
+    };
+
+    function startFetch(id, path) {
+      fetching++;
       const file = held.get(path);
       const url = file ? null : urlOf(path);
-      if (!file && !url) return later(() => window.voxbox_fetch_failed(id, "no longer held by the page"));
+      if (!file && !url) {
+        fetchDone();
+        return later(() => window.voxbox_fetch_failed(id, "no longer held by the page"));
+      }
       if (!worker) startWorker();
       if (!worker) return file ? readHere(id, file) : downloadHere(id, url);
       busy++;
       const r = file ? { id, file } : { id, url };
       if (workerReady) worker.postMessage(r);
       else queue.push(r);
+    }
+
+    // The files of the DICOM series `path` is in, from the server (it reads their headers; the page would have to
+    // fetch them all): told to voxbox (`voxbox_set_series`, empty when nobody can tell), then `voxbox_listed(token)`.
+    window.voxbox_series = async (token, path) => {
+      await null; // answered later, never from inside the call
+      let files = "";
+      try {
+        if (server && !path.startsWith("/@")) {
+          const r = await fetch(api("series?" + new URLSearchParams({ path })), { credentials: "same-origin" });
+          // an older server has no such route (and a sign-in proxy may answer with a page): read the folder then
+          if (r.ok && (r.headers.get("content-type") || "").includes("json")) files = (await r.json()).files.join("\n");
+        }
+      } catch (e) {}
+      window.voxbox_set_series(path, files);
+      window.voxbox_listed(token, null);
     };
 
     // Listings voxbox asks for, all answered `voxbox_listed(token, error)`: `path` (a folder, or a file's folder),

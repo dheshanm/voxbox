@@ -1,0 +1,449 @@
+//! DICOM series: classic slices, echoes, rescaling, Siemens mosaics and enhanced multi-frame files, written here
+//! with dicom-rs. Each image is the synthetic phantom sampled at its voxels' world positions, so a voxel's value
+//! must be the phantom at the world position voxbox gives it: that checks the geometry and the values at once.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+use dicom_core::value::DataSetSequence;
+use dicom_core::{DataElement, PrimitiveValue, Tag, VR};
+use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
+use voxbox_core::vol::synth::phantom;
+use voxbox_core::vol::{DType, Source, Volume};
+
+const EXPLICIT_LE: &str = "1.2.840.10008.1.2.1";
+const IMPLICIT_LE: &str = "1.2.840.10008.1.2";
+const MR: &str = "1.2.840.10008.5.1.4.1.1.4";
+const ENHANCED_MR: &str = "1.2.840.10008.5.1.4.1.1.4.1";
+
+fn open(p: &Path) -> Volume {
+    Volume::open(p, &Arc::new(AtomicU64::new(0))).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn try_open(p: &Path) -> Result<Volume, String> {
+    Volume::open(p, &Arc::new(AtomicU64::new(0)))
+}
+
+fn s(obj: &mut InMemDicomObject, tag: (u16, u16), vr: VR, v: &str) {
+    obj.put(DataElement::new(Tag(tag.0, tag.1), vr, PrimitiveValue::from(v)));
+}
+
+fn us(obj: &mut InMemDicomObject, tag: (u16, u16), v: u16) {
+    obj.put(DataElement::new(Tag(tag.0, tag.1), VR::US, PrimitiveValue::from(v)));
+}
+
+fn seq(obj: &mut InMemDicomObject, tag: (u16, u16), items: Vec<InMemDicomObject>) {
+    obj.put(DataElement::new(Tag(tag.0, tag.1), VR::SQ, DataSetSequence::from(items)));
+}
+
+fn ds(v: &[f64]) -> String {
+    v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join("\\")
+}
+
+/// Geometry of a stack (LPS): row direction, column direction, the first slice's corner, spacing.
+#[derive(Clone, Copy)]
+struct Geom {
+    rows: usize,
+    cols: usize,
+    row_dir: [f64; 3],
+    col_dir: [f64; 3],
+    normal: [f64; 3],
+    origin: [f64; 3],
+    /// Row spacing, column spacing, slice spacing.
+    spacing: [f64; 3],
+}
+
+impl Geom {
+    /// LPS position of pixel (i = column, j = row) of slice `k`.
+    fn lps(&self, i: usize, j: usize, k: usize) -> [f64; 3] {
+        let [sr, sc, ss] = self.spacing;
+        std::array::from_fn(|a| {
+            self.origin[a]
+                + self.row_dir[a] * sc * i as f64
+                + self.col_dir[a] * sr * j as f64
+                + self.normal[a] * ss * k as f64
+        })
+    }
+
+    fn corner(&self, k: usize) -> [f64; 3] {
+        self.lps(0, 0, k)
+    }
+
+    /// The phantom's value at pixel (i, j) of slice k, volume t (RAS = LPS with x and y negated), as stored.
+    fn value(&self, i: usize, j: usize, k: usize, t: usize) -> i16 {
+        let p = self.lps(i, j, k);
+        phantom([-p[0], -p[1], p[2]], t).round() as i16
+    }
+}
+
+/// An oblique-free axial stack: 20 × 24 pixels at 8 mm, 22 slices, centred near the origin.
+fn axial() -> Geom {
+    Geom {
+        rows: 24,
+        cols: 20,
+        row_dir: [1.0, 0.0, 0.0],
+        col_dir: [0.0, 1.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        origin: [-76.0, -92.0, -84.0],
+        spacing: [8.0, 8.0, 8.0],
+    }
+}
+
+/// A sagittal, slightly rotated stack (row along A, column down S, slices along L).
+fn sagittal() -> Geom {
+    let (c, s_) = (0.98f64, (1.0 - 0.98f64 * 0.98).sqrt());
+    Geom {
+        rows: 22,
+        cols: 24,
+        row_dir: [0.0, -c, -s_],
+        col_dir: [0.0, -s_, c].map(|v: f64| -v),
+        normal: [1.0, 0.0, 0.0],
+        origin: [-80.0, 92.0, 84.0],
+        spacing: [8.0, 8.0, 8.0],
+    }
+}
+
+fn base(series: &str, g: &Geom, sop_class: &str) -> InMemDicomObject {
+    let mut o = InMemDicomObject::new_empty();
+    s(&mut o, (0x0008, 0x0016), VR::UI, sop_class);
+    s(&mut o, (0x0008, 0x0060), VR::CS, "MR");
+    s(&mut o, (0x0008, 0x0070), VR::LO, "VOXBOX");
+    s(&mut o, (0x0008, 0x103E), VR::LO, "phantom");
+    s(&mut o, (0x0010, 0x0010), VR::PN, "SECRET^PATIENT");
+    s(&mut o, (0x0018, 0x0080), VR::DS, "2000");
+    s(&mut o, (0x0020, 0x000E), VR::UI, series);
+    s(&mut o, (0x0020, 0x0011), VR::IS, "7");
+    us(&mut o, (0x0028, 0x0002), 1);
+    s(&mut o, (0x0028, 0x0004), VR::CS, "MONOCHROME2");
+    us(&mut o, (0x0028, 0x0010), g.rows as u16);
+    us(&mut o, (0x0028, 0x0011), g.cols as u16);
+    us(&mut o, (0x0028, 0x0100), 16);
+    us(&mut o, (0x0028, 0x0101), 16);
+    us(&mut o, (0x0028, 0x0102), 15);
+    us(&mut o, (0x0028, 0x0103), 1);
+    s(&mut o, (0x0028, 0x0030), VR::DS, &ds(&[g.spacing[0], g.spacing[1]]));
+    s(&mut o, (0x0018, 0x0050), VR::DS, &format!("{}", g.spacing[2]));
+    s(&mut o, (0x0020, 0x0037), VR::DS, &ds(&[g.row_dir, g.col_dir].concat()));
+    o
+}
+
+fn pixels(o: &mut InMemDicomObject, v: &[i16]) {
+    let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    o.put(DataElement::new(Tag(0x7FE0, 0x0010), VR::OW, PrimitiveValue::from(bytes)));
+}
+
+/// Write `o` with a fresh SOP Instance UID (the meta group checks it is a UID: digits and dots).
+fn write(o: InMemDicomObject, path: &Path, ts: &str, _what: &str) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let uid = format!("1.2.826.0.1.3680043.10.{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let mut o = o;
+    s(&mut o, (0x0008, 0x0018), VR::UI, &uid);
+    let f = o.with_meta(FileMetaTableBuilder::new().transfer_syntax(ts)).unwrap();
+    f.write_to_file(path).unwrap();
+}
+
+/// One classic file per slice and volume: `values(i, j, k, t)` stored (before rescaling).
+#[allow(clippy::too_many_arguments)]
+fn classic(
+    dir: &Path,
+    name: impl Fn(usize, usize) -> String,
+    series: &str,
+    g: &Geom,
+    nt: usize,
+    extra: impl Fn(&mut InMemDicomObject, usize, usize),
+    values: impl Fn(usize, usize, usize, usize) -> i16,
+    ts: &str,
+) -> Vec<PathBuf> {
+    let nz = 22;
+    let mut out = Vec::new();
+    for t in 0..nt {
+        for k in 0..nz {
+            let mut o = base(series, g, MR);
+            s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(k)));
+            // instance numbers run through the volumes, slices backwards (the sort must not trust them)
+            s(&mut o, (0x0020, 0x0013), VR::IS, &format!("{}", t * nz + (nz - k)));
+            extra(&mut o, k, t);
+            let v: Vec<i16> =
+                (0..g.rows).flat_map(|j| (0..g.cols).map(move |i| (i, j))).map(|(i, j)| values(i, j, k, t)).collect();
+            pixels(&mut o, &v);
+            let p = dir.join(name(k, t));
+            write(o, &p, ts, &format!("1.2.3.{series}.{t}.{k}"));
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Every voxel of volume `t` is the phantom at the world position voxbox gives it.
+fn matches_phantom(v: &Volume, t: usize, what: &str) {
+    let d = v.canon.dims;
+    for k in 0..d[2] {
+        for j in 0..d[1] {
+            for i in 0..d[0] {
+                let w = v.canon.world([i, j, k]);
+                let want = phantom(w, t).round() as f32;
+                let got = v.at([i, j, k], t);
+                assert!((got - want).abs() <= 1.0, "{what} t{t} at {:?} (world {w:?}): {got} vs {want}", [i, j, k]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_classic_series_opens_from_any_of_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, g, ts) in [("axial", axial(), EXPLICIT_LE), ("sagittal", sagittal(), IMPLICIT_LE)] {
+        let sub = dir.path().join(name);
+        std::fs::create_dir(&sub).unwrap();
+        // file names in no particular order, without extensions (as many scanners write them)
+        let files = classic(
+            &sub,
+            |k, _| format!("{}", 1000 + (k * 7919) % 22),
+            name,
+            &g,
+            1,
+            |_, _, _| {},
+            |i, j, k, t| g.value(i, j, k, t),
+            ts,
+        );
+        for f in [&files[0], &files[11], &files[21]] {
+            let v = open(f);
+            assert_eq!(v.hdr.source, Source::Dicom);
+            assert_eq!(v.hdr.format_name(), "DICOM");
+            assert_eq!((v.nt, v.dtype), (1, DType::I16), "{name}");
+            assert_eq!(v.canon.spacing, [8.0; 3], "{name}");
+            matches_phantom(&v, 0, name);
+        }
+        let v = open(&files[0]);
+        let field = |k: &str| v.hdr.fields.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone());
+        assert_eq!(field("SeriesDescription").as_deref(), Some("phantom"));
+        assert_eq!(field("Files").as_deref(), Some("22 (one image per file)"));
+        assert!(!v.hdr.fields.iter().any(|(_, x)| x.contains("SECRET")), "patient name shown: {:?}", v.hdr.fields);
+        // the folder lists as one image, opened from its first file
+        let listed = voxbox_core::files::expand(&sub.to_string_lossy()).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(voxbox_core::vol::files(&files[3]).len(), 22);
+    }
+}
+
+#[test]
+fn echoes_and_time_points_become_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    // two echoes, the second written first; volume order follows the echo number
+    let files = classic(
+        dir.path(),
+        |k, t| format!("IM_{}_{k:03}.dcm", 1 - t),
+        "echo",
+        &g,
+        2,
+        |o, _, t| s(o, (0x0018, 0x0086), VR::IS, &format!("{}", t + 1)),
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    let v = open(&files[5]);
+    assert_eq!(v.nt, 2);
+    matches_phantom(&v, 0, "echo 1");
+    matches_phantom(&v, 1, "echo 2");
+    assert!(v.hdr.fields.iter().any(|(k, x)| k == "Volumes" && x.contains("2 echoes")), "{:?}", v.hdr.fields);
+    // an echo missing one slice doesn't stack
+    std::fs::remove_file(&files[30]).unwrap();
+    let e = try_open(&files[0]).err().unwrap();
+    assert!(e.contains("43 images at 22 slice positions"), "{e}");
+}
+
+#[test]
+fn a_rescale_that_differs_between_slices_gives_float_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    // slice k stores (value - k) / (k + 1): rescaled, every voxel is the phantom again
+    let files = classic(
+        dir.path(),
+        |k, _| format!("{k}.dcm"),
+        "scaled",
+        &g,
+        1,
+        |o, k, _| {
+            s(o, (0x0028, 0x1053), VR::DS, &format!("{}", k + 1));
+            s(o, (0x0028, 0x1052), VR::DS, &format!("{k}"));
+        },
+        |i, j, k, t| ((g.value(i, j, k, t) as f64 - k as f64) / (k + 1) as f64).round() as i16,
+        EXPLICIT_LE,
+    );
+    let v = open(&files[0]);
+    assert_eq!(v.dtype, DType::F32);
+    let d = v.canon.dims;
+    for k in 0..d[2] {
+        for j in 0..d[1] {
+            for i in 0..d[0] {
+                let want = phantom(v.canon.world([i, j, k]), 0).round() as f32;
+                // rounding before rescaling loses up to half a step of slope k + 1
+                assert!((v.at([i, j, k], 0) - want).abs() <= 0.5 * d[2] as f32 + 1.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_siemens_mosaic_is_cut_into_its_slices() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Geom { rows: 20, cols: 20, origin: [-76.0, -76.0, -84.0], ..axial() };
+    let (n, side, nt) = (22usize, 5usize, 3usize);
+    let (mr, mc) = (g.rows * side, g.cols * side);
+    // the stored position is the mosaic's corner: the first tile's, moved back by half the mosaic's extra size
+    let [sr, sc, _] = g.spacing;
+    let first = g.corner(0);
+    let corner: [f64; 3] = std::array::from_fn(|a| {
+        first[a] - g.row_dir[a] * sc * (mc - g.cols) as f64 / 2.0 - g.col_dir[a] * sr * (mr - g.rows) as f64 / 2.0
+    });
+    let mut files = Vec::new();
+    for t in 0..nt {
+        let mut o = base("mosaic", &Geom { rows: mr, cols: mc, ..g }, MR);
+        s(&mut o, (0x0008, 0x0008), VR::CS, "ORIGINAL\\PRIMARY\\M\\ND\\MOSAIC");
+        s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&corner));
+        s(&mut o, (0x0020, 0x0013), VR::IS, &format!("{}", t + 1));
+        s(&mut o, (0x0018, 0x0088), VR::DS, "8");
+        o.put(DataElement::new(Tag(0x0019, 0x100A), VR::US, PrimitiveValue::from(n as u16)));
+        let mut v = vec![0i16; mr * mc];
+        for k in 0..n {
+            let (br, bc) = (k / side, k % side);
+            for j in 0..g.rows {
+                for i in 0..g.cols {
+                    v[(br * g.rows + j) * mc + bc * g.cols + i] = g.value(i, j, k, t);
+                }
+            }
+        }
+        pixels(&mut o, &v);
+        let p = dir.path().join(format!("MR.{t:04}.dcm"));
+        write(o, &p, EXPLICIT_LE, &format!("1.2.3.m.{t}"));
+        files.push(p);
+    }
+    let v = open(&files[1]);
+    assert_eq!((v.canon.dims, v.nt), ([20, 20, 22], nt));
+    for t in 0..nt {
+        matches_phantom(&v, t, "mosaic");
+    }
+    assert!(v.hdr.fields.iter().any(|(k, x)| k == "Files" && x.contains("mosaic, 22 slices")), "{:?}", v.hdr.fields);
+}
+
+/// One enhanced file: frames for 2 volumes × 22 slices in a scrambled order, with per-frame position and
+/// diffusion encoding, and the orientation and spacing shared.
+#[test]
+fn an_enhanced_file_holds_a_whole_series() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = sagittal();
+    let nz = 22;
+    let mut o = base("enhanced", &g, ENHANCED_MR);
+    let mut shared = InMemDicomObject::new_empty();
+    let mut orient = InMemDicomObject::new_empty();
+    s(&mut orient, (0x0020, 0x0037), VR::DS, &ds(&[g.row_dir, g.col_dir].concat()));
+    seq(&mut shared, (0x0020, 0x9116), vec![orient]);
+    let mut measures = InMemDicomObject::new_empty();
+    s(&mut measures, (0x0028, 0x0030), VR::DS, &ds(&[g.spacing[0], g.spacing[1]]));
+    seq(&mut shared, (0x0028, 0x9110), vec![measures]);
+    seq(&mut o, (0x5200, 0x9229), vec![shared]);
+    // volume 0: b = 0; volume 1: b = 1000 along the patient's left (+x in LPS)
+    let order: Vec<(usize, usize)> = (0..2 * nz).map(|f| ((f * 17) % (2 * nz) / nz, (f * 17) % nz)).collect();
+    let mut per_frame = Vec::new();
+    let mut px = Vec::new();
+    for &(t, k) in &order {
+        let mut item = InMemDicomObject::new_empty();
+        let mut pos = InMemDicomObject::new_empty();
+        s(&mut pos, (0x0020, 0x0032), VR::DS, &ds(&g.corner(k)));
+        seq(&mut item, (0x0020, 0x9113), vec![pos]);
+        let mut content = InMemDicomObject::new_empty();
+        content.put(DataElement::new(Tag(0x0020, 0x9128), VR::UL, PrimitiveValue::from(t as u32 + 1)));
+        seq(&mut item, (0x0020, 0x9111), vec![content]);
+        let mut diff = InMemDicomObject::new_empty();
+        diff.put(DataElement::new(
+            Tag(0x0018, 0x9087),
+            VR::FD,
+            PrimitiveValue::from(if t == 0 { 0.0 } else { 1000.0 }),
+        ));
+        if t == 1 {
+            let mut dirn = InMemDicomObject::new_empty();
+            dirn.put(DataElement::new(
+                Tag(0x0018, 0x9089),
+                VR::FD,
+                PrimitiveValue::F64(dicom_core::smallvec::SmallVec::from_slice(&[1.0, 0.0, 0.0])),
+            ));
+            seq(&mut diff, (0x0018, 0x9076), vec![dirn]);
+        }
+        seq(&mut item, (0x0018, 0x9117), vec![diff]);
+        per_frame.push(item);
+        px.extend((0..g.rows).flat_map(|j| (0..g.cols).map(move |i| (i, j))).map(|(i, j)| g.value(i, j, k, t)));
+    }
+    seq(&mut o, (0x5200, 0x9230), per_frame);
+    s(&mut o, (0x0028, 0x0008), VR::IS, &format!("{}", 2 * nz));
+    pixels(&mut o, &px);
+    let p = dir.path().join("enhanced.dcm");
+    write(o, &p, EXPLICIT_LE, "1.2.3.e");
+    let v = open(&p);
+    assert_eq!((v.canon.dims[2] * v.canon.dims[1] * v.canon.dims[0], v.nt), (24 * 22 * 22, 2));
+    matches_phantom(&v, 0, "enhanced");
+    matches_phantom(&v, 1, "enhanced");
+    let gr = v.gradients.as_ref().expect("gradients");
+    assert_eq!(gr.shells, vec![(0, 1), (1000, 1)]);
+    // +L is −R in the displayed axes
+    let d = v.gradient_canon(1).unwrap();
+    assert!((d[0] + 1.0).abs() < 1e-6 && d[1].abs() < 1e-6 && d[2].abs() < 1e-6, "{d:?}");
+    assert!(v.hdr.fields.iter().any(|(k, x)| k == "Files" && x.contains("enhanced")), "{:?}", v.hdr.fields);
+}
+
+#[test]
+fn several_series_in_one_folder_and_what_isnt_dicom() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let a = classic(
+        dir.path(),
+        |k, _| format!("a{k:02}"),
+        "11",
+        &g,
+        1,
+        |_, _, _| {},
+        |i, j, k, t| g.value(i, j, k, t),
+        EXPLICIT_LE,
+    );
+    let b = classic(
+        dir.path(),
+        |k, _| format!("b{k:02}"),
+        "22",
+        &g,
+        1,
+        |o, _, _| s(o, (0x0020, 0x0011), VR::IS, "3"),
+        |i, j, k, t| g.value(i, j, k, t) / 2,
+        EXPLICIT_LE,
+    );
+    std::fs::write(dir.path().join("README"), "not an image").unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "not an image").unwrap();
+    // each opens as itself, though they share the folder
+    let (va, vb) = (open(&a[4]), open(&b[4]));
+    assert_eq!(va.canon.dims, vb.canon.dims);
+    assert!((va.at([10, 12, 11], 0) / 2.0 - vb.at([10, 12, 11], 0)).abs() <= 1.0);
+    // listed once each, series 3 (b) before series 7 (a)
+    let listed = voxbox_core::files::expand(&dir.path().to_string_lossy()).unwrap();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed[0].file_name().unwrap().to_string_lossy().starts_with('b'), "{listed:?}");
+    assert!(!voxbox_core::vol::dicom::is_dicom(&dir.path().join("README")));
+}
+
+#[test]
+fn compressed_data_and_dicomdirs_are_refused_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = axial();
+    let mut o = base("jpeg", &g, MR);
+    s(&mut o, (0x0020, 0x0032), VR::DS, &ds(&g.corner(0)));
+    pixels(&mut o, &vec![0; g.rows * g.cols]);
+    let p = dir.path().join("jpeg.dcm");
+    write(o, &p, "1.2.840.10008.1.2.4.50", "1.2.3.j");
+    let e = try_open(&p).err().unwrap();
+    assert!(e.contains("compressed DICOM (JPEG Baseline)"), "{e}");
+
+    let mut d = InMemDicomObject::new_empty();
+    s(&mut d, (0x0008, 0x0016), VR::UI, "1.2.840.10008.1.3.10");
+    let p = dir.path().join("DICOMDIR.dcm");
+    write(d, &p, EXPLICIT_LE, "1.2.3.d");
+    let e = try_open(&p).err().unwrap();
+    assert!(e.contains("DICOMDIR"), "{e}");
+}

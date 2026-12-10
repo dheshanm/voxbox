@@ -131,6 +131,8 @@ pub enum Source {
     Mgh,
     /// NRRD / NHDR (see `nrrd`).
     Nrrd,
+    /// A DICOM series (see `dicom`).
+    Dicom,
 }
 
 /// NIfTI-1 and NIfTI-2 headers, widened to one shape (NIfTI-1 floats become f64, shorts become i64/i32).
@@ -170,7 +172,8 @@ pub struct Header {
     pub qoffset: [f64; 3],
     pub srow: [[f64; 4]; 3],
     pub extensions: Vec<Extension>,
-    /// Another format's own header fields, in file order (a NRRD's fields and `key:=value` pairs).
+    /// Another format's own header fields, in file order (a NRRD's fields and `key:=value` pairs, a DICOM series'
+    /// main attributes).
     pub fields: Vec<(String, String)>,
 }
 
@@ -180,11 +183,12 @@ impl Header {
         self.version == 0 || self.magic.starts_with("ni")
     }
 
-    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5", "MGH" (FreeSurfer) or "NRRD".
+    /// "NIfTI-1", "NIfTI-2", "Analyze 7.5", "MGH" (FreeSurfer), "NRRD" or "DICOM".
     pub fn format_name(&self) -> String {
         match (self.source, self.version) {
             (Source::Mgh, _) => "MGH".into(),
             (Source::Nrrd, _) => "NRRD".into(),
+            (Source::Dicom, _) => "DICOM".into(),
             (Source::Nifti, 0) => "Analyze 7.5".into(),
             (Source::Nifti, v) => format!("NIfTI-{v}"),
         }
@@ -474,10 +478,7 @@ pub fn resolve(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
 
 /// Total on-disk size of the file(s) behind `path`, for progress.
 pub fn disk_size(path: &Path) -> u64 {
-    match resolve(path) {
-        Ok((h, i)) => [Some(h), i].into_iter().flatten().filter_map(|p| crate::vfs::len(&p)).sum(),
-        Err(_) => 0,
-    }
+    super::files(path).iter().filter_map(|p| crate::vfs::len(p)).sum()
 }
 
 /// Read a header and its voxel bytes (as stored: file endianness). `counter` accumulates on-disk bytes read.

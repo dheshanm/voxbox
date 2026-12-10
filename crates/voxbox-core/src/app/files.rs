@@ -100,9 +100,12 @@ impl App {
         }
         // only the images: sidecars, `.img` halves and anything else chosen with them stay beside them in memory
         let (found, errors) = crate::files::expand_all(roots);
-        let images: Vec<PathBuf> = found.into_iter().filter(|f| crate::files::is_image(f)).collect();
+        let images: Vec<PathBuf> = found.into_iter().filter(|f| crate::files::is_openable(f)).collect();
         let Some(first) = images.first().cloned() else {
-            let why = errors.into_iter().next().unwrap_or_else(|| "no NIfTI, Analyze or MGH images among them".into());
+            let why = errors
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "no NIfTI, Analyze, MGH, NRRD or DICOM images among them".into());
             return refuse(self, why);
         };
         match purpose {

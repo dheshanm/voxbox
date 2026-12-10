@@ -27,5 +27,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+dicom-core = "0.10"
+dicom-object = { version = "0.10", default-features = false }
 http-body-util = "0.1"
 tempfile = "3"

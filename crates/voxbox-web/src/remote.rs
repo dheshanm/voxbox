@@ -59,6 +59,17 @@ fn list_js(token: u64, path: &Path, ancestors: usize, recursive: bool) -> Result
     f.apply(&JsValue::NULL, &args).map(drop).map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
 }
 
+/// Ask the page which files the DICOM series of `path` is (`voxbox_series`); it answers `voxbox_listed(token, _)`.
+fn series_js(token: u64, path: &Path) -> Result<(), String> {
+    let f = js_sys::Reflect::get(&window(), &"voxbox_series".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .ok_or("the page can't ask for a DICOM series")?;
+    f.call2(&JsValue::NULL, &(token as f64).into(), &path.to_string_lossy().as_ref().into())
+        .map(drop)
+        .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))
+}
+
 /// A remote folder the page hasn't listed yet.
 pub(crate) fn unlisted(dir: &Path) -> bool {
     vfs::is_remote(dir) && !vfs::is_listed(dir)
@@ -101,6 +112,18 @@ impl Host {
             if let Err(e) = list_js(token, &path, ancestors, recursive) {
                 self.listed(token, Some(e));
             }
+        }
+    }
+
+    /// Ask the page (and its server) which files `path`'s DICOM series is, then do `then`, as after a listing.
+    pub(crate) fn series(&mut self, path: PathBuf, then: Then) {
+        self.next_wait += 1;
+        let token = self.next_wait;
+        self.waits.push(Wait { token, left: 1, error: None, then });
+        if series_js(token, &path).is_err() {
+            // a page without it: the folder is read, as before
+            voxbox_core::vol::dicom::set_series(&path, Vec::new());
+            self.listed(token, None);
         }
     }
 

@@ -134,7 +134,15 @@ impl App {
             rows.push(Row::Parent);
         }
         let hidden = q.starts_with('.');
+        // a folder of DICOM slices is one series (or a few): one row opens it, the first file's
+        let mut dicom_shown = false;
         for (i, e) in entries.iter().enumerate() {
+            if !e.is_dir && crate::vol::dicom::has_dicom_extension(&e.path) && q.is_empty() {
+                if dicom_shown {
+                    continue;
+                }
+                dicom_shown = true;
+            }
             let wanted = e.is_dir || wanted_file(p.purpose, &e.path);
             if wanted && (hidden || !e.hidden()) && words_match(q, &e.name) {
                 rows.push(Row::Entry(i));

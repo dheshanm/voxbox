@@ -125,13 +125,14 @@ impl Pending {
         self.fetches.iter().all(|f| f.done)
     }
 
-    /// Image files a load reads that it doesn't know yet and aren't here: those its header names once it is here.
+    /// Image files a load reads that it doesn't know yet and aren't here: those its header names once it is here
+    /// (a `.nhdr`'s data file), or a DICOM series' other files once its first shows it is DICOM.
     fn unfetched(&self) -> Vec<PathBuf> {
         if matches!(self.job, Job::Read) {
             return Vec::new();
         }
-        let files = nifti::resolve(&self.path).map(|(h, img)| [Some(h), img]).unwrap_or_default();
-        files.into_iter().flatten().filter(|f| !self.needs.contains(f) && vfs::is_lazy(f)).collect()
+        let files = voxbox_core::vol::files(&self.path);
+        files.into_iter().filter(|f| !self.needs.contains(f) && vfs::is_lazy(f)).collect()
     }
 }
 
@@ -283,10 +284,17 @@ fn expose() -> Result<(), JsValue> {
             request_frame();
         },
     );
+    // the server says which files `path`'s DICOM series is (newline-separated; empty: nobody could tell)
+    let set_series = Closure::<dyn FnMut(String, String)>::new(|path: String, files: String| {
+        let files = files.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+        voxbox_core::vol::dicom::set_series(Path::new(&path), files);
+    });
     set("voxbox_add_listed", add_listed.as_ref())?;
     set("voxbox_add_dir", add_dir.as_ref())?;
     set("voxbox_listed", listed.as_ref())?;
+    set("voxbox_set_series", set_series.as_ref())?;
     set("voxbox_start", start.as_ref())?;
+    set_series.forget();
     add_listed.forget();
     add_dir.forget();
     listed.forget();
@@ -477,9 +485,14 @@ impl Host {
     /// Ask the worker for the files a load reads (the remote folders they are in are listed by now): the image's
     /// own, its sidecars and gradient tables, and a labels layer's colour table.
     fn fetch_for(&mut self, layer: bool, path: PathBuf, id: u64, read: Arc<AtomicU64>, lut: Option<PathBuf>) {
+        // a remote DICOM file: ask the server which files its series is first, not fetch its whole folder
+        let dicom_name =
+            voxbox_core::vol::dicom::has_dicom_extension(&path) || voxbox_core::vol::dicom::maybe_dicom_name(&path);
+        if dicom_name && vfs::is_remote(&path) && voxbox_core::vol::dicom::known_series(&path).is_none() {
+            return self.series(path.clone(), Then::Load { layer, path, id, read, lut });
+        }
         // a path that doesn't resolve fails as soon as it runs, with the parser's own message
-        let mut needs: Vec<PathBuf> =
-            nifti::resolve(&path).map(|(h, img)| [Some(h), img].into_iter().flatten().collect()).unwrap_or_default();
+        let mut needs: Vec<PathBuf> = voxbox_core::vol::files(&path);
         needs.extend(voxbox_core::vol::companions(&path));
         needs.extend(lut.filter(|t| vfs::is_file(t)));
         self.fetch_all(Pending { job: Job::load(layer), path, id, read, needs, fetches: Vec::new() });

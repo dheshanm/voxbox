@@ -3,6 +3,7 @@
 //! Voxels stay in their stored datatype; values are decoded (and scaled by `scl_slope`/`scl_inter`) one at a time
 //! when a slice is drawn, so a long 4D series costs its on-disk size in memory, not 4 bytes per voxel.
 
+pub mod dicom;
 pub mod gradients;
 pub mod mgh;
 pub mod nifti;
@@ -79,6 +80,18 @@ pub struct Volume {
 /// The files besides the image itself that opening `image` reads, among those there: its sidecars and gradient
 /// tables. (The browser fetches them first, as reading them can't wait there; `nifti::resolve` gives the image's
 /// own files.)
+/// The image's own files, which opening it reads: one file, a `.hdr` and its `.img`, a `.nhdr` and its data file
+/// (once the header can be read), or a DICOM series' folder (the files there that could be DICOM).
+pub fn files(image: &Path) -> Vec<PathBuf> {
+    if dicom::is_dicom(image) {
+        return dicom::folder_files(image);
+    }
+    match nifti::resolve(image) {
+        Ok((h, img)) => [Some(h), img].into_iter().flatten().collect(),
+        Err(_) => vec![image.to_path_buf()],
+    }
+}
+
 pub fn companions(image: &Path) -> Vec<PathBuf> {
     let mut out = sidecar::files(image);
     if let Some((bval, bvec)) = gradients::files(image) {
@@ -90,6 +103,12 @@ pub fn companions(image: &Path) -> Vec<PathBuf> {
 impl Volume {
     /// Read and prepare a file. `counter` accumulates on-disk bytes read (for a progress bar).
     pub fn open(path: &Path, counter: &Arc<AtomicU64>) -> Result<Volume, String> {
+        if dicom::is_dicom(path) {
+            let s = dicom::read(path, counter)?;
+            let mut v = Self::from_parts(path.to_path_buf(), s.header, s.data)?;
+            v.gradients = s.gradients;
+            return Ok(v);
+        }
         let (hdr, data) = nifti::read(path, counter)?;
         let mut v = Self::from_parts(path.to_path_buf(), hdr, data)?;
         v.sidecar = sidecar::find(path);

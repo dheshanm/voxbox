@@ -50,7 +50,7 @@ fn directories_are_searched_recursively_for_images() {
         "sorted; no .img halves, sidecars, other files or hidden entries"
     );
     let e = expand(r.join("empty").to_str().unwrap()).unwrap_err();
-    assert!(e.contains("no NIfTI files in this directory"), "{e}");
+    assert!(e.contains("no images in this directory"), "{e}");
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn globs_keep_images_and_search_matched_directories() {
     assert_eq!(g("sub-*/anat/*T1w*").unwrap(), ["sub-01/anat/sub-01_T1w.nii.gz", "sub-02/anat/sub-02_T1w.NII.GZ"]);
     assert_eq!(g("**/*bold.nii").unwrap(), ["sub-01/func/sub-01_task-rest_bold.nii"]);
     assert_eq!(g("sub-0[1]").unwrap(), ["sub-01/anat/sub-01_T1w.nii.gz", "sub-01/func/sub-01_task-rest_bold.nii"]);
-    assert!(g("*.xyz").unwrap_err().contains("no NIfTI files match"));
+    assert!(g("*.xyz").unwrap_err().contains("no images match"));
 }
 
 #[test]

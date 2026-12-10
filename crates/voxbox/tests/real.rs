@@ -149,3 +149,152 @@ fn nrrd_gradient_tables_agree_with_the_bvec_files_beside_them() {
     eprintln!("{checked} NRRD gradient tables checked against .bvec files, {} failed", failures.len());
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// Every DICOM series under $VOXBOX_DATA that has dcm2niix's conversion in a `dcm2niix/` folder beside it (named
+/// `<series number>_…`, one file per echo when dcm2niix split them) must read as the same image: the same canonical
+/// grid in the same place, the same values in every voxel of the first and last volume, and the same gradients.
+#[test]
+fn dicom_series_match_dcm2niix() {
+    let Ok(root) = std::env::var("VOXBOX_DATA") else {
+        eprintln!("VOXBOX_DATA not set; skipping");
+        return;
+    };
+    let mut truth_dirs = Vec::new();
+    find_dirs(Path::new(&root), "dcm2niix", &mut truth_dirs);
+    let (mut checked, mut failures) = (0, Vec::new());
+    for truth in &truth_dirs {
+        let sample = truth.parent().unwrap();
+        // the series under the sample (outside dcm2niix/), one file each
+        let mut dirs = Vec::new();
+        all_dirs(sample, &mut dirs);
+        dirs.retain(|d| !d.starts_with(truth));
+        for dir in dirs {
+            let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect())
+                .unwrap_or_default();
+            let mut files = files;
+            files.sort();
+            for f in voxbox_core::vol::dicom::one_per_series(&files) {
+                let v = match Volume::open(&f, &Arc::new(AtomicU64::new(0))) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        failures.push(format!("{}: {e}", f.display()));
+                        continue;
+                    }
+                };
+                let field = |k: &str| v.hdr.fields.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone());
+                let Some(number) = field("SeriesNumber") else { continue };
+                let mut niis: Vec<PathBuf> = std::fs::read_dir(truth)
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        let n = p.file_name().unwrap().to_string_lossy().to_string();
+                        n.starts_with(&format!("{number}_")) && n.ends_with(".nii.gz")
+                    })
+                    .collect();
+                niis.sort();
+                // dcm2niix splits echoes into files (voxbox keeps them as volumes), and a series' orientations
+                // (voxbox shows the one of the file opened: compare with the file in the same place)
+                let same_place = |p: &PathBuf| {
+                    let n = Volume::open(p, &Arc::new(AtomicU64::new(0))).unwrap();
+                    n.canon.dims == v.canon.dims
+                        && (0..3).all(|i| (n.canon.world([0, 0, 0])[i] - v.canon.world([0, 0, 0])[i]).abs() < 0.05)
+                };
+                let pairs: Vec<(usize, PathBuf)> = match niis.len() {
+                    0 => continue,
+                    1 => vec![(0, niis[0].clone())],
+                    n if n == v.nt => niis.iter().cloned().enumerate().collect(),
+                    n => match niis.iter().find(|p| same_place(p)) {
+                        Some(p) => vec![(0, p.clone())],
+                        None => {
+                            failures.push(format!("{}: {} volumes, {n} dcm2niix files", f.display(), v.nt));
+                            continue;
+                        }
+                    },
+                };
+                let split = niis.len() == v.nt && v.nt > 1;
+                for (t0, nii) in pairs {
+                    checked += 1;
+                    let n = Volume::open(&nii, &Arc::new(AtomicU64::new(0))).unwrap();
+                    let tag =
+                        format!("{} (series {number}) vs {}", f.display(), nii.file_name().unwrap().to_string_lossy());
+                    if v.canon.dims != n.canon.dims {
+                        failures.push(format!("{tag}: canonical dims {:?} vs {:?}", v.canon.dims, n.canon.dims));
+                        continue;
+                    }
+                    let d = v.canon.dims;
+                    for c in [[0, 0, 0], [d[0] - 1, d[1] - 1, d[2] - 1], [d[0] - 1, 0, 0], [0, d[1] - 1, d[2] - 1]] {
+                        let (a, b) = (v.canon.world(c), n.canon.world(c));
+                        if (0..3).any(|i| (a[i] - b[i]).abs() > 0.05) {
+                            failures.push(format!("{tag}: voxel {c:?} at {a:?} vs {b:?}"));
+                        }
+                    }
+                    let vols = if split { vec![(t0, 0)] } else { vec![(0, 0), (v.nt - 1, n.nt - 1)] };
+                    for (tv, tn) in vols {
+                        let mut bad = 0usize;
+                        for k in 0..d[2] {
+                            for j in 0..d[1] {
+                                for i in 0..d[0] {
+                                    let (a, b) = (v.at([i, j, k], tv), n.at([i, j, k], tn));
+                                    if (a - b).abs() > 1e-3 * a.abs().max(b.abs()).max(1.0) {
+                                        bad += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if bad > 0 {
+                            failures.push(format!("{tag}: volume {tv}: {bad} voxels differ"));
+                        }
+                    }
+                    if let (Some(g), Some(h)) = (&v.gradients, &n.gradients) {
+                        let close = g.bvals.iter().zip(&h.bvals).all(|(a, b)| (a - b).abs() <= 0.01 * a.max(*b) + 5.0);
+                        if !close || g.bvals.len() != h.bvals.len() {
+                            failures.push(format!("{tag}: b-values {:?} vs {:?}", g.bvals, h.bvals));
+                        }
+                        if let (Some(a), Some(b)) = (&g.bvecs, &h.bvecs) {
+                            for (t, (x, y)) in a.iter().zip(b).enumerate() {
+                                let (nx, ny) = (
+                                    (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt(),
+                                    (y[0] * y[0] + y[1] * y[1] + y[2] * y[2]).sqrt(),
+                                );
+                                if nx > 1e-6
+                                    && ny > 1e-6
+                                    && ((x[0] * y[0] + x[1] * y[1] + x[2] * y[2]) / (nx * ny)).abs() < 0.999
+                                {
+                                    failures.push(format!("{tag}: volume {t}: direction {x:?} vs {y:?}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{checked} DICOM series checked against dcm2niix, {} failed", failures.len());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn find_dirs(dir: &Path, name: &str, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n == name) {
+                out.push(p);
+            } else {
+                find_dirs(&p, name, out);
+            }
+        }
+    }
+}
+
+fn all_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
+    out.push(dir.to_path_buf());
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.path().is_dir() {
+            all_dirs(&e.path(), out);
+        }
+    }
+}

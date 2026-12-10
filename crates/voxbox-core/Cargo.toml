@@ -12,6 +12,8 @@ rust-version.workspace = true
 
 [dependencies]
 crossbeam-channel.workspace = true
+# DICOM parsing (no pixel codecs: PNL's data is uncompressed)
+dicom-object = { version = "0.10", default-features = false }
 flate2.workspace = true
 glob = "0.3"
 image = { workspace = true, features = ["png"] }
@@ -23,5 +25,6 @@ tracing.workspace = true
 web-time.workspace = true
 
 [dev-dependencies]
+dicom-core = "0.10"
 insta = "1"
 tempfile = "3"
